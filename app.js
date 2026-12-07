@@ -49,6 +49,10 @@ const avatar = (p, extra = "") => p ? `<span class="avatar ${extra}" title="${es
 
 function aviso(texto, error = false) {
   const a = $("#aviso");
+  // Si hay una ventana abierta, el aviso va dentro de ella (si no, queda oculto detrás en el celular)
+  const dlg = [...document.querySelectorAll("dialog[open]")].pop();
+  const destino = dlg || document.body;
+  if (a.parentElement !== destino) destino.appendChild(a);
   a.textContent = texto;
   a.className = "aviso visible" + (error ? " error" : "");
   clearTimeout(aviso.t);
@@ -290,6 +294,7 @@ function leerRuta() {
 }
 window.addEventListener("hashchange", () => E.iniciado && leerRuta());
 
+$("#barra-inferior").onclick = (e) => { const a = e.target.closest("a[data-tab]"); if (a) { if (location.hash === "#" + a.dataset.tab) render(); else location.hash = a.dataset.tab; window.scrollTo({ top: 0, behavior: "smooth" }); } };
 $("#nav-principal").onclick = (e) => { const a = e.target.closest("a[data-vista]"); if (a) { location.hash = a.dataset.vista; cerrarMenu(); } };
 $("#nav-proyectos").onclick = (e) => { const a = e.target.closest("a[data-proyecto]"); if (a) { location.hash = "p/" + a.dataset.proyecto; cerrarMenu(); } };
 $("#nav-filtros").onclick = (e) => { const a = e.target.closest("a[data-filtro]"); if (a) { location.hash = "f/" + a.dataset.filtro; cerrarMenu(); } };
@@ -330,8 +335,11 @@ function render() {
 
   // Menú lateral
   $$("#nav-principal a").forEach((a) => a.classList.toggle("activo", a.dataset.vista === E.vista));
+  const tabActiva = E.vista === "proyecto" ? "proyectos" : E.vista;
+  $$("#barra-inferior a").forEach((a) => a.classList.toggle("activo", a.dataset.tab === tabActiva));
   const base = mias(), h = hoy();
   $("#c-hoy").textContent = base.filter((t) => !hecha(t) && yaInicio(t) && t.fecha_limite && t.fecha_limite <= h).length || "";
+  $("#bi-hoy").textContent = $("#c-hoy").textContent;
   $("#c-prog").textContent = base.filter((t) => !hecha(t) && !yaInicio(t)).length || "";
   $("#nav-filtros").innerHTML = E.filtros.map((f) => `<a data-filtro="${f.id}" class="${E.vista === "filtro" && E.filtroId === f.id ? "activo" : ""}">
     <span class="punto" style="background:${esc(f.color)}"></span>${esc(f.nombre)}<em class="contador">${aplicarFiltro(f.config).filter((t) => !hecha(t)).length || ""}</em></a>`).join("");
@@ -1795,10 +1803,12 @@ function modalProyecto(p = null) {
       responsable_id: f.responsable_id.value || null, estado: f.estado.value,
       fecha_inicio: f.fecha_inicio.value || null, fecha_fin: f.fecha_fin.value || null,
     };
-    if (datos.fecha_inicio && datos.fecha_fin && datos.fecha_inicio > datos.fecha_fin) return aviso("La fecha de inicio no puede ser posterior a la de fin.", true);
-    const faseMala = $$(".fase-fila", f).map((el) => ({ n: el.querySelector("[name=f_nombre]").value.trim(), a: el.querySelector("[name=f_inicio]").value, b: el.querySelector("[name=f_fin]").value }))
+    $$(".campo-error", f).forEach((el) => el.classList.remove("campo-error"));
+    const marcar = (...els) => { els.forEach((el) => el.classList.add("campo-error")); els[0].scrollIntoView({ behavior: "smooth", block: "center" }); };
+    if (datos.fecha_inicio && datos.fecha_fin && datos.fecha_inicio > datos.fecha_fin) { marcar(f.fecha_inicio, f.fecha_fin); return aviso("La fecha de inicio del proyecto es posterior a la de fin. Corrígela para poder guardar.", true); }
+    const faseMala = $$(".fase-fila", f).map((el) => ({ el, n: el.querySelector("[name=f_nombre]").value.trim(), a: el.querySelector("[name=f_inicio]").value, b: el.querySelector("[name=f_fin]").value }))
       .find((x) => x.n && x.a && x.b && x.a > x.b);
-    if (faseMala) return aviso(`La fase «${faseMala.n}» termina antes de empezar. Revisa el año de sus fechas.`, true);
+    if (faseMala) { marcar(faseMala.el.querySelector("[name=f_inicio]"), faseMala.el.querySelector("[name=f_fin]")); return aviso(`No se guardó: la fase «${faseMala.n}» termina antes de empezar. Revisa el año de sus fechas (marcadas en rojo).`, true); }
     if (!nuevo) datos.archivado = f.archivado.checked;
     const pl = nuevo ? plantillaElegida() : null;
     if (pl && !datos.fecha_inicio) datos.fecha_inicio = hoy();
