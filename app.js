@@ -74,7 +74,7 @@ aplicarApariencia();
 // ---------- Estado ----------
 const E = {
   yo: null, perfiles: [], proyectos: [], tareas: [], miembros: [], secciones: [],
-  etiquetas: [], tareaEtiquetas: [], filtros: [], plantillas: [], recordatorios: [],
+  etiquetas: [], tareaEtiquetas: [], coasig: [], filtros: [], plantillas: [], recordatorios: [],
   vista: "hoy", proyectoId: null, pestañaProy: "lista", verTerminados: false,
   persona: "yo", personaProy: "todos",
   calModo: "mes", personaCal: "todos", calRangos: true, calMes: hoy().slice(0, 7), calDia: hoy(), calSemana: lunesDe(hoy()),
@@ -96,7 +96,13 @@ const recordatoriosDe = (tid) => E.recordatorios.filter((r) => r.tarea_id === ti
 const hecha = (t) => t.estado === "completada";
 const yaInicio = (t) => !t.fecha_inicio || t.fecha_inicio <= hoy();
 const raiz = (lista) => lista.filter((t) => !t.parent_id || !tarea(t.parent_id));
-const puedeEditar = (t) => esAdmin() || t.creado_por === E.yo.id || t.asignado_a === E.yo.id;
+// Varias personas por tarea: responsable principal (asignado_a) + adicionales (tarea_asignados)
+const extrasDe = (tid) => E.coasig.filter((x) => x.tarea_id === tid).map((x) => x.usuario_id);
+const asignadosDe = (t) => [...new Set([t.asignado_a, ...extrasDe(t.id)].filter(Boolean))];
+const asignadaA = (t, uid) => t.asignado_a === uid || E.coasig.some((x) => x.tarea_id === t.id && x.usuario_id === uid);
+const puedeEditar = (t) => esAdmin() || t.creado_por === E.yo.id || asignadaA(t, E.yo.id);
+const avatares = (t, max = 3) => { const ps = asignadosDe(t).map(perfil).filter(Boolean);
+  return ps.length ? `<span class="avatares">${ps.slice(0, max).map((p) => avatar(p)).join("")}${ps.length > max ? `<span class="avatar mas-av">+${ps.length - max}</span>` : ""}</span>` : ""; };
 
 // =====================================================================
 //  AUTENTICACIÓN
@@ -208,11 +214,12 @@ async function cargarTodo() {
     sb.from("filtros").select("*").order("creado"),
     sb.from("plantillas").select("*").order("nombre"),
     sb.from("recordatorios").select("*").limit(5000),
+    sb.from("tarea_asignados").select("tarea_id,usuario_id").limit(10000),
   ];
   const r = await Promise.all(consultas);
   const err = r.find((x) => x.error)?.error;
   if (err) aviso("Error al cargar: " + errorTexto(err), true);
-  [E.perfiles, E.proyectos, E.tareas, E.miembros, E.secciones, E.etiquetas, E.tareaEtiquetas, E.filtros, E.plantillas, E.recordatorios] = r.map((x) => x.data || []);
+  [E.perfiles, E.proyectos, E.tareas, E.miembros, E.secciones, E.etiquetas, E.tareaEtiquetas, E.filtros, E.plantillas, E.recordatorios, E.coasig] = r.map((x) => x.data || []);
   E.yo = perfil(E.yo.id) || E.yo;
   document.body.classList.toggle("es-admin", esAdmin());
   document.body.classList.toggle("es-invitado", esInvitado());
@@ -223,7 +230,7 @@ let recargaPendiente;
 function suscribirCambios() {
   const programar = () => { clearTimeout(recargaPendiente); recargaPendiente = setTimeout(recargar, 400); };
   const canal = sb.channel("cambios");
-  for (const tabla of ["tareas", "proyectos", "perfiles", "secciones", "proyecto_miembros", "etiquetas", "tarea_etiquetas", "filtros", "plantillas"])
+  for (const tabla of ["tareas", "proyectos", "perfiles", "secciones", "proyecto_miembros", "etiquetas", "tarea_etiquetas", "filtros", "plantillas", "tarea_asignados"])
     canal.on("postgres_changes", { event: "*", schema: "public", table: tabla }, programar);
   canal.on("postgres_changes", { event: "*", schema: "public", table: "comentarios" }, (p) => {
     const tid = p.new?.tarea_id || p.old?.tarea_id;
@@ -236,13 +243,13 @@ function suscribirCambios() {
 const filtro = () => (E.vista === "proyecto" ? E.personaProy : E.vista === "calendario" ? E.personaCal : E.persona);
 function tareasDelFiltro() {
   const f = filtro();
-  if (E.vista === "calendario") return f === "todos" ? E.tareas : f === "yo" ? mias() : E.tareas.filter((t) => t.asignado_a === f);
-  if (E.vista === "proyecto") return f === "todos" ? E.tareas : E.tareas.filter((t) => t.asignado_a === (f === "yo" ? E.yo.id : f));
-  if (!esAdmin()) return E.tareas.filter((t) => t.asignado_a === E.yo.id || (!t.asignado_a && t.creado_por === E.yo.id));
+  if (E.vista === "calendario") return f === "todos" ? E.tareas : f === "yo" ? mias() : E.tareas.filter((t) => asignadaA(t, f));
+  if (E.vista === "proyecto") return f === "todos" ? E.tareas : E.tareas.filter((t) => asignadaA(t, f === "yo" ? E.yo.id : f));
+  if (!esAdmin()) return mias();
   if (f === "todos") return E.tareas;
-  return E.tareas.filter((t) => t.asignado_a === (f === "yo" ? E.yo.id : f));
+  return E.tareas.filter((t) => asignadaA(t, f === "yo" ? E.yo.id : f));
 }
-const mias = () => E.tareas.filter((t) => t.asignado_a === E.yo.id || (!t.asignado_a && t.creado_por === E.yo.id));
+const mias = () => E.tareas.filter((t) => asignadaA(t, E.yo.id) || (!t.asignado_a && t.creado_por === E.yo.id && !extrasDe(t.id).length));
 const ordenar = (lista) => [...lista].sort((a, b) =>
   (a.fecha_limite || "9999").localeCompare(b.fecha_limite || "9999") || (a.hora || "99").localeCompare(b.hora || "99") ||
   a.prioridad - b.prioridad || a.creado.localeCompare(b.creado));
@@ -362,16 +369,17 @@ function metaTarea(t, { sinProyecto = false, padre = true } = {}) {
   if (p && !sinProyecto) meta.push(`<span><span class="punto" style="background:${esc(p.color)};margin-left:0"></span>${esc(p.nombre)}${s ? " › " + esc(s.nombre) : ""}</span>`);
   if (!p && !sinProyecto && !t.parent_id) meta.push(`<span>📥 Bandeja</span>`);
   etiquetasDe(t.id).forEach((x) => meta.push(chipEtq(x)));
-  if (a && a.id !== E.yo.id && filtro() !== a.id) meta.push(`<span>👤 ${esc(a.nombre)}</span>`);
+  const otros = asignadosDe(t).filter((id) => id !== E.yo.id && id !== filtro()).map(perfil).filter(Boolean);
+  if (otros.length) meta.push(`<span>👤 ${otros.map((x) => esc(x.nombre.split(" ")[0])).join(", ")}</span>`);
   return meta;
 }
 function filaTarea(t, opc = {}) {
-  const a = perfil(t.asignado_a), meta = metaTarea(t, opc);
-  const puedeMarcar = esAdmin() || t.asignado_a === E.yo.id || t.creado_por === E.yo.id;
+  const meta = metaTarea(t, opc);
+  const puedeMarcar = puedeEditar(t);
   return `<div class="tarea ${hecha(t) ? "completa" : ""} ${opc.sub ? "sub" : ""}" data-id="${t.id}">
     <button class="check p${t.prioridad} ${hecha(t) ? "hecho" : ""}" ${puedeMarcar ? `data-check="${t.id}"` : "disabled"} title="${hecha(t) ? "Reabrir" : "Completar"}">✓</button>
     <div class="tarea-cuerpo"><div class="tarea-titulo">${esc(t.titulo)}</div>${meta.length ? `<div class="tarea-meta">${meta.join("")}</div>` : ""}</div>
-    ${a ? avatar(a) : ""}
+    ${avatares(t)}
   </div>`;
 }
 // Lista con subtareas anidadas debajo de su tarea
@@ -487,6 +495,30 @@ function vistaCompletadas() {
 // ---------- Calendario: mes y semana (bloques de tiempo) ----------
 // Tareas: por fecha límite (o fecha de inicio si no tiene límite)
 const fechaCal = (t) => t.fecha_limite || t.fecha_inicio;
+// Próximas repeticiones (aún no creadas) de las tareas que se repiten
+function siguienteFecha(iso, rep) {
+  if (rep === "diaria") return sumarDias(iso, 1);
+  if (rep === "semanal") return sumarDias(iso, 7);
+  const d = fecha(iso), dia = d.getDate();
+  if (rep === "mensual") { d.setDate(1); d.setMonth(d.getMonth() + 1); d.setDate(Math.min(dia, new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate())); }
+  else d.setFullYear(d.getFullYear() + 1);
+  return isoLocal(d);
+}
+function repeticiones(lista, desde, hasta) {
+  const out = [];
+  for (const t of lista) {
+    if (hecha(t) || !t.repetir || t.repetir === "no" || !t.fecha_limite) continue;
+    let d = t.fecha_limite;
+    for (let k = 0; k < 400; k++) {
+      d = siguienteFecha(d, t.repetir);
+      if (d > hasta) break;
+      if (d >= desde) out.push({ ...t, fecha_limite: d, fecha_inicio: null, _rep: true });
+    }
+  }
+  return out;
+}
+const chipCal = (t, color, conHora = true) => `<span class="chip ${hecha(t) ? "hecha" : ""} ${t._rep ? "proyectada" : ""}" data-id="${t.id}" style="--c:${color(t)}"
+  title="${t._rep ? "Repetición programada" : ""}">${t._rep ? "🔁 " : ""}${conHora && t.hora ? horaCorta(t.hora) + " " : ""}${!t.fecha_limite ? "⏳ " : ""}${esc(t.titulo)}</span>`;
 // Proyectos y fases como franjas de varios días, filtradas por persona
 function rangosCal() {
   if (!E.calRangos) return [];
@@ -550,7 +582,9 @@ function calendarioMes(seg) {
   const inicio = new Date(primero); inicio.setDate(1 - ((primero.getDay() + 6) % 7));
   const h = hoy();
   const porDia = {};
-  tareasDelFiltro().filter(fechaCal).forEach((t) => (porDia[fechaCal(t)] ||= []).push(t));
+  const base = tareasDelFiltro();
+  const finGrid = isoLocal(new Date(inicio.getFullYear(), inicio.getMonth(), inicio.getDate() + 41));
+  [...base.filter(fechaCal), ...repeticiones(base, isoLocal(inicio), finGrid)].forEach((t) => (porDia[fechaCal(t)] ||= []).push(t));
   const rangos = rangosCal();
   let celdas = "", semana = [], d0 = "", d6 = "";
   for (let i = 0; i < 42; i++) {
@@ -564,12 +598,13 @@ function calendarioMes(seg) {
     celdas += `<div class="dia ${d.getMonth() !== m - 1 ? "fuera" : ""} ${iso === h ? "es-hoy" : ""} ${iso === E.calDia ? "sel" : ""} ${pend && iso < h ? "con-vencidas" : ""}" data-dia="${iso}">
       <span class="num">${d.getDate()}</span>
       ${franjasDia(iso, semana, d0, d6)}
-      <div class="chips">${ts.slice(0, 3).map((t) => `<span class="chip ${hecha(t) ? "hecha" : ""}" data-id="${t.id}" style="--c:${color(t)}">${t.hora ? horaCorta(t.hora) + " " : ""}${!t.fecha_limite ? "⏳ " : ""}${esc(t.titulo)}</span>`).join("")}
+      <div class="chips">${ts.slice(0, 3).map((t) => chipCal(t, color)).join("")}
       ${ts.length > 3 ? `<span class="mas">+${ts.length - 3}</span>` : ""}</div>
       ${ts.length ? `<span class="puntos">${ts.slice(0, 4).map((t) => `<i style="background:${color(t)}"></i>`).join("")}</span>` : ""}
     </div>`;
   }
-  const delDia = ordenar(porDia[E.calDia] || []);
+  const delDia = ordenar((porDia[E.calDia] || []).filter((t) => !t._rep));
+  const repDia = (porDia[E.calDia] || []).filter((t) => t._rep);
   const rangosDia = rangos.filter((r) => r.ini <= E.calDia && r.fin >= E.calDia);
   contenido(`
     <div class="cal-cabeza"><button class="btn chico" data-mes="-1">‹</button><strong class="cal-mes">${nombreMes}</strong><button class="btn chico" data-mes="1">›</button>
@@ -580,14 +615,17 @@ function calendarioMes(seg) {
       <span class="cant">${delDia.length}</span><button class="btn texto no-invitado" data-nueva-fecha="${E.calDia}" style="margin-left:auto">＋ Tarea este día</button></h3>
       ${rangosDia.map((r) => `<a class="mini-proyecto" data-g="proyecto:${r.pid}"><span class="punto" style="background:${esc(r.color)};margin-left:0"></span>
         <span class="mp-nombre">${r.tipo === "proyecto" ? "🏗️ " : "📂 "}${esc(r.label)}</span><small>${r.tipo === "fase" ? esc(r.proy) + " · " : ""}${fechaCorta(r.ini)} → ${fechaCorta(r.fin)}</small></a>`).join("")}
-      ${delDia.map((t) => filaTarea(t)).join("") || (rangosDia.length ? "" : `<p class="suave">Sin tareas este día.</p>`)}</section>`);
+      ${delDia.map((t) => filaTarea(t)).join("")}
+      ${repDia.map((t) => `<a class="mini-proyecto" data-abrir-tarea="${t.id}"><span class="mp-nombre">🔁 ${esc(t.titulo)}</span><small>${REPETIR[t.repetir]} · se crea al completar la anterior${asignadosDe(t).length ? " · 👤 " + esc(asignadosDe(t).map((id) => perfil(id)?.nombre.split(" ")[0]).filter(Boolean).join(", ")) : ""}</small></a>`).join("")}
+      ${delDia.length || repDia.length || rangosDia.length ? "" : `<p class="suave">Sin tareas este día.</p>`}</section>`);
 }
 const HORA_INI = 6, HORA_FIN = 22, ALTO = 44;
 function calendarioSemana(seg) {
   const lun = E.calSemana, h = hoy();
   const dias = Array.from({ length: 7 }, (_, i) => sumarDias(lun, i));
   const rango = `${fechaCorta(dias[0])} – ${fechaCorta(dias[6])}`;
-  const lista = tareasDelFiltro().filter((t) => fechaCal(t) >= dias[0] && fechaCal(t) <= dias[6]);
+  const base = tareasDelFiltro();
+  const lista = [...base.filter((t) => fechaCal(t) >= dias[0] && fechaCal(t) <= dias[6]), ...repeticiones(base, dias[0], dias[6])];
   const semRangos = carrilesSemana(rangosCal(), dias[0], dias[6]);
   const color = (t) => esc(proyecto(t.proyecto_id)?.color || "#9ca3af");
   let cab = `<div class="sem-cab"></div>`, todo = `<div class="sem-todo" style="border-left:none;font-size:.65rem;color:var(--texto-2);justify-content:center">todo el día</div>`, cols = "";
@@ -595,7 +633,7 @@ function calendarioSemana(seg) {
     const f = fecha(d);
     cab += `<div class="sem-cab ${d === h ? "es-hoy" : ""}">${f.toLocaleDateString("es", { weekday: "short" })}<strong>${f.getDate()}</strong></div>`;
     const sinHora = ordenar(lista.filter((t) => fechaCal(t) === d && (!t.hora || !t.fecha_limite)));
-    todo += `<div class="sem-todo">${franjasDia(d, semRangos, dias[0], dias[6], 4)}${sinHora.map((t) => `<span class="chip ${hecha(t) ? "hecha" : ""}" data-id="${t.id}" style="--c:${color(t)}">${esc(t.titulo)}</span>`).join("")}</div>`;
+    todo += `<div class="sem-todo">${franjasDia(d, semRangos, dias[0], dias[6], 4)}${sinHora.map((t) => chipCal(t, color, false)).join("")}</div>`;
     // bloques con hora, en carriles para no encimarse
     const conHora = lista.filter((t) => t.fecha_limite === d && t.hora).map((t) => {
       const [hh, mm] = t.hora.split(":").map(Number);
@@ -607,7 +645,7 @@ function calendarioSemana(seg) {
     const n = Math.max(1, carriles.length);
     const bloques = conHora.map((b) => {
       const top = Math.max(0, ((b.ini - HORA_INI * 60) / 60) * ALTO), alto = Math.max(22, ((b.fin - b.ini) / 60) * ALTO);
-      return `<div class="bloque ${hecha(b.t) ? "hecha" : ""}" data-id="${b.t.id}" style="--c:${color(b.t)};top:${top}px;height:${alto}px;left:calc(${(100 / n) * b.c}% + 2px);width:calc(${100 / n}% - 4px)">
+      return `<div class="bloque ${hecha(b.t) ? "hecha" : ""} ${b.t._rep ? "proyectada" : ""}" data-id="${b.t.id}" style="--c:${color(b.t)};top:${top}px;height:${alto}px;left:calc(${(100 / n) * b.c}% + 2px);width:calc(${100 / n}% - 4px)">
         ${esc(b.t.titulo)}<small>${horaCorta(b.t.hora)}${b.t.duracion_min ? " · " + fmtDur(b.t.duracion_min) : ""}</small></div>`;
     }).join("");
     const ahora = new Date(), minAhora = ahora.getHours() * 60 + ahora.getMinutes();
@@ -723,13 +761,13 @@ function vistaProyecto() {
     ${cuerpo}`);
 }
 function tarjetaTablero(t) {
-  const a = perfil(t.asignado_a), h = hoy(), subs = subtareasDe(t.id);
-  const puedeMarcar = esAdmin() || t.asignado_a === E.yo.id || t.creado_por === E.yo.id;
+  const h = hoy(), subs = subtareasDe(t.id);
+  const puedeMarcar = puedeEditar(t);
   const fechaTxt = t.fecha_limite ? `<span class="${t.fecha_limite < h ? "rojo-t" : t.fecha_limite === h ? "hoy" : ""}">📅 ${formatoFecha(t.fecha_limite)}${t.hora ? " " + horaCorta(t.hora) : ""}</span>` : "";
   return `<div class="tarjeta-t" draggable="${esAdmin() || t.creado_por === E.yo.id}" data-id="${t.id}">
     <div class="tt-cab"><button class="check p${t.prioridad}" ${puedeMarcar ? `data-check="${t.id}"` : "disabled"}>✓</button><div class="tarea-titulo">${esc(t.titulo)}</div></div>
     <div class="tarea-meta">${etiquetasDe(t.id).map(chipEtq).join("")}${t.estado === "en_progreso" ? `<span class="etiqueta-estado">En progreso</span>` : ""}</div>
-    <div class="tt-pie"><span class="tarea-meta" style="margin:0">${fechaTxt}${subs.length ? `<span>☑ ${subs.filter(hecha).length}/${subs.length}</span>` : ""}</span>${a ? avatar(a) : ""}</div>
+    <div class="tt-pie"><span class="tarea-meta" style="margin:0">${fechaTxt}${subs.length ? `<span>☑ ${subs.filter(hecha).length}/${subs.length}</span>` : ""}</span>${avatares(t, 2)}</div>
   </div>`;
 }
 
@@ -990,12 +1028,14 @@ function parsear(texto) {
   const r = { etiquetas: [] };
   const quitar = (m) => { s = s.replace(m, " "); };
   let m = s.match(/\s[pP]([1-4])(?=\s)/); if (m) { r.prioridad = +m[1]; quitar(m[0]); }
-  m = s.match(/\s\+([^\s#@+]+)/);
-  if (m) {
-    const q = norm(m[1]);
+  r.asignados = []; r.personas = [];
+  s = s.replace(/\s\+([^\s#@+]+)/g, (todo, nom) => {
+    const q = norm(nom);
     const per = E.perfiles.filter((p) => p.rol !== "invitado").find((p) => norm(p.nombre).split(/\s+/).some((w) => w.startsWith(q)) || norm(p.nombre).replace(/\s+/g, "").startsWith(q));
-    if (per) { r.asignado_a = per.id; r.persona = per.nombre; quitar(m[0]); }
-  }
+    if (!per) return todo;
+    if (!r.asignados.includes(per.id)) { r.asignados.push(per.id); r.personas.push(per.nombre); }
+    return " ";
+  });
   m = s.match(/\s#([^\s#@]+)/);
   if (m) { const q = norm(m[1]); const p = E.proyectos.find((p) => norm(p.nombre).replace(/\s+/g, "").startsWith(q)); if (p) { r.proyecto_id = p.id; r.proyecto = p.nombre; quitar(m[0]); } }
   s = s.replace(/\s@([^\s#@]+)/g, (_, e) => { r.etiquetas.push(e); return " "; });
@@ -1037,7 +1077,7 @@ function previaRapida() {
   if (r.duracion_min) chips.push(`⏱ ${fmtDur(r.duracion_min)}`);
   if (r.prioridad) chips.push(PRIORIDADES[r.prioridad]);
   if (r.proyecto) chips.push(`📁 ${r.proyecto}`);
-  if (r.persona) chips.push(`👤 ${r.persona}`);
+  if (r.personas.length) chips.push(`👤 ${r.personas.join(", ")}`);
   if (r.repetir) chips.push(`🔁 ${REPETIR[r.repetir]}`);
   r.etiquetas.forEach((e) => chips.push(`@${e}`));
   $("#rapida-previa").innerHTML = chips.map((c) => `<span class="chip-p">${esc(c)}</span>`).join("");
@@ -1051,13 +1091,17 @@ $("#rapida").addEventListener("submit", async (e) => {
   const datos = {
     titulo: r.titulo, prioridad: r.prioridad || 4, proyecto_id: pid, fecha_limite: r.fecha || (E.vista === "hoy" ? hoy() : E.vista === "calendario" ? E.calDia : null),
     hora: r.hora || null, duracion_min: r.duracion_min || null, repetir: r.repetir || "no", creado_por: E.yo.id,
-    asignado_a: r.asignado_a || (!["yo", "todos"].includes(filtro()) && perfil(filtro()) ? filtro() : E.yo.id),
+    asignado_a: r.asignados[0] || (!["yo", "todos"].includes(filtro()) && perfil(filtro()) ? filtro() : E.yo.id),
   };
   const { data, error } = await sb.from("tareas").insert(datos).select().single();
   if (error) return aviso(errorTexto(error), true);
   if (r.etiquetas.length) await ponerEtiquetasPorNombre(data.id, r.etiquetas);
+  if (r.asignados.length > 1) {
+    const q = await sb.from("tarea_asignados").insert(r.asignados.slice(1).map((u) => ({ tarea_id: data.id, usuario_id: u })));
+    if (q.error) aviso("No se pudieron agregar todas las personas: " + errorTexto(q.error), true);
+  }
   inp.value = ""; previaRapida();
-  aviso(`✓ Agregada: ${r.titulo}${r.persona ? " · asignada a " + r.persona : ""}`);
+  aviso(`✓ Agregada: ${r.titulo}${r.personas.length ? " · asignada a " + r.personas.join(", ") : ""}`);
   await recargar();
 });
 async function ponerEtiquetasPorNombre(tid, nombres) {
@@ -1232,7 +1276,7 @@ function modalTarea(t = null, valores = {}) {
   const editaTodo = esAdmin() || nueva || t.creado_por === E.yo.id;
   const editaExtras = nueva || puedeEditar(t);
   const puedeBorrar = !nueva && (esAdmin() || t.creado_por === E.yo.id);
-  const puedeEstado = !nueva && (esAdmin() || t.asignado_a === E.yo.id || t.creado_por === E.yo.id);
+  const puedeEstado = !nueva && puedeEditar(t);
   modalTareaId = t?.id || null;
   const def = t || {
     titulo: "", descripcion: "", prioridad: 4, repetir: "no", hora: null, duracion_min: null,
@@ -1241,14 +1285,12 @@ function modalTarea(t = null, valores = {}) {
     asignado_a: !["yo", "todos"].includes(filtro()) && perfil(filtro()) ? filtro() : E.yo.id, ...valores,
   };
   // Etiquetas y recordatorios "en espera" para tareas nuevas
-  const pend = { etiquetas: new Set(nueva ? [] : etiquetasDe(t.id).map((x) => x.id)), recs: nueva ? [] : null };
+  const pend = { etiquetas: new Set(nueva ? [] : etiquetasDe(t.id).map((x) => x.id)), recs: nueva ? [] : null,
+    personas: nueva ? [def.asignado_a, ...(valores.extras || [])].filter(Boolean) : asignadosDe(t) };
 
   const optsProyecto = `<option value="">📥 Bandeja (sin proyecto)</option>` + E.proyectos.filter((p) => !p.archivado || p.id === def.proyecto_id)
     .map((p) => `<option value="${p.id}" ${p.id === def.proyecto_id ? "selected" : ""}>${esc(p.nombre)}</option>`).join("");
   const optsSeccion = (pid, sel) => `<option value="">— Sin fase —</option>` + seccionesDe(pid).map((s) => `<option value="${s.id}" ${s.id === sel ? "selected" : ""}>${esc(s.nombre)}</option>`).join("");
-  const optsPersona = E.perfiles.filter((p) => p.rol !== "invitado" || p.id === def.asignado_a)
-    .map((p) => `<option value="${p.id}" ${p.id === def.asignado_a ? "selected" : ""}>${esc(p.nombre)}${p.id === E.yo.id ? " (yo)" : ""}</option>`).join("")
-    + `<option value="" ${!def.asignado_a ? "selected" : ""}>— Sin asignar —</option>`;
   const opts = (obj, sel) => Object.entries(obj).map(([k, v]) => `<option value="${k}" ${String(k) === String(sel) ? "selected" : ""}>${v}</option>`).join("");
   const optsDur = `<option value="">—</option>` + DURACIONES.map((m) => `<option value="${m}" ${m === def.duracion_min ? "selected" : ""}>${fmtDur(m)}</option>`).join("");
 
@@ -1261,7 +1303,8 @@ function modalTarea(t = null, valores = {}) {
         <label id="campo-fase" class="${def.proyecto_id && seccionesDe(def.proyecto_id).length ? "" : "oculto"}">Fase<select name="seccion_id">${optsSeccion(def.proyecto_id, def.seccion_id)}</select></label>
       </div>
       <div class="fila">
-        <label>Asignado a<select name="asignado_a">${optsPersona}</select></label>
+        <div><label style="margin-bottom:.35rem">Asignado a <span class="ayuda">(toca para elegir una o varias personas)</span></label>
+          <div class="selector-chips personas" id="sel-personas"></div></div>
         <label>Prioridad<select name="prioridad">${opts(PRIORIDADES, def.prioridad)}</select></label>
       </div>
       <div class="fila tres">
@@ -1289,7 +1332,7 @@ function modalTarea(t = null, valores = {}) {
       ${t.fecha_inicio ? `<div>⏳ Inicia: <strong>${formatoFecha(t.fecha_inicio)}</strong></div>` : ""}
       ${t.repetir !== "no" ? `<div>🔁 ${REPETIR[t.repetir]}</div>` : ""}
       ${t.parent_id && tarea(t.parent_id) ? `<div>↳ Subtarea de <a data-abrir-padre="${t.parent_id}">${esc(tarea(t.parent_id).titulo)}</a></div>` : ""}
-      <div>Asignada a <strong>${esc(perfil(t.asignado_a)?.nombre || "—")}</strong> por <strong>${esc(perfil(t.creado_por)?.nombre || "—")}</strong></div>
+      <div>Asignada a <strong>${esc(asignadosDe(t).map((id) => perfil(id)?.nombre).filter(Boolean).join(", ") || "—")}</strong> por <strong>${esc(perfil(t.creado_por)?.nombre || "—")}</strong></div>
     </div>
     ${editaExtras ? seccionEtiquetas() + seccionRecordatorios() : `<div class="tarea-meta">${etiquetasDe(t.id).map(chipEtq).join("")}</div>`}`;
 
@@ -1376,6 +1419,30 @@ function modalTarea(t = null, valores = {}) {
   });
   pintarRecs();
 
+  // --- Personas asignadas (la primera elegida es la responsable principal) ---
+  const pintarPersonas = () => {
+    const cont = $("#sel-personas"); if (!cont) return;
+    const lista = E.perfiles.filter((p) => p.rol !== "invitado" || pend.personas.includes(p.id));
+    cont.innerHTML = lista.map((p) => {
+      const i = pend.personas.indexOf(p.id);
+      return `<button type="button" data-persona="${p.id}" class="${i >= 0 ? "activo" : ""}" title="${i === 0 ? "Responsable principal" : ""}">
+        ${avatar(p)} ${esc(p.nombre)}${p.id === E.yo.id ? " (yo)" : ""}${i === 0 && pend.personas.length > 1 ? " ★" : ""}</button>`;
+    }).join("") + (pend.personas.length ? "" : `<span class="ayuda">Sin asignar</span>`);
+  };
+  $("#sel-personas")?.addEventListener("click", (e) => {
+    const b = e.target.closest("[data-persona]"); if (!b) return;
+    const id = b.dataset.persona, i = pend.personas.indexOf(id);
+    i >= 0 ? pend.personas.splice(i, 1) : pend.personas.push(id);
+    pintarPersonas();
+  });
+  pintarPersonas();
+  const guardarPersonas = async (tid) => {
+    const antes = new Set(nueva ? [] : extrasDe(tid)), ahora = new Set(pend.personas.slice(1));
+    const quitar = [...antes].filter((x) => !ahora.has(x)), poner = [...ahora].filter((x) => !antes.has(x));
+    if (quitar.length) { const q = await sb.from("tarea_asignados").delete().eq("tarea_id", tid).in("usuario_id", quitar); if (q.error) throw q.error; }
+    if (poner.length) { const q = await sb.from("tarea_asignados").insert(poner.map((u) => ({ tarea_id: tid, usuario_id: u }))); if (q.error) throw q.error; }
+  };
+
   // --- Formulario principal ---
   const ft = $("#form-tarea");
   ft?.proyecto_id.addEventListener("change", () => {
@@ -1391,7 +1458,7 @@ function modalTarea(t = null, valores = {}) {
     const datos = {
       titulo: f.titulo.value.trim(), descripcion: f.descripcion.value.trim(),
       proyecto_id: f.proyecto_id.value || null, seccion_id: f.proyecto_id.value ? f.seccion_id.value || null : null,
-      asignado_a: f.asignado_a.value || null,
+      asignado_a: pend.personas[0] || null,
       fecha_limite: f.fecha_limite.value || null, hora: f.hora.value || null, duracion_min: +f.duracion_min.value || null,
       fecha_inicio: f.fecha_inicio.value || null, repetir: f.repetir.value, prioridad: +f.prioridad.value,
       ...(nueva && valores.parent_id ? { parent_id: valores.parent_id } : {}),
@@ -1402,6 +1469,7 @@ function modalTarea(t = null, valores = {}) {
     btn.disabled = true;
     const r = nueva ? await sb.from("tareas").insert({ ...datos, creado_por: E.yo.id }).select().single() : await sb.from("tareas").update(datos).eq("id", t.id).select().single();
     if (r.error) { btn.disabled = false; return aviso(errorTexto(r.error), true); }
+    try { await guardarPersonas(r.data.id); } catch (err) { aviso("La tarea se guardó, pero no se pudieron asignar todas las personas: " + errorTexto(err), true); }
     if (nueva) {
       if (pend.etiquetas.size) await sb.from("tarea_etiquetas").insert([...pend.etiquetas].map((id) => ({ tarea_id: r.data.id, etiqueta_id: id })));
       if (pend.recs.length) await sb.from("recordatorios").insert(pend.recs.map((x) => ({ tarea_id: r.data.id, en: x.en })));
@@ -1437,7 +1505,7 @@ function modalTarea(t = null, valores = {}) {
       const subs = subtareasDe(t.id);
       $("#subs-cant").textContent = subs.length ? `${subs.filter(hecha).length}/${subs.length}` : "";
       l.innerHTML = subs.map((s) => {
-        const puede = esAdmin() || s.asignado_a === E.yo.id || s.creado_por === E.yo.id;
+        const puede = puedeEditar(s);
         return `<div class="subtarea ${hecha(s) ? "completa" : ""}"><button type="button" class="check p${s.prioridad} ${hecha(s) ? "hecho" : ""}" ${puede ? `data-sub-check="${s.id}"` : "disabled"}>✓</button>
           <span data-sub-abrir="${s.id}">${esc(s.titulo)}</span>${s.asignado_a && s.asignado_a !== t.asignado_a ? avatar(perfil(s.asignado_a)) : ""}</div>`;
       }).join("") || `<p class="suave" style="margin:.2rem 0">Divide esta tarea en pasos más pequeños.</p>`;
