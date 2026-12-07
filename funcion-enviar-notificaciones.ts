@@ -124,13 +124,18 @@ async function calendario(token: string) {
   if (!tk) return new Response("Enlace no válido o renovado", { status: 404 });
   const uid = tk.usuario_id;
   const desde = new Date(Date.now() - 60 * 864e5).toISOString().slice(0, 10);
-  const [{ data: asignadas }, { data: propias }, { data: proyectos }] = await Promise.all([
+  const [{ data: asignadas }, { data: propias }, { data: proyectos }, { data: extra }] = await Promise.all([
     sb.from("tareas").select("*").eq("asignado_a", uid).not("fecha_limite", "is", null).gte("fecha_limite", desde),
     sb.from("tareas").select("*").eq("creado_por", uid).is("asignado_a", null).not("fecha_limite", "is", null).gte("fecha_limite", desde),
     sb.from("proyectos").select("id,nombre"),
+    sb.from("tarea_asignados").select("tarea_id").eq("usuario_id", uid),
   ]);
+  const ids = (extra ?? []).map((x) => x.tarea_id);
+  const { data: compartidas } = ids.length
+    ? await sb.from("tareas").select("*").in("id", ids).not("fecha_limite", "is", null).gte("fecha_limite", desde)
+    : { data: [] };
   const nombreProy = new Map((proyectos ?? []).map((p) => [p.id, p.nombre]));
-  const tareas = [...(asignadas ?? []), ...(propias ?? [])];
+  const tareas = [...new Map([...(asignadas ?? []), ...(propias ?? []), ...(compartidas ?? [])].map((t) => [t.id, t])).values()];
   const ahora = new Date().toISOString().replace(/[-:]/g, "").slice(0, 15) + "Z";
   const lineas = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//App de Tareas//ES", "CALSCALE:GREGORIAN", "METHOD:PUBLISH",
     "X-WR-CALNAME:Mis tareas", "REFRESH-INTERVAL;VALUE=DURATION:PT1H", "X-PUBLISHED-TTL:PT1H"];
