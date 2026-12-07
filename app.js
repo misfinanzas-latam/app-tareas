@@ -990,6 +990,12 @@ function parsear(texto) {
   const r = { etiquetas: [] };
   const quitar = (m) => { s = s.replace(m, " "); };
   let m = s.match(/\s[pP]([1-4])(?=\s)/); if (m) { r.prioridad = +m[1]; quitar(m[0]); }
+  m = s.match(/\s\+([^\s#@+]+)/);
+  if (m) {
+    const q = norm(m[1]);
+    const per = E.perfiles.filter((p) => p.rol !== "invitado").find((p) => norm(p.nombre).split(/\s+/).some((w) => w.startsWith(q)) || norm(p.nombre).replace(/\s+/g, "").startsWith(q));
+    if (per) { r.asignado_a = per.id; r.persona = per.nombre; quitar(m[0]); }
+  }
   m = s.match(/\s#([^\s#@]+)/);
   if (m) { const q = norm(m[1]); const p = E.proyectos.find((p) => norm(p.nombre).replace(/\s+/g, "").startsWith(q)); if (p) { r.proyecto_id = p.id; r.proyecto = p.nombre; quitar(m[0]); } }
   s = s.replace(/\s@([^\s#@]+)/g, (_, e) => { r.etiquetas.push(e); return " "; });
@@ -1031,6 +1037,7 @@ function previaRapida() {
   if (r.duracion_min) chips.push(`⏱ ${fmtDur(r.duracion_min)}`);
   if (r.prioridad) chips.push(PRIORIDADES[r.prioridad]);
   if (r.proyecto) chips.push(`📁 ${r.proyecto}`);
+  if (r.persona) chips.push(`👤 ${r.persona}`);
   if (r.repetir) chips.push(`🔁 ${REPETIR[r.repetir]}`);
   r.etiquetas.forEach((e) => chips.push(`@${e}`));
   $("#rapida-previa").innerHTML = chips.map((c) => `<span class="chip-p">${esc(c)}</span>`).join("");
@@ -1044,13 +1051,13 @@ $("#rapida").addEventListener("submit", async (e) => {
   const datos = {
     titulo: r.titulo, prioridad: r.prioridad || 4, proyecto_id: pid, fecha_limite: r.fecha || (E.vista === "hoy" ? hoy() : E.vista === "calendario" ? E.calDia : null),
     hora: r.hora || null, duracion_min: r.duracion_min || null, repetir: r.repetir || "no", creado_por: E.yo.id,
-    asignado_a: esAdmin() && !["yo", "todos"].includes(filtro()) ? filtro() : E.yo.id,
+    asignado_a: r.asignado_a || (!["yo", "todos"].includes(filtro()) && perfil(filtro()) ? filtro() : E.yo.id),
   };
   const { data, error } = await sb.from("tareas").insert(datos).select().single();
   if (error) return aviso(errorTexto(error), true);
   if (r.etiquetas.length) await ponerEtiquetasPorNombre(data.id, r.etiquetas);
   inp.value = ""; previaRapida();
-  aviso(`✓ Agregada: ${r.titulo}`);
+  aviso(`✓ Agregada: ${r.titulo}${r.persona ? " · asignada a " + r.persona : ""}`);
   await recargar();
 });
 async function ponerEtiquetasPorNombre(tid, nombres) {
@@ -1231,7 +1238,7 @@ function modalTarea(t = null, valores = {}) {
     titulo: "", descripcion: "", prioridad: 4, repetir: "no", hora: null, duracion_min: null,
     proyecto_id: E.vista === "proyecto" ? E.proyectoId : null, seccion_id: null,
     fecha_limite: E.vista === "hoy" ? hoy() : E.vista === "calendario" ? E.calDia : null, fecha_inicio: null,
-    asignado_a: esAdmin() && !["yo", "todos"].includes(filtro()) ? filtro() : E.yo.id, ...valores,
+    asignado_a: !["yo", "todos"].includes(filtro()) && perfil(filtro()) ? filtro() : E.yo.id, ...valores,
   };
   // Etiquetas y recordatorios "en espera" para tareas nuevas
   const pend = { etiquetas: new Set(nueva ? [] : etiquetasDe(t.id).map((x) => x.id)), recs: nueva ? [] : null };
