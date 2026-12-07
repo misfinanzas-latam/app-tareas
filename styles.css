@@ -146,19 +146,21 @@ legend { font-size: .85rem; font-weight: 700; padding: 0 .35rem; }
 .btn.avisos.activo { background: var(--primario-suave); color: var(--texto); border-color: transparent; }
 
 main { flex: 1; min-width: 0; padding: 0 1.6rem 6rem; }
-.barra { display: flex; align-items: center; gap: .75rem; padding: 1rem 0 .8rem; position: sticky; top: 0; z-index: 5; background: color-mix(in srgb, var(--fondo) 82%, transparent); backdrop-filter: blur(14px); }
+.barra { display: flex; align-items: center; gap: .75rem; margin: 0 -1.6rem; padding: 1rem max(1.6rem, calc(1.6rem + (100% - 1250px) / 2)) .8rem; position: sticky; top: 0; z-index: 5; background: color-mix(in srgb, var(--fondo) 82%, transparent); backdrop-filter: blur(14px); }
 .barra h2 { margin: 0; font-size: 1.6rem; font-weight: 800; letter-spacing: -.02em; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: flex; align-items: center; gap: .4rem; }
 .barra-acciones { display: flex; gap: .5rem; align-items: center; }
 .barra-acciones select { width: auto; max-width: 180px; padding: .5rem .6rem; font-size: .9rem; }
 .btn-icono.menu { display: none; font-size: 1.4rem; }
-#contenido { max-width: 880px; }
+#contenido { max-width: 1250px; margin-inline: auto; }
+body.ancho #contenido, body.ancho .rapida { max-width: none; }
+body.ancho .barra { padding-left: 1.6rem; padding-right: 1.6rem; }
 .fab { display: none; }
 .subt { font-weight: 500; color: var(--texto-2); font-size: .9rem; letter-spacing: 0; }
 .suave { color: var(--texto-2); font-size: .88rem; }
 .rojo-t { color: var(--rojo); }
 
 /* ---------- Entrada rápida ---------- */
-.rapida { max-width: 880px; margin-bottom: 1rem; background: var(--superficie); border: 1px solid var(--borde); border-radius: var(--radio); padding: .35rem .35rem .35rem .9rem; box-shadow: var(--sombra); }
+.rapida { max-width: 1250px; margin-inline: auto; margin-bottom: 1rem; background: var(--superficie); border: 1px solid var(--borde); border-radius: var(--radio); padding: .35rem .35rem .35rem .9rem; box-shadow: var(--sombra); }
 .rapida-fila { display: flex; gap: .5rem; align-items: center; }
 .rapida input { background: transparent; padding: .55rem 0; border: none; box-shadow: none; }
 .rapida input:focus { box-shadow: none; background: transparent; }
@@ -421,6 +423,7 @@ dialog[open] { animation: aparece .18s ease-out; }
   .velo.visible { display: block; }
   .btn-icono.menu { display: block; }
   main { padding: 0 .9rem 6rem; }
+  .barra { margin: 0 -.9rem; padding-left: .9rem; padding-right: .9rem; }
   .barra { padding-top: max(.8rem, env(safe-area-inset-top)); }
   .barra h2 { font-size: 1.35rem; }
   .barra-acciones select { max-width: 125px; }
@@ -442,4 +445,24 @@ dialog[open] { animation: aparece .18s ease-out; }
   .fase-fila input[name=f_nombre] { grid-column: 1 / -1; }
   .columna { flex-basis: 82vw; }
   .prod { grid-template-columns: 1fr; justify-items: center; }
+}
+
+/* ---------- Calendario: franjas de proyectos y fases ---------- */
+.franjas { display: flex; flex-direction: column; gap: 2px; margin: 3px -.3rem 0; }
+.fr { display: block; height: 17px; line-height: 17px; font-size: .66rem; font-style: normal; font-weight: 700; padding: 0 5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  background: color-mix(in srgb, var(--c) 26%, transparent); color: var(--texto); cursor: pointer; }
+.fr.proyecto { background: color-mix(in srgb, var(--c) 42%, transparent); }
+.fr.ini { margin-left: .3rem; border-radius: 7px 0 0 7px; border-left: 3px solid var(--c); }
+.fr.fin { margin-right: .3rem; border-top-right-radius: 7px; border-bottom-right-radius: 7px; }
+.fr.vacia { background: transparent; cursor: default; }
+.franjas .mas { font-size: .62rem; color: var(--texto-2); padding-left: .35rem; }
+.sem-todo .franjas { margin: 0 -3px; }
+.cal-rangos { margin-left: .6rem; font-size: .85rem; white-space: nowrap; }
+.cal-lista .mini-proyecto { cursor: pointer; }
+@media (max-width: 860px) {
+  .dia .franjas { margin: 2px -.15rem 0; gap: 1px; }
+  .dia .fr { height: 5px; font-size: 0; padding: 0; border-left-width: 0; }
+  .dia .fr.ini { margin-left: .15rem; }
+  .dia .fr.fin { margin-right: .15rem; }
+  .dia .franjas .mas { display: none; }
 }
