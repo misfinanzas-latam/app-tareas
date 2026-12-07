@@ -496,3 +496,34 @@ dialog form .modal-pie { position: sticky; bottom: 0; z-index: 3; background: va
 .fila-eq { display: grid; grid-template-columns: 1fr auto auto; gap: .8rem; align-items: center; padding: .3rem .2rem; border-bottom: 1px solid var(--borde); }
 .fila-eq .fe-nombre { display: flex; align-items: center; gap: .4rem; font-size: .9rem; }
 .fila-eq .avatar { width: 24px; height: 24px; font-size: .6rem; }
+/* ---------- Barra inferior (celular y tablet) ---------- */
+.barra-inferior { display: none; }
+@media (max-width: 860px) {
+  .barra-inferior {
+    display: grid; grid-template-columns: repeat(5, 1fr); position: fixed; left: .6rem; right: .6rem;
+    bottom: calc(.6rem + env(safe-area-inset-bottom)); z-index: 35; padding: .35rem;
+    background: color-mix(in srgb, var(--superficie) 88%, transparent); backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px);
+    border: 1px solid var(--borde); border-radius: 22px; box-shadow: 0 10px 30px rgb(0 0 0 / .14);
+  }
+  .barra-inferior a { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
+    padding: .45rem 0 .35rem; border-radius: 16px; color: var(--texto-2); font-size: .66rem; font-weight: 600; text-decoration: none;
+    cursor: pointer; -webkit-tap-highlight-color: transparent; transition: background .2s, color .2s; }
+  .barra-inferior svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
+  .barra-inferior a.activo { background: var(--degradado); color: var(--gk); box-shadow: 0 6px 14px color-mix(in srgb, var(--g2) 30%, transparent); }
+  .barra-inferior a:active { transform: scale(.95); }
+  .barra-inferior .insignia { position: absolute; top: 3px; right: calc(50% - 20px); min-width: 16px; height: 16px; padding: 0 4px; border-radius: 99px;
+    background: var(--rojo); color: #fff; font-size: .6rem; font-style: normal; font-weight: 700; display: grid; place-items: center; }
+  .barra-inferior .insignia:empty { display: none; }
+  main { padding-bottom: calc(7.5rem + env(safe-area-inset-bottom)); }
+  .fab { bottom: calc(5.6rem + env(safe-area-inset-bottom)); }
+  .aviso { bottom: calc(6rem + env(safe-area-inset-bottom)); }
+  dialog[open] ~ .barra-inferior { display: none; }
+}
+
+/* Campo con error y aviso dentro de ventanas */
+.campo-error { border-color: var(--rojo) !important; box-shadow: 0 0 0 3px rgb(220 38 38 / .18) !important; }
+dialog .aviso { z-index: 10; bottom: calc(5.5rem + env(safe-area-inset-bottom)); }
+dialog fieldset { min-width: 0; }
+.fase-fila > * { min-width: 0; }
+.fase-fila input[type=date] { width: 100%; }
+@media (max-width: 480px) { .fila-eq { grid-template-columns: 1fr 1fr; gap: .2rem .6rem; } .fila-eq .fe-nombre { grid-column: 1 / -1; } }
