@@ -77,7 +77,7 @@ const E = {
   etiquetas: [], tareaEtiquetas: [], filtros: [], plantillas: [], recordatorios: [],
   vista: "hoy", proyectoId: null, pestañaProy: "lista", verTerminados: false,
   persona: "yo", personaProy: "todos",
-  calModo: "mes", calMes: hoy().slice(0, 7), calDia: hoy(), calSemana: lunesDe(hoy()),
+  calModo: "mes", personaCal: "todos", calRangos: true, calMes: hoy().slice(0, 7), calDia: hoy(), calSemana: lunesDe(hoy()),
   filtroId: null, busqueda: "",
   iniciado: false,
 };
@@ -232,9 +232,10 @@ function suscribirCambios() {
 }
 
 // Tareas "mías" según el filtro de persona
-const filtro = () => (E.vista === "proyecto" ? E.personaProy : E.persona);
+const filtro = () => (E.vista === "proyecto" ? E.personaProy : E.vista === "calendario" ? E.personaCal : E.persona);
 function tareasDelFiltro() {
   const f = filtro();
+  if (E.vista === "calendario") return f === "todos" ? E.tareas : f === "yo" ? mias() : E.tareas.filter((t) => t.asignado_a === f);
   if (E.vista === "proyecto") return f === "todos" ? E.tareas : E.tareas.filter((t) => t.asignado_a === (f === "yo" ? E.yo.id : f));
   if (!esAdmin()) return E.tareas.filter((t) => t.asignado_a === E.yo.id || (!t.asignado_a && t.creado_por === E.yo.id));
   if (f === "todos") return E.tareas;
@@ -283,7 +284,7 @@ $("#nav-filtros").onclick = (e) => { const a = e.target.closest("a[data-filtro]"
 $("#btn-menu").onclick = () => { $("#lateral").classList.add("abierto"); $("#velo").classList.add("visible"); };
 $("#velo").onclick = cerrarMenu;
 function cerrarMenu() { $("#lateral").classList.remove("abierto"); $("#velo").classList.remove("visible"); }
-$("#filtro-persona").onchange = (e) => { E.vista === "proyecto" ? (E.personaProy = e.target.value) : (E.persona = e.target.value); render(); };
+$("#filtro-persona").onchange = (e) => { const v = e.target.value; if (E.vista === "proyecto") E.personaProy = v; else if (E.vista === "calendario") E.personaCal = v; else E.persona = v; render(); };
 $("#btn-nueva").onclick = () => modalTarea();
 $("#fab").onclick = () => modalTarea();
 $("#btn-nuevo-proyecto").onclick = () => modalProyecto();
@@ -311,7 +312,8 @@ function render() {
     personas.filter((p) => p.id !== E.yo.id).map((p) => `<option value="${p.id}">${esc(p.nombre)}</option>`).join("");
   fp.value = filtro();
   if (!fp.value) fp.value = "todos";
-  fp.classList.toggle("oculto", ["equipo", "proyectos", "panel", "filtros", "actividad", "buscar", "filtro"].includes(E.vista) || (!esAdmin() && !enProy));
+  fp.classList.toggle("oculto", ["equipo", "proyectos", "panel", "filtros", "actividad", "buscar", "filtro"].includes(E.vista) || (!esAdmin() && !enProy && E.vista !== "calendario"));
+  document.body.classList.toggle("ancho", ["calendario", "proyecto", "proyectos"].includes(E.vista));
   $("#rapida").classList.toggle("oculto", ["equipo", "filtros", "actividad", "proyectos"].includes(E.vista));
 
   // Menú lateral
@@ -482,10 +484,63 @@ function vistaCompletadas() {
 }
 
 // ---------- Calendario: mes y semana (bloques de tiempo) ----------
+// Tareas: por fecha límite (o fecha de inicio si no tiene límite)
+const fechaCal = (t) => t.fecha_limite || t.fecha_inicio;
+// Proyectos y fases como franjas de varios días, filtradas por persona
+function rangosCal() {
+  if (!E.calRangos) return [];
+  const f = E.personaCal, uid = f === "yo" ? E.yo.id : f;
+  const participa = (p) => f === "todos" || p.responsable_id === uid || E.miembros.some((m) => m.proyecto_id === p.id && m.usuario_id === uid) ||
+    E.tareas.some((t) => t.proyecto_id === p.id && t.asignado_a === uid);
+  const items = [];
+  for (const p of E.proyectos.filter((p) => !p.archivado && participa(p))) {
+    const fases = seccionesDe(p.id);
+    const fechas = [p.fecha_inicio, p.fecha_fin, ...fases.flatMap((s) => [s.fecha_inicio, s.fecha_fin]),
+      ...E.tareas.filter((t) => t.proyecto_id === p.id).flatMap((t) => [t.fecha_inicio, t.fecha_limite])].filter(Boolean).sort();
+    const ini = p.fecha_inicio || fechas[0], fin = p.fecha_fin || fechas.at(-1);
+    if (ini && fin) items.push({ tipo: "proyecto", pid: p.id, label: p.nombre, color: p.color, ini: ini < fin ? ini : fin, fin: ini < fin ? fin : ini, mal: ini > fin });
+    for (const s of fases) {
+      const a = s.fecha_inicio || s.fecha_fin, b = s.fecha_fin || s.fecha_inicio;
+      if (a) items.push({ tipo: "fase", pid: p.id, label: s.nombre, proy: p.nombre, color: p.color, ini: a < b ? a : b, fin: a < b ? b : a, mal: a > b });
+    }
+  }
+  return items.sort((x, y) => x.ini.localeCompare(y.ini) || (x.tipo === "proyecto" ? -1 : 1));
+}
+// Reparte las franjas de una semana en carriles para que no se encimen
+function carrilesSemana(items, d0, d6) {
+  const enSemana = items.filter((it) => it.ini <= d6 && it.fin >= d0), finCarril = [];
+  return enSemana.map((it) => {
+    const a = it.ini < d0 ? d0 : it.ini;
+    let c = finCarril.findIndex((fin) => fin < a);
+    if (c < 0) { c = finCarril.length; finCarril.push(""); }
+    finCarril[c] = it.fin > d6 ? d6 : it.fin;
+    return { ...it, c };
+  });
+}
+function franjasDia(iso, semana, d0, d6, max = 3) {
+  const n = Math.min(max, semana.reduce((m, it) => Math.max(m, it.c + 1), 0));
+  if (!n) return "";
+  let html = "";
+  for (let c = 0; c < n; c++) {
+    const it = semana.find((x) => x.c === c && x.ini <= iso && x.fin >= iso);
+    if (!it) { html += `<i class="fr vacia"></i>`; continue; }
+    const ini = iso === it.ini, fin = iso === it.fin, etq = ini || iso === d0;
+    html += `<i class="fr ${it.tipo} ${ini ? "ini" : ""} ${fin ? "fin" : ""}" style="--c:${esc(it.color)}" data-g="proyecto:${it.pid}"
+      title="${esc((it.tipo === "fase" ? it.proy + " › " : "") + it.label)} · ${fechaCorta(it.ini)} → ${fechaCorta(it.fin)}">${etq ? (it.tipo === "proyecto" ? "🏗️ " : "") + esc(it.label) : "&nbsp;"}</i>`;
+  }
+  const ocultas = semana.filter((x) => x.c >= n && x.ini <= iso && x.fin >= iso).length;
+  return `<div class="franjas">${html}${ocultas ? `<small class="mas">+${ocultas} fases</small>` : ""}</div>`;
+}
 function vistaCalendario() {
   titulo("Calendario");
-  const seg = `<div class="segmentado"><button data-cal-modo="mes" class="${E.calModo === "mes" ? "activo" : ""}">Mes</button><button data-cal-modo="semana" class="${E.calModo === "semana" ? "activo" : ""}">Semana</button></div>`;
+  const seg = `<div class="segmentado"><button data-cal-modo="mes" class="${E.calModo === "mes" ? "activo" : ""}">Mes</button><button data-cal-modo="semana" class="${E.calModo === "semana" ? "activo" : ""}">Semana</button></div>
+    <label class="check-inline cal-rangos"><input type="checkbox" id="cal-rangos" ${E.calRangos ? "checked" : ""}/> Proyectos y fases</label>`;
   E.calModo === "semana" ? calendarioSemana(seg) : calendarioMes(seg);
+  $("#cal-rangos")?.addEventListener("change", (e) => { E.calRangos = e.target.checked; render(); });
+}
+function avisoRangos(rangos) {
+  const malos = rangos.filter((r) => r.mal);
+  return malos.length ? `<div class="nota" style="margin-top:.8rem">⚠️ <strong>Fechas sospechosas:</strong> ${malos.map((r) => `«${esc(r.label)}» termina (${fechaCorta(r.ini)}) antes de empezar (${fechaCorta(r.fin)})`).join("; ")}. Revísalas en ✏️ Editar proyecto.</div>` : "";
 }
 function calendarioMes(seg) {
   const [y, m] = E.calMes.split("-").map(Number);
@@ -494,44 +549,52 @@ function calendarioMes(seg) {
   const inicio = new Date(primero); inicio.setDate(1 - ((primero.getDay() + 6) % 7));
   const h = hoy();
   const porDia = {};
-  tareasDelFiltro().filter((t) => t.fecha_limite).forEach((t) => (porDia[t.fecha_limite] ||= []).push(t));
-  let celdas = "";
+  tareasDelFiltro().filter(fechaCal).forEach((t) => (porDia[fechaCal(t)] ||= []).push(t));
+  const rangos = rangosCal();
+  let celdas = "", semana = [], d0 = "", d6 = "";
   for (let i = 0; i < 42; i++) {
     const d = new Date(inicio); d.setDate(inicio.getDate() + i);
     const iso = isoLocal(d);
     if (i >= 35 && d.getMonth() !== m - 1) break;
+    if (i % 7 === 0) { d0 = iso; d6 = sumarDias(iso, 6); semana = carrilesSemana(rangos, d0, d6); }
     const ts = ordenar(porDia[iso] || []);
     const pend = ts.filter((t) => !hecha(t)).length;
     const color = (t) => esc(proyecto(t.proyecto_id)?.color || "#9ca3af");
     celdas += `<div class="dia ${d.getMonth() !== m - 1 ? "fuera" : ""} ${iso === h ? "es-hoy" : ""} ${iso === E.calDia ? "sel" : ""} ${pend && iso < h ? "con-vencidas" : ""}" data-dia="${iso}">
       <span class="num">${d.getDate()}</span>
-      <div class="chips">${ts.slice(0, 3).map((t) => `<span class="chip ${hecha(t) ? "hecha" : ""}" data-id="${t.id}" style="--c:${color(t)}">${t.hora ? horaCorta(t.hora) + " " : ""}${esc(t.titulo)}</span>`).join("")}
+      ${franjasDia(iso, semana, d0, d6)}
+      <div class="chips">${ts.slice(0, 3).map((t) => `<span class="chip ${hecha(t) ? "hecha" : ""}" data-id="${t.id}" style="--c:${color(t)}">${t.hora ? horaCorta(t.hora) + " " : ""}${!t.fecha_limite ? "⏳ " : ""}${esc(t.titulo)}</span>`).join("")}
       ${ts.length > 3 ? `<span class="mas">+${ts.length - 3}</span>` : ""}</div>
       ${ts.length ? `<span class="puntos">${ts.slice(0, 4).map((t) => `<i style="background:${color(t)}"></i>`).join("")}</span>` : ""}
     </div>`;
   }
   const delDia = ordenar(porDia[E.calDia] || []);
+  const rangosDia = rangos.filter((r) => r.ini <= E.calDia && r.fin >= E.calDia);
   contenido(`
     <div class="cal-cabeza"><button class="btn chico" data-mes="-1">‹</button><strong class="cal-mes">${nombreMes}</strong><button class="btn chico" data-mes="1">›</button>
       <button class="btn texto" data-mes="0">Hoy</button>${seg}</div>
     <div class="calendario">${["Lun", "Mar", "Mié", "Jue", "Vie", "Sáb", "Dom"].map((d) => `<div class="dsem">${d}</div>`).join("")}${celdas}</div>
+    ${avisoRangos(rangos)}
     <section class="grupo cal-lista"><h3>${mayus(formatoFecha(E.calDia))} · ${fecha(E.calDia).toLocaleDateString("es", { day: "numeric", month: "long" })}
       <span class="cant">${delDia.length}</span><button class="btn texto no-invitado" data-nueva-fecha="${E.calDia}" style="margin-left:auto">＋ Tarea este día</button></h3>
-      ${delDia.map((t) => filaTarea(t)).join("") || `<p class="suave">Sin tareas este día.</p>`}</section>`);
+      ${rangosDia.map((r) => `<a class="mini-proyecto" data-g="proyecto:${r.pid}"><span class="punto" style="background:${esc(r.color)};margin-left:0"></span>
+        <span class="mp-nombre">${r.tipo === "proyecto" ? "🏗️ " : "📂 "}${esc(r.label)}</span><small>${r.tipo === "fase" ? esc(r.proy) + " · " : ""}${fechaCorta(r.ini)} → ${fechaCorta(r.fin)}</small></a>`).join("")}
+      ${delDia.map((t) => filaTarea(t)).join("") || (rangosDia.length ? "" : `<p class="suave">Sin tareas este día.</p>`)}</section>`);
 }
 const HORA_INI = 6, HORA_FIN = 22, ALTO = 44;
 function calendarioSemana(seg) {
   const lun = E.calSemana, h = hoy();
   const dias = Array.from({ length: 7 }, (_, i) => sumarDias(lun, i));
   const rango = `${fechaCorta(dias[0])} – ${fechaCorta(dias[6])}`;
-  const lista = tareasDelFiltro().filter((t) => t.fecha_limite >= dias[0] && t.fecha_limite <= dias[6]);
+  const lista = tareasDelFiltro().filter((t) => fechaCal(t) >= dias[0] && fechaCal(t) <= dias[6]);
+  const semRangos = carrilesSemana(rangosCal(), dias[0], dias[6]);
   const color = (t) => esc(proyecto(t.proyecto_id)?.color || "#9ca3af");
   let cab = `<div class="sem-cab"></div>`, todo = `<div class="sem-todo" style="border-left:none;font-size:.65rem;color:var(--texto-2);justify-content:center">todo el día</div>`, cols = "";
   for (const d of dias) {
     const f = fecha(d);
     cab += `<div class="sem-cab ${d === h ? "es-hoy" : ""}">${f.toLocaleDateString("es", { weekday: "short" })}<strong>${f.getDate()}</strong></div>`;
-    const sinHora = ordenar(lista.filter((t) => t.fecha_limite === d && !t.hora));
-    todo += `<div class="sem-todo">${sinHora.map((t) => `<span class="chip ${hecha(t) ? "hecha" : ""}" data-id="${t.id}" style="--c:${color(t)}">${esc(t.titulo)}</span>`).join("")}</div>`;
+    const sinHora = ordenar(lista.filter((t) => fechaCal(t) === d && (!t.hora || !t.fecha_limite)));
+    todo += `<div class="sem-todo">${franjasDia(d, semRangos, dias[0], dias[6], 4)}${sinHora.map((t) => `<span class="chip ${hecha(t) ? "hecha" : ""}" data-id="${t.id}" style="--c:${color(t)}">${esc(t.titulo)}</span>`).join("")}</div>`;
     // bloques con hora, en carriles para no encimarse
     const conHora = lista.filter((t) => t.fecha_limite === d && t.hora).map((t) => {
       const [hh, mm] = t.hora.split(":").map(Number);
@@ -1470,6 +1533,8 @@ function modalProyecto(p = null) {
       if (agregar.length) { const q = await sb.from("proyecto_miembros").insert(agregar.map((u) => ({ proyecto_id: pid, usuario_id: u }))); if (q.error) throw q.error; }
       const filas = $$(".fase-fila", f).map((el, i) => ({ id: el.dataset.faseId || null, nombre: el.querySelector("[name=f_nombre]").value.trim(),
         fecha_inicio: el.querySelector("[name=f_inicio]").value || null, fecha_fin: el.querySelector("[name=f_fin]").value || null, orden: i })).filter((x) => x.nombre);
+      const faseMal = filas.find((x) => x.fecha_inicio && x.fecha_fin && x.fecha_inicio > x.fecha_fin);
+      if (faseMal) throw new Error(`La fase «${faseMal.nombre}» termina antes de empezar. Revisa el año de sus fechas.`);
       const quedan = new Set(filas.filter((x) => x.id).map((x) => x.id));
       const borrar = fases.filter((s) => !quedan.has(s.id)).map((s) => s.id);
       if (borrar.length) { const q = await sb.from("secciones").delete().in("id", borrar); if (q.error) throw q.error; }
