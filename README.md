@@ -1,0 +1,102 @@
+# App de Tareas (Supabase + GitHub Pages)
+
+**🔗 App publicada:** https://misfinanzas-latam.github.io/app-tareas/
+**Base de datos:** proyecto Supabase `app-tareas` (ya configurado; `config.js` ya tiene la URL y la clave pública)
+
+App sencilla para asignar tareas a tu equipo, organizada por proyectos, con comentarios y fotos.
+Funciona en **teléfono, tablet y computadora** y se puede **instalar como app** desde el navegador.
+
+## ¿Qué incluye?
+
+| Función | Admin | Miembro |
+|---|---|---|
+| Ver tareas | Todas (filtra por persona) | Solo las suyas |
+| Crear proyectos | ✅ | ❌ |
+| Crear tareas y asignarlas | ✅ a cualquiera | ✅ solo para sí mismo |
+| Editar título, fecha, prioridad | ✅ | Solo en tareas que él creó |
+| Cambiar estado (pendiente / en progreso / completada) | ✅ | ✅ |
+| Comentar y subir fotos | ✅ | ✅ en sus tareas |
+| Cambiar roles del equipo | ✅ | ❌ |
+
+Vistas: **Hoy** (incluye vencidas), **Próximos 7 días**, **Todas**, **Completadas**, **por Proyecto** y **Equipo**.
+Los cambios se ven al instante en todos los dispositivos (tiempo real).
+
+> 🔑 **El primer usuario que se registre queda como Admin.** Regístrate tú primero.
+
+---
+
+## Paso 1 — Preparar la base de datos (Supabase)
+
+1. Entra a <https://supabase.com/dashboard> y abre tu proyecto.
+2. Menú izquierdo → **SQL Editor** → **New query**.
+3. Abre el archivo `esquema.sql`, copia **todo** y pégalo.
+4. Presiona **Run**. Debe decir *Success*.
+5. Menú → **Project Settings** → **API** (o **Data API / API Keys**). Copia:
+   - **Project URL** (ej. `https://abcd1234.supabase.co`)
+   - **anon / publishable key** (texto largo).
+   - ⚠️ **No** copies la `service_role` / `secret` key: esa nunca va en la app.
+
+## Paso 2 — Configurar la app
+
+Abre `config.js` y pega los dos valores:
+
+```js
+SUPABASE_URL: "https://abcd1234.supabase.co",
+SUPABASE_ANON_KEY: "eyJhbGciOi....",
+APP_NAME: "Tareas",   // cámbialo si quieres otro nombre
+```
+
+## Paso 3 — Subir a GitHub
+
+1. En <https://github.com/new> crea un repositorio (ej. `app-tareas`). Puede ser **público**
+   (en el plan gratis, GitHub Pages solo funciona con repos públicos).
+2. Botón **Add file → Upload files** → arrastra **todo el contenido** de esta carpeta
+    → **Commit changes**.
+
+> La anon key queda visible en el repo público. Es normal y seguro: está diseñada para ser pública,
+> y lo que protege los datos son las reglas de seguridad del `esquema.sql`.
+
+## Paso 4 — Publicar con GitHub Pages
+
+1. En el repo: **Settings → Pages**.
+2. *Source*: **Deploy from a branch** → Branch **main** → carpeta **/(root)** → **Save**.
+3. En 1–2 minutos aparecerá tu enlace: `https://TU-USUARIO.github.io/app-tareas/`
+
+## Paso 5 — Decirle a Supabase cuál es tu enlace
+
+Para que funcionen los correos de confirmación y "olvidé mi contraseña":
+
+1. Supabase → **Authentication → URL Configuration**.
+2. **Site URL**: pega tu enlace de GitHub Pages.
+3. **Redirect URLs**: agrega el mismo enlace → **Save**.
+
+## Paso 6 — Usarla
+
+1. Abre el enlace → **Regístrate** (tú primero → serás Admin).
+2. Comparte el enlace con tu equipo para que se registren.
+3. En **Equipo** verás a todos y podrás nombrar otros admins.
+
+### Instalar en el teléfono / tablet
+- **Android (Chrome):** menú ⋮ → *Instalar app* / *Agregar a pantalla principal*.
+- **iPhone/iPad (Safari):** botón Compartir → *Agregar a inicio*.
+- **Computadora (Chrome/Edge):** ícono de instalar en la barra de direcciones.
+
+---
+
+## Opciones útiles en Supabase
+
+| Situación | Dónde se cambia |
+|---|---|
+| No quieres que los usuarios confirmen por correo | Authentication → Providers (o Sign In / Up) → Email → desactivar *Confirm email* |
+| No quieres que cualquiera con el enlace se registre | Authentication → desactivar *Allow new users to sign up* y crear/invitar usuarios desde **Authentication → Users → Add user** |
+| Cambiar un rol manualmente | Table Editor → `perfiles` → columna `rol` (`admin` o `miembro`) |
+
+## Actualizar la app después
+
+Edita los archivos en GitHub (o súbelos de nuevo). Si cambias algo, abre `sw.js` y sube la versión
+(`tareas-v1` → `tareas-v2`) para que los teléfonos tomen la versión nueva.
+
+## Límites del plan gratis (referencia, revísalos en supabase.com/pricing)
+- Base de datos de 500 MB y 1 GB de archivos: las fotos se comprimen a ~300 KB c/u
+  (≈ 3,000 fotos).
+- Los proyectos gratis se **pausan tras ~7 días sin uso**; se reactivan desde el panel.
