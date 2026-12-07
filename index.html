@@ -47,18 +47,23 @@
         <strong id="nombre-app">Tareas</strong>
       </div>
       <nav id="nav-principal">
+        <a data-vista="panel"><span class="ico">📊</span>Panel</a>
         <a data-vista="hoy"><span class="ico">☀️</span>Hoy <em class="contador" id="c-hoy"></em></a>
         <a data-vista="proximo"><span class="ico">📅</span>Próximos 7 días</a>
+        <a data-vista="calendario"><span class="ico">🗓️</span>Calendario</a>
         <a data-vista="todas"><span class="ico">📋</span>Todas mis tareas</a>
+        <a data-vista="programadas"><span class="ico">⏳</span>Programadas <em class="contador" id="c-prog"></em></a>
         <a data-vista="completadas"><span class="ico">✅</span>Completadas</a>
+        <a data-vista="proyectos"><span class="ico">🏗️</span>Proyectos</a>
         <a data-vista="equipo" class="solo-admin"><span class="ico">👥</span>Equipo</a>
       </nav>
       <div class="lateral-seccion">
-        <span>Proyectos</span>
+        <span>Mis proyectos</span>
         <button class="btn-icono solo-admin" id="btn-nuevo-proyecto" title="Nuevo proyecto">＋</button>
       </div>
       <nav id="nav-proyectos"></nav>
       <div class="lateral-pie">
+        <button class="btn avisos" id="btn-avisos">🔕 Activar recordatorios</button>
         <div id="yo" class="yo"></div>
         <button class="btn texto" id="btn-salir">Cerrar sesión</button>
       </div>
@@ -70,7 +75,7 @@
         <button class="btn-icono menu" id="btn-menu" aria-label="Menú">☰</button>
         <h2 id="titulo-vista">Hoy</h2>
         <div class="barra-acciones">
-          <select id="filtro-persona" class="solo-admin" title="Ver tareas de…"></select>
+          <select id="filtro-persona" title="Ver tareas de…"></select>
           <button class="btn primario escritorio" id="btn-nueva">＋ Nueva tarea</button>
         </div>
       </header>

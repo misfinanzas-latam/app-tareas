@@ -12,4 +12,7 @@ export const CONFIG = {
 
   // Nombre que se muestra en la app
   APP_NAME: "Tareas",
+
+  // Clave PÚBLICA para notificaciones push (la privada está solo en Supabase)
+  VAPID_PUBLIC_KEY: "BKkbcAH0pB3aV2VOZQAsJhdmNq6tmgRhyVA0OZWhtfYsTB9lzZRtvDrU405cumotcwxLqiP7dOq9HNynK4Ef0gE",
 };

@@ -23,6 +23,23 @@ Los cambios se ven al instante en todos los dispositivos (tiempo real).
 
 > 🔑 **El primer usuario que se registre queda como Admin.** Regístrate tú primero.
 
+## Novedades v2
+- **Panel de pendientes** (tipo widget): vencidas, hoy, mañana, semana y avance de proyectos.
+- **Proyectos completos**: cliente, ubicación, responsable, fechas, estado (activo/pausado/terminado), **miembros** (ven todo el proyecto) y **fases**.
+- **Cronograma (Gantt)** por proyecto y general.
+- **Calendario mensual**.
+- **Programación**: fecha de inicio futura (vista *Programadas*), **tareas repetitivas** (diaria, semanal, mensual, anual).
+- **Recordatorios push** con hora exacta y **aviso al asignar** una tarea, en celular y computadora.
+  Cada persona debe tocar **«🔔 Activar recordatorios»** en cada dispositivo.
+  - Android/PC (Chrome, Edge, Firefox): funciona directo. En **Brave**: Configuración → Privacidad → activar «Usar servicios de Google para mensajes push».
+  - iPhone/iPad: primero *Compartir → Agregar a inicio* y abrir la app desde ese ícono.
+- **Accesos directos**: mantén presionado el ícono de la app instalada → Panel, Nueva tarea, Calendario, Hoy.
+
+### Piezas en Supabase (v2)
+- `migracion-v2.sql`: ejecutar después de `esquema.sql`.
+- `funcion-enviar-notificaciones.ts`: Edge Function `enviar-notificaciones`, con secretos `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT`, `CRON_SECRET`.
+- Un cron (`pg_cron` + `pg_net`) llama a la función cada minuto.
+
 ---
 
 ## Paso 1 — Preparar la base de datos (Supabase)
