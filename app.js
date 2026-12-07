@@ -1356,7 +1356,7 @@ async function comprimirFoto(file, max = 1600, calidad = 0.8) {
 async function enviarComentario(tareaId, f) {
   const texto = f.texto.value.trim(), archivo = f.archivo.files[0];
   if (!texto && !archivo) return;
-  if (archivo && archivo.size > 25 * 1048576) return aviso("El archivo pesa más de 25 MB.", true);
+  if (archivo && archivo.size > 10 * 1048576) return aviso("El archivo pesa más de 10 MB (máximo permitido).", true);
   const btn = f.querySelector("[type=submit]");
   btn.disabled = true; btn.textContent = archivo ? "Subiendo…" : "Enviando…";
   try {
