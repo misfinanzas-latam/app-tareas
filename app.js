@@ -585,7 +585,7 @@ function vistaCalendario() {
 }
 function avisoRangos(rangos) {
   const malos = rangos.filter((r) => r.mal);
-  return malos.length ? `<div class="nota" style="margin-top:.8rem">⚠️ <strong>Fechas sospechosas:</strong> ${malos.map((r) => `«${esc(r.label)}» termina (${fechaCorta(r.ini)}) antes de empezar (${fechaCorta(r.fin)})`).join("; ")}. Revísalas en ✏️ Editar proyecto.</div>` : "";
+  return malos.length ? `<div class="nota" style="margin-top:.8rem">⚠️ <strong>Fechas sospechosas:</strong> ${malos.map((r) => `«${esc(r.label)}» termina (${fechaCorta(r.ini)}) antes de empezar (${fechaCorta(r.fin)})`).join("; ")}. Revísalas en ⚙️ Configurar → Fases.</div>` : "";
 }
 function calendarioMes(seg) {
   const [y, m] = E.calMes.split("-").map(Number);
@@ -683,12 +683,13 @@ function vistaProyectos() {
     const a = avanceProyecto(p.id), r = perfil(p.responsable_id), ms = miembrosDe(p.id);
     const atrasado = p.fecha_fin && p.fecha_fin < hoy() && p.estado !== "terminado";
     return `<a class="tarjeta-proy" href="#p/${p.id}" style="--c:${esc(p.color)}">
-      <div class="tp-cab"><strong>${esc(p.nombre)}</strong><span class="estado-proy ${p.estado}">${ESTADOS_PROY[p.estado]}</span></div>
+      <div class="tp-cab"><strong>${esc(p.nombre)}</strong><span class="estado-proy ${p.estado}">${ESTADOS_PROY[p.estado]}</span>
+        ${esEncargado(p.id) ? `<button class="btn-icono tp-config" data-editar-proy="${p.id}" title="Configurar proyecto" aria-label="Configurar proyecto">⚙️</button>` : ""}</div>
       ${p.cliente || p.ubicacion ? `<small>${esc([p.cliente, p.ubicacion].filter(Boolean).join(" · "))}</small>` : ""}
       <div class="tp-avance"><span>${a.pct}% completado</span><span>${a.completadas}/${a.total}</span></div>${barra(a.pct, p.color)}
       <div class="tp-pie">
         <span>${p.fecha_inicio || p.fecha_fin ? `📅 ${fechaCorta(p.fecha_inicio) || "…"} → <span class="${atrasado ? "rojo-t" : ""}">${fechaCorta(p.fecha_fin) || "…"}</span>` : ""}</span>
-        <span class="avatares">${r ? avatar(r, "resp") : ""}${ms.filter((x) => x.id !== r?.id).slice(0, 4).map((x) => avatar(x)).join("")}</span>
+        <span class="avatares ${esEncargado(p.id) ? "tocable" : ""}" ${esEncargado(p.id) ? `data-equipo="${p.id}" title="Cambiar equipo"` : ""}>${r ? avatar(r, "resp") : ""}${ms.filter((x) => x.id !== r?.id).slice(0, 4).map((x) => avatar(x)).join("")}${esEncargado(p.id) ? `<span class="avatar mas-av">＋</span>` : ""}</span>
       </div>
       ${a.vencidas ? `<small class="rojo-t">⚠️ ${a.vencidas} tareas vencidas</small>` : ""}
     </a>`;
@@ -700,7 +701,7 @@ function vistaProyectos() {
   const plantillas = esAdmin() && E.plantillas.length ? `<section class="grupo"><h3>📑 Plantillas <span class="cant">${E.plantillas.length}</span></h3>
     ${E.plantillas.map((pl) => `<div class="fila-filtro"><a>${esc(pl.nombre)}</a><small class="suave">${(pl.datos.tareas || []).length} tareas · ${(pl.datos.fases || []).length} fases</small>
       <button class="btn-icono" data-borrar-plantilla="${pl.id}" title="Eliminar plantilla">🗑</button></div>`).join("")}
-    <p class="suave">Usa una plantilla al crear un proyecto nuevo. Para crear una: ✏️ Editar proyecto → «Guardar como plantilla».</p></section>` : "";
+    <p class="suave">Usa una plantilla al crear un proyecto nuevo. Para crear una: ⚙️ Configurar → Más opciones → «Guardar como plantilla».</p></section>` : "";
   contenido(`
     <div class="filtros-proy">${gestiona ? `<div class="segmentado" style="margin:0"><button class="activo">Tarjetas</button><button data-modo-proy="gestion">⚙️ Gestión</button></div>` : ""}
       <label class="check-inline"><input type="checkbox" id="ver-term" ${E.verTerminados ? "checked" : ""}/> Mostrar terminados</label></div>
@@ -720,13 +721,13 @@ function vistaGestionProyectos() {
     const a = avanceProyecto(p.id), enc = encargadosDe(p.id), ms = miembrosDe(p.id);
     const puedeEditarP = esEncargado(p.id);
     return `<tr class="${p.archivado ? "archivado" : ""}">
-      <td><a href="#p/${p.id}" class="gp-nombre"><span class="punto" style="background:${esc(p.color)};margin-left:0"></span>${esc(p.nombre)}</a>
+      <td data-l="Proyecto" class="gp-celda-nombre"><a href="#p/${p.id}" class="gp-nombre"><span class="punto" style="background:${esc(p.color)};margin-left:0"></span>${esc(p.nombre)}</a>
         ${p.cliente || p.ubicacion ? `<small class="suave">${esc([p.cliente, p.ubicacion].filter(Boolean).join(" · "))}</small>` : ""}${p.archivado ? `<small class="suave">🗄 archivado</small>` : ""}</td>
-      <td>${puedeEditarP ? `<select data-estado-proy="${p.id}">${Object.entries(ESTADOS_PROY).map(([k, v]) => `<option value="${k}" ${p.estado === k ? "selected" : ""}>${v}</option>`).join("")}</select>` : ESTADOS_PROY[p.estado]}</td>
-      <td><span class="avatares">${enc.map((x) => avatar(x)).join("") || `<span class="suave">—</span>`}</span></td>
-      <td>${ms.length}</td>
-      <td><strong>${a.pct}%</strong> <small class="suave">${a.pendientes} pend.${a.vencidas ? ` · <span class="rojo-t">${a.vencidas} venc.</span>` : ""}</small></td>
-      <td><small>${fechaCorta(p.fecha_inicio) || "…"} → ${fechaCorta(p.fecha_fin) || "…"}</small></td>
+      <td data-l="Estado">${puedeEditarP ? `<select data-estado-proy="${p.id}">${Object.entries(ESTADOS_PROY).map(([k, v]) => `<option value="${k}" ${p.estado === k ? "selected" : ""}>${v}</option>`).join("")}</select>` : ESTADOS_PROY[p.estado]}</td>
+      <td data-l="Encargados">${puedeEditarP ? `<button class="chip-btn" data-equipo="${p.id}" title="Cambiar equipo"><span class="avatares">${enc.map((x) => avatar(x)).join("")}</span>${enc.length ? "" : "Asignar"} ✎</button>` : `<span class="avatares">${enc.map((x) => avatar(x)).join("") || `<span class="suave">—</span>`}</span>`}</td>
+      <td data-l="Equipo">${puedeEditarP ? `<button class="chip-btn" data-equipo="${p.id}">👥 ${ms.length}</button>` : ms.length}</td>
+      <td data-l="Avance"><strong>${a.pct}%</strong> <small class="suave">${a.pendientes} pend.${a.vencidas ? ` · <span class="rojo-t">${a.vencidas} venc.</span>` : ""}</small></td>
+      <td data-l="Fechas"><small>${fechaCorta(p.fecha_inicio) || "…"} → ${fechaCorta(p.fecha_fin) || "…"}</small></td>
       <td class="gp-acciones">
         ${puedeEditarP ? `<button class="btn chico" data-gp="editar" data-pid="${p.id}" title="Gestionar">⚙️</button>
           <button class="btn chico" data-gp="${p.archivado ? "restaurar" : "archivar"}" data-pid="${p.id}" title="${p.archivado ? "Restaurar" : "Archivar"}">${p.archivado ? "↩️" : "🗄"}</button>` : ""}
@@ -738,10 +739,9 @@ function vistaGestionProyectos() {
     <div class="filtros-proy"><div class="segmentado" style="margin:0"><button data-modo-proy="tarjetas">Tarjetas</button><button class="activo">⚙️ Gestión</button></div>
       <div class="segmentado" style="margin:0">${[["activos", "Activos"], ["archivados", "Archivados"], ["todos", "Todos"]].map(([k, v]) => `<button data-filtro-gp="${k}" class="${filtro === k ? "activo" : ""}">${v}</button>`).join("")}</div></div>
     <div class="tabla-gp"><table>
-      <thead><tr><th>Proyecto</th><th>Estado</th><th>Encargados</th><th>Miembros</th><th>Avance</th><th>Fechas</th><th></th></tr></thead>
+      <thead><tr><th>Proyecto</th><th>Estado</th><th>Encargados</th><th>Equipo</th><th>Avance</th><th>Fechas</th><th></th></tr></thead>
       <tbody>${filas || `<tr><td colspan="7" class="suave">No hay proyectos en esta lista.</td></tr>`}</tbody></table></div>
-    <p class="suave">⚙️ Gestionar: datos, encargados, miembros y fases · 🗄 Archivar: lo oculta sin borrar nada · 📄 Duplicar: copia fases y tareas (sin asignar) · 🗑 Eliminar: borra el proyecto y sus tareas.<br>
-      Los <strong>encargados</strong> gestionan su proyecto (datos, fases, miembros y todas sus tareas). Crear, duplicar y eliminar proyectos: solo administradores.</p>`);
+    <p class="ayuda">Toca el estado o el equipo para cambiarlos al momento. ⚙️ configura datos y fases · 🗄 archiva (oculta sin borrar) · 📄 duplica · 🗑 elimina.</p>`);
 }
 async function accionProyecto(accion, pid) {
   const p = proyecto(pid); if (!p) return;
@@ -787,15 +787,25 @@ async function duplicarProyecto(p) {
 function vistaProyecto() {
   const p = proyecto(E.proyectoId);
   if (!p) { location.hash = "proyectos"; return; }
-  titulo(`<span class="punto" style="background:${esc(p.color)};margin-left:0"></span>${esc(p.nombre)}
-    ${esEncargado(p.id) ? `<button class="btn chico" id="editar-proyecto" title="Gestionar proyecto">⚙️ Gestionar</button>` : ""}`);
+  const ed = esEncargado(p.id);
+  titulo(`<span class="punto" style="background:${esc(p.color)};margin-left:0"></span><span class="titulo-txt">${esc(p.nombre)}</span>
+    ${ed ? `<button class="btn chico" id="editar-proyecto" title="Configurar proyecto">⚙️ <span class="solo-ancho">Configurar</span></button>` : ""}`);
   $("#editar-proyecto")?.addEventListener("click", () => modalProyecto(p));
   const a = avanceProyecto(p.id), r = perfil(p.responsable_id), ms = miembrosDe(p.id);
   const lista = ordenar(tareasDelFiltro().filter((t) => t.proyecto_id === p.id));
   const fases = seccionesDe(p.id);
-  const info = [p.cliente && `🏢 ${esc(p.cliente)}`, p.ubicacion && `📍 ${esc(p.ubicacion)}`,
-    (p.fecha_inicio || p.fecha_fin) && `📅 ${fechaCorta(p.fecha_inicio) || "…"} → ${fechaCorta(p.fecha_fin) || "…"}`,
-    encargadosDe(p.id).length && `👷 ${esc(encargadosDe(p.id).map((x) => x.nombre).join(", "))}`].filter(Boolean);
+  const chipInfo = (txt, tab) => ed ? `<button class="chip-btn" data-editar-proy="${p.id}" data-tab="${tab}">${txt}</button>` : `<span class="chip-info">${txt}</span>`;
+  const info = [p.cliente && chipInfo(`🏢 ${esc(p.cliente)}`, "general"), p.ubicacion && chipInfo(`📍 ${esc(p.ubicacion)}`, "general"),
+    chipInfo(p.fecha_inicio || p.fecha_fin ? `📅 ${fechaCorta(p.fecha_inicio) || "…"} → ${fechaCorta(p.fecha_fin) || "…"}` : "📅 Sin fechas", "general"),
+    ed ? `<select class="chip-select estado-proy ${p.estado}" data-estado-proy="${p.id}" title="Cambiar estado">${Object.entries(ESTADOS_PROY).map(([k, v]) => `<option value="${k}" ${p.estado === k ? "selected" : ""}>${v}</option>`).join("")}</select>`
+       : `<span class="estado-proy ${p.estado}">${ESTADOS_PROY[p.estado]}</span>`].filter(Boolean);
+  const enc = new Set(encargadosDe(p.id).map((x) => x.id));
+  const equipoHtml = `<div class="equipo-proy">
+      <div class="ep-cab"><strong>👥 Equipo</strong><span class="suave">${ms.length} ${ms.length === 1 ? "persona" : "personas"}</span>
+        ${ed ? `<button class="btn chico" data-equipo="${p.id}">✎ Cambiar</button>` : ""}</div>
+      <div class="ep-lista">${ms.length ? ms.map((x) => `<${ed ? `button data-equipo="${p.id}"` : "span"} class="persona-chip ${enc.has(x.id) ? "enc" : ""}">${avatar(x)}<span>${esc(x.nombre.split(" ").slice(0, 2).join(" "))}</span>${enc.has(x.id) ? `<em>Encargado</em>` : ""}</${ed ? "button" : "span"}>`).join("")
+        : `<span class="suave">Aún no hay personas en este proyecto.</span>`}
+        ${ed ? `<button class="persona-chip agregar" data-equipo="${p.id}">＋ Agregar</button>` : ""}</div></div>`;
   let cuerpo = "";
   const sinFase = (t) => !t.seccion_id || !seccion(t.seccion_id);
   if (E.pestañaProy === "lista") {
@@ -820,7 +830,7 @@ function vistaProyecto() {
         ${cerr ? `<p class="suave" style="margin:.3rem">✓ ${cerr} completadas</p>` : ""}</div>`;
     };
     cuerpo = `<div class="tablero">${fases.map((s) => col(esc(s.nombre), lista.filter((t) => t.seccion_id === s.id), s.id)).join("")}${col(fases.length ? "Sin fase" : "Tareas", lista.filter(sinFase), "")}</div>
-      <p class="suave">Arrastra las tarjetas entre columnas para cambiarlas de fase${fases.length ? "" : ". Crea fases en ✏️ Editar proyecto para tener más columnas"}.</p>`;
+      <p class="suave">Arrastra las tarjetas entre columnas para cambiarlas de fase${fases.length ? "" : ". Crea fases en ⚙️ Configurar → Fases para tener más columnas"}.</p>`;
   } else {
     const items = [];
     for (const s of [...fases, null]) {
@@ -835,14 +845,14 @@ function vistaProyecto() {
   }
   contenido(`
     <div class="cab-proy">
-      ${info.length ? `<div class="info-proy">${info.map((x) => `<span>${x}</span>`).join("")}<span class="estado-proy ${p.estado}">${ESTADOS_PROY[p.estado]}</span></div>` : ""}
+      <div class="info-proy">${info.join("")}</div>
       ${p.descripcion ? `<p class="suave">${esc(p.descripcion)}</p>` : ""}
       <div class="stats-proy">
         <div><strong>${a.pct}%</strong><span>Avance</span></div><div><strong>${a.pendientes}</strong><span>Pendientes</span></div>
         <div class="${a.vencidas ? "rojo-t" : ""}"><strong>${a.vencidas}</strong><span>Vencidas</span></div><div><strong>${a.completadas}</strong><span>Completadas</span></div>
       </div>${barra(a.pct, p.color)}
-      ${ms.length ? `<div class="miembros-proy"><small>Equipo:</small>${ms.map((x) => avatar(x)).join("")}</div>` : ""}
     </div>
+    ${equipoHtml}
     <div class="pestañas"><button data-pest="lista" class="${E.pestañaProy === "lista" ? "activo" : ""}">📋 Lista</button>
       <button data-pest="tablero" class="${E.pestañaProy === "tablero" ? "activo" : ""}">🗂️ Tablero</button>
       <button data-pest="gantt" class="${E.pestañaProy === "gantt" ? "activo" : ""}">📊 Cronograma</button></div>
@@ -1000,17 +1010,16 @@ async function vistaEquipo() {
       const estado = !c ? "" : !c.confirmado ? `<span class="etiqueta-estado" style="background:#fde68a">Correo sin confirmar</span>`
         : c.ultimo ? `<span class="suave">último ingreso ${fechaHora(c.ultimo)}</span>` : `<span class="suave">nunca ha entrado</span>`;
       const proys = E.miembros.filter((m) => m.usuario_id === p.id).map((m) => proyecto(m.proyecto_id)?.nombre).filter(Boolean);
-      return `<div class="persona">${avatar(p)}
+      return `<div class="persona tocable" data-gestionar="${p.id}">${avatar(p)}
         <div class="info"><strong>${esc(p.nombre)}</strong>${p.id === E.yo.id ? " (tú)" : ""} <span class="rol-chip rol-${p.rol}">${ROLES[p.rol]}</span>
           <small>${esc(p.email)} ${estado}</small>
           <small><a data-ver="${p.id}">${suyas.length} pendientes</a>${venc ? ` · <span class="rojo-t">${venc} vencidas</span>` : ""}${proys.length ? ` · 🏗️ ${esc(proys.join(", "))}` : ""}</small></div>
-        <button class="btn chico" data-gestionar="${p.id}">Gestionar</button></div>`;
+        <span class="flecha">›</span></div>`;
     }).join("");
     $("#lista-equipo").innerHTML = filas;
   };
   contenido(`<div class="nota">
-      <strong>Crear usuarios aquí</strong> (botón «＋ Usuario»): no se envía correo, la cuenta queda lista para entrar con el correo y la contraseña temporal que le des. Así se evita el límite de correos de Supabase.<br>
-      <strong>Admin:</strong> todo. <strong>Miembro:</strong> ve sus tareas y sus proyectos; crea tareas y las asigna. <strong>Invitado:</strong> solo ve y comenta los proyectos donde es miembro y marca lo que se le asigna.
+      Toca a una persona para cambiar su rol, sus proyectos o su contraseña. Con «＋ Usuario» la cuenta queda lista para entrar sin enviar correo.
     </div><section class="grupo" id="lista-equipo"></section>
     <section class="grupo"><h3>💾 Respaldos automáticos <span class="subt">uno por día, se guardan 30</span></h3><div id="lista-respaldos"><div class="spinner chico"></div></div></section>`);
   pintar();
@@ -1023,18 +1032,21 @@ async function vistaEquipo() {
     `<div class="fila-filtro"><span>💾</span><a data-respaldo="${esc(f.name)}">${esc(f.name)}</a><small class="suave">${fmtTam(f.metadata?.size)}</small></div>`).join("") ||
     `<p class="suave">El primer respaldo se crea esta madrugada (3:00 a. m.).</p>`;
 }
+const DESC_ROL = { admin: "Todo: usuarios, proyectos y tareas", miembro: "Sus tareas y proyectos; crea y asigna", invitado: "Solo ve, comenta y marca lo suyo" };
+const pillsRol = (sel = "miembro", bloqueado = false) => `<div class="seg-rol-app">${Object.entries(ROLES).map(([k, v]) =>
+  `<label class="opcion-card"><input type="radio" name="rol" value="${k}" ${k === sel ? "checked" : ""} ${bloqueado ? "disabled" : ""}/><span><strong>${v}</strong><small>${DESC_ROL[k]}</small></span></label>`).join("")}</div>`;
 const opcionesRol = (sel = "miembro") => Object.entries(ROLES).map(([k, v]) => `<option value="${k}" ${k === sel ? "selected" : ""}>${v}</option>`).join("");
 const listaProyectosCheck = (marcados = new Set()) => E.proyectos.filter((p) => !p.archivado).map((p) =>
   `<label class="check-inline"><input type="checkbox" name="proy" value="${p.id}" ${marcados.has(p.id) ? "checked" : ""}/> <span class="punto" style="background:${esc(p.color)}"></span>${esc(p.nombre)}</label>`).join("") || `<span class="ayuda">No hay proyectos.</span>`;
 function modalUsuario() {
   abrirModal(cabezaModal("Nuevo usuario") + `
     <form id="form-usuario" class="modal-cuerpo">
-      <div class="fila"><label>Nombre<input name="nombre" required placeholder="Ej.: Daniel Vásquez" /></label>
-        <label>Rol<select name="rol">${opcionesRol()}</select></label></div>
+      <label>Nombre<input name="nombre" required placeholder="Ej.: Daniel Vásquez" /></label>
+      <label>Rol</label>${pillsRol()}
       <label>Correo<input name="email" type="email" required placeholder="correo@empresa.com" autocomplete="off" /></label>
       <label>Contraseña temporal <span class="ayuda">(mínimo 6; compártela con la persona y pídele que la cambie en su perfil)</span>
         <input name="clave" type="text" required minlength="6" autocomplete="off" /></label>
-      <fieldset><legend>🏗️ Agregar a proyectos <span class="ayuda">(opcional)</span></legend><div class="lista-check">${listaProyectosCheck()}</div></fieldset>
+      <div class="bloque-campo"><span class="bc-titulo">🏗️ Agregar a proyectos <span class="ayuda">opcional</span></span><div class="lista-check">${listaProyectosCheck()}</div></div>
       <div class="modal-pie"><div class="der"><button type="button" class="btn" data-cerrar>Cancelar</button><button class="btn primario">Crear usuario</button></div></div>
     </form>`);
   setTimeout(() => $("#form-usuario [name=nombre]")?.focus(), 50);
@@ -1053,35 +1065,53 @@ function modalUsuario() {
 function modalGestionar(id) {
   const p = perfil(id); if (!p) return;
   const c = E.cuentas?.[id];
-  const marcados = new Set(E.miembros.filter((m) => m.usuario_id === id).map((m) => m.proyecto_id));
   const yo = id === E.yo.id;
-  abrirModal(cabezaModal(`Gestionar · ${esc(p.nombre)}`) + `
-    <form id="form-gestion" class="modal-cuerpo">
-      <div class="fila"><label>Nombre<input name="nombre" required value="${esc(p.nombre)}" /></label>
-        <label>Rol<select name="rol" ${yo ? "disabled" : ""}>${opcionesRol(p.rol)}</select></label></div>
-      <label>Correo<input value="${esc(p.email)}" disabled /></label>
-      <fieldset><legend>🏗️ Proyectos donde es miembro</legend><div class="lista-check">${listaProyectosCheck(marcados)}</div></fieldset>
-      <div class="modal-pie"><div class="der"><button class="btn primario">Guardar cambios</button></div></div>
-    </form>
-    <div class="modal-cuerpo" style="padding-top:0">
-      <div class="seccion-modal"><h4>🔑 Nueva contraseña temporal</h4>
-        <div class="fila-agregar"><input id="g-clave" type="text" minlength="6" placeholder="Mínimo 6 caracteres" autocomplete="off" /><button type="button" class="btn chico" id="g-cambiar-clave">Cambiar</button></div></div>
-      ${c && !c.confirmado ? `<div class="seccion-modal"><h4>✉️ Correo sin confirmar</h4><button type="button" class="btn" id="g-confirmar">Confirmar cuenta manualmente</button></div>` : ""}
-      ${yo ? "" : `<div class="seccion-modal"><h4>🗑️ Eliminar usuario</h4><p class="ayuda">Se borra su cuenta. Sus tareas quedan <strong>sin asignar</strong> y sus comentarios se conservan sin autor.</p>
-        <button type="button" class="btn peligro" id="g-eliminar">Eliminar a ${esc(p.nombre)}</button></div>`}
+  const filasProy = () => E.proyectos.filter((x) => !x.archivado).map((x) => {
+    const m = E.miembros.find((y) => y.proyecto_id === x.id && y.usuario_id === id);
+    const r = m ? (m.encargado ? "encargado" : "miembro") : "no";
+    return `<div class="eq-fila ${r}" data-pid="${x.id}"><div class="eq-persona"><span class="punto grande" style="background:${esc(x.color)}"></span><div><strong>${esc(x.nombre)}</strong><small>${x.responsable_id === id ? "★ Responsable principal" : "&nbsp;"}</small></div></div>
+      <div class="seg-rol">${Object.entries(ROL_EQ).map(([k, v]) => `<button type="button" data-rol-eq="${k}" class="${r === k ? "activo" : ""}" ${k === "encargado" && p.rol === "invitado" ? "disabled" : ""}>${v}</button>`).join("")}</div></div>`;
+  }).join("") || `<p class="ayuda">No hay proyectos activos.</p>`;
+  abrirModal(cabezaModal("👤 Usuario", `${p.nombre} · ${p.email}`) + `
+    <div class="modal-cuerpo">
+      <div class="tabs-modal">${[["datos", "📝 Datos"], ["proyectos", "🏗️ Proyectos"], ["seguridad", "🔑 Acceso"]].map(([k, v]) => `<button type="button" data-tab-m="${k}">${v}</button>`).join("")}</div>
+      <form id="form-gestion" class="tab-m" data-panel="datos">
+        <label>Nombre<input name="nombre" required value="${esc(p.nombre)}" /></label>
+        <label>Rol ${yo ? `<span class="ayuda">(no puedes cambiar tu propio rol)</span>` : ""}</label>${pillsRol(p.rol, yo)}
+        <label>Correo<input value="${esc(p.email)}" disabled /></label>
+        <div class="modal-pie"><div class="der"><button type="button" class="btn" data-cerrar>Cancelar</button><button class="btn primario">Guardar</button></div></div>
+      </form>
+      <section class="tab-m" data-panel="proyectos">
+        <p class="ayuda">Toca para cambiar su papel en cada proyecto. <strong>Se guarda al instante.</strong></p>
+        <div class="lista-eq" id="g-proys">${filasProy()}</div>
+      </section>
+      <section class="tab-m" data-panel="seguridad">
+        <div class="bloque-campo"><span class="bc-titulo">🔑 Nueva contraseña temporal</span>
+          <div class="fila-agregar"><input id="g-clave" type="text" minlength="6" placeholder="Mínimo 6 caracteres" autocomplete="off" /><button type="button" class="btn primario chico" id="g-cambiar-clave">Cambiar</button></div>
+          <p class="ayuda">Compártela con la persona y pídele que la cambie en su perfil.</p></div>
+        <div class="lista-acciones">
+          ${c && !c.confirmado ? `<button type="button" class="accion-fila" id="g-confirmar"><span>✉️</span><span><strong>Confirmar cuenta</strong><small>Su correo no está confirmado; esto le permite entrar ya.</small></span></button>` : ""}
+          ${yo ? "" : `<button type="button" class="accion-fila peligro" id="g-eliminar"><span>🗑</span><span><strong>Eliminar a ${esc(p.nombre)}</strong><small>Sus tareas quedan sin asignar y sus comentarios se conservan sin autor.</small></span></button>`}
+        </div>
+      </section>
     </div>`);
+  const verTab = (k) => { $$("#modal-cuerpo [data-tab-m]").forEach((b) => b.classList.toggle("activo", b.dataset.tabM === k)); $$("#modal-cuerpo .tab-m").forEach((x) => (x.hidden = x.dataset.panel !== k)); };
+  verTab("datos");
+  $("#modal-cuerpo .tabs-modal").onclick = (e) => { const b = e.target.closest("[data-tab-m]"); if (b) verTab(b.dataset.tabM); };
+  $("#g-proys").onclick = async (e) => {
+    const b = e.target.closest("[data-rol-eq]"); if (!b || b.disabled || b.classList.contains("activo")) return;
+    const fila = b.closest(".eq-fila"); fila.classList.add("guardando");
+    const ok = await ponerRolEquipo(fila.dataset.pid, id, b.dataset.rolEq);
+    $("#g-proys").innerHTML = filasProy(); if (ok) render();
+  };
   $("#form-gestion").addEventListener("submit", async (e) => {
     e.preventDefault();
     const f = e.target;
     try {
       const cambios = { nombre: f.nombre.value.trim() };
-      if (!yo) cambios.rol = f.rol.value;
+      if (!yo) cambios.rol = f.querySelector("[name=rol]:checked")?.value || p.rol;
       const r = await sb.from("perfiles").update(cambios).eq("id", id);
       if (r.error) throw r.error;
-      const elegidos = new Set($$("[name=proy]:checked", f).map((x) => x.value));
-      const quitar = [...marcados].filter((x) => !elegidos.has(x)), agregar = [...elegidos].filter((x) => !marcados.has(x));
-      if (quitar.length) { const q = await sb.from("proyecto_miembros").delete().eq("usuario_id", id).in("proyecto_id", quitar); if (q.error) throw q.error; }
-      if (agregar.length) { const q = await sb.from("proyecto_miembros").insert(agregar.map((pid) => ({ proyecto_id: pid, usuario_id: id }))); if (q.error) throw q.error; }
       aviso("Cambios guardados"); cerrarModal(); recargar();
     } catch (err) { aviso(errorTexto(err), true); }
   });
@@ -1210,8 +1240,10 @@ async function ponerEtiquetasPorNombre(tid, nombres) {
 $("#contenido").addEventListener("click", async (e) => {
   const q = (s) => e.target.closest(s);
   let el;
+  if ((el = q("[data-equipo]"))) { e.preventDefault(); e.stopPropagation(); return hojaEquipo(el.dataset.equipo); }
+  if ((el = q("[data-editar-proy]"))) { e.preventDefault(); e.stopPropagation(); return modalProyecto(proyecto(el.dataset.editarProy), el.dataset.tab || "general"); }
   if ((el = q("[data-check]"))) { e.stopPropagation(); return alternarCompleta(el.dataset.check); }
-  if ((el = q("[data-gestionar]"))) return modalGestionar(el.dataset.gestionar);
+  if ((el = q("[data-gestionar]")) && !q("[data-ver]")) return modalGestionar(el.dataset.gestionar);
   if ((el = q("[data-ver]"))) { E.persona = el.dataset.ver; location.hash = "todas"; return render(); }
   if ((el = q("[data-accion]"))) {
     const a = el.dataset.accion;
@@ -1363,7 +1395,17 @@ function cerrarModal() { modal.close(); }
 // El evento "close" llega después; si ya se abrió otro modal, no se borra
 modal.addEventListener("close", () => { if (!modal.open) { modalTareaId = null; $("#modal-cuerpo").innerHTML = ""; } });
 modal.addEventListener("click", (e) => { if (e.target === modal) cerrarModal(); });
-const cabezaModal = (t) => `<div class="modal-cabeza"><h3>${t}</h3><button class="btn-icono" type="button" data-cerrar>✕</button></div>`;
+const PALETA = ["#ffb300", "#f97316", "#ef4444", "#ec4899", "#8b5cf6", "#3b82f6", "#06b6d4", "#10b981", "#84cc16", "#64748b"];
+const selectorColor = (valor = "#ffb300") => `<div class="colores">${PALETA.map((c) => `<label class="color-op" style="--c:${c}"><input type="radio" name="color_op" value="${c}" ${valor.toLowerCase() === c ? "checked" : ""}/><span></span></label>`).join("")}
+  <label class="color-op libre" title="Otro color"><input type="color" name="color" value="${esc(valor)}" /></label></div>`;
+const pillsRadio = (name, obj, sel) => `<div class="seg-estado">${Object.entries(obj).map(([k, v]) => `<label class="opcion-seg"><input type="radio" name="${name}" value="${k}" ${String(k) === String(sel) ? "checked" : ""}/><span>${v}</span></label>`).join("")}</div>`;
+// Sincroniza las muestras de color con el selector libre en cualquier ventana
+document.addEventListener("change", (e) => {
+  const f = e.target.form; if (!f) return;
+  if (e.target.name === "color_op" && f.color) f.color.value = e.target.value;
+  if (e.target.name === "color" && e.target.type === "color") $$("[name=color_op]", f).forEach((x) => (x.checked = false));
+});
+const cabezaModal = (t, sub = "") => `<div class="modal-cabeza"><div class="mc-titulos"><h3>${t}</h3>${sub ? `<small>${esc(sub)}</small>` : ""}</div><button class="btn-icono" type="button" data-cerrar aria-label="Cerrar">✕</button></div>`;
 $("#modal-cuerpo").addEventListener("click", (e) => { if (e.target.closest("[data-cerrar]")) cerrarModal(); });
 
 // ---------- Tarea ----------
@@ -1393,26 +1435,38 @@ function modalTarea(t = null, valores = {}) {
 
   const formulario = editaTodo ? `
     <form id="form-tarea" class="modal-cuerpo" style="padding:0">
-      <label>Título<input name="titulo" required value="${esc(def.titulo)}" placeholder="Ej.: Revisar instalación eléctrica" /></label>
-      <label>Descripción<textarea name="descripcion" placeholder="Detalles (opcional)">${esc(def.descripcion)}</textarea></label>
-      <div class="fila">
-        <label>Proyecto<select name="proyecto_id">${optsProyecto}</select></label>
-        <label id="campo-fase" class="${def.proyecto_id && seccionesDe(def.proyecto_id).length ? "" : "oculto"}">Fase<select name="seccion_id">${optsSeccion(def.proyecto_id, def.seccion_id)}</select></label>
+      <input name="titulo" class="titulo-grande" required value="${esc(def.titulo)}" placeholder="¿Qué hay que hacer?" aria-label="Título" />
+      <textarea name="descripcion" class="desc-suave" placeholder="Agrega detalles (opcional)" aria-label="Descripción">${esc(def.descripcion)}</textarea>
+      <div class="bloque-campo">
+        <span class="bc-titulo">📅 Fecha</span>
+        <div class="atajos-fecha">${[["hoy", "Hoy", hoy()], ["manana", "Mañana", sumarDias(hoy(), 1)], ["semana", "Próx. lunes", sumarDias(hoy(), ((8 - new Date().getDay()) % 7) || 7)], ["no", "Sin fecha", ""]]
+          .map(([k, v, d]) => `<button type="button" class="pill" data-fecha-rapida="${d}">${v}</button>`).join("")}</div>
+        <div class="fila tres">
+          <label>Día<input type="date" name="fecha_limite" value="${def.fecha_limite || ""}" /></label>
+          <label>Hora<input type="time" name="hora" value="${horaCorta(def.hora)}" /></label>
+          <label>Duración<select name="duracion_min">${optsDur}</select></label>
+        </div>
       </div>
-      <div class="fila">
-        <div><label style="margin-bottom:.35rem">Asignado a <span class="ayuda">(toca para elegir una o varias personas)</span></label>
-          <div class="selector-chips personas" id="sel-personas"></div></div>
-        <label>Prioridad<select name="prioridad">${opts(PRIORIDADES, def.prioridad)}</select></label>
+      <div class="bloque-campo">
+        <span class="bc-titulo">👤 Personas <span class="ayuda">toca para elegir una o varias · ★ = principal</span></span>
+        <div class="selector-chips personas" id="sel-personas"></div>
       </div>
-      <div class="fila tres">
-        <label>Fecha límite<input type="date" name="fecha_limite" value="${def.fecha_limite || ""}" /></label>
-        <label>Hora<input type="time" name="hora" value="${horaCorta(def.hora)}" /></label>
-        <label>Duración<select name="duracion_min">${optsDur}</select></label>
+      <div class="bloque-campo">
+        <span class="bc-titulo">🚩 Prioridad</span>
+        <div class="seg-prioridad">${Object.entries(PRIORIDADES).map(([k, v]) => `<label class="opcion-seg p${k}"><input type="radio" name="prioridad" value="${k}" ${String(k) === String(def.prioridad) ? "checked" : ""}/><span>${v.replace(" · ", " ")}</span></label>`).join("")}</div>
       </div>
-      <div class="fila">
-        <label>Fecha de inicio <span class="ayuda">(aparece desde ese día)</span><input type="date" name="fecha_inicio" value="${def.fecha_inicio || ""}" /></label>
-        <label>🔁 Repetir<select name="repetir">${opts(REPETIR, def.repetir)}</select></label>
+      <div class="bloque-campo">
+        <span class="bc-titulo">📁 Proyecto</span>
+        <div class="fila">
+          <label>Proyecto<select name="proyecto_id">${optsProyecto}</select></label>
+          <label id="campo-fase" class="${def.proyecto_id && seccionesDe(def.proyecto_id).length ? "" : "oculto"}">Fase<select name="seccion_id">${optsSeccion(def.proyecto_id, def.seccion_id)}</select></label>
+        </div>
       </div>
+      <details class="bloque-campo mas-opciones" ${def.repetir !== "no" || def.fecha_inicio ? "open" : ""}>
+        <summary class="bc-titulo">🔁 Repetir e inicio <span class="ayuda">${def.repetir !== "no" ? REPETIR[def.repetir] : "opcional"}</span></summary>
+        <div class="seg-estado">${Object.entries(REPETIR).map(([k, v]) => `<label class="opcion-seg"><input type="radio" name="repetir" value="${k}" ${k === def.repetir ? "checked" : ""}/><span>${v}</span></label>`).join("")}</div>
+        <label>Fecha de inicio <span class="ayuda">(la tarea aparece desde ese día)</span><input type="date" name="fecha_inicio" value="${def.fecha_inicio || ""}" /></label>
+      </details>
       ${seccionEtiquetas()}
       ${seccionRecordatorios()}
       <div class="modal-pie">
@@ -1458,7 +1512,7 @@ function modalTarea(t = null, valores = {}) {
     </form></div>`;
   const historial = nueva ? "" : `<details id="historial"><summary><strong>🕘 Historial</strong></summary><div id="lista-hist"><div class="spinner chico"></div></div></details>`;
 
-  abrirModal(cabezaModal(nueva ? "Nueva tarea" : t.parent_id ? "Subtarea" : "Detalle de tarea") + `<div class="modal-cuerpo">${estado}${formulario}${subtareas}${comentarios}${historial}</div>`);
+  abrirModal(cabezaModal(nueva ? "Nueva tarea" : t.parent_id ? "Subtarea" : "Tarea", nueva ? "" : (proyecto(t.proyecto_id)?.nombre || "📥 Bandeja")) + `<div class="modal-cuerpo">${estado}${formulario}${subtareas}${comentarios}${historial}</div>`);
   if (nueva) setTimeout(() => $("#form-tarea [name=titulo]")?.focus(), 50);
 
   // --- Etiquetas ---
@@ -1548,6 +1602,11 @@ function modalTarea(t = null, valores = {}) {
     $("#campo-fase").classList.toggle("oculto", !pid || !seccionesDe(pid).length);
   });
   ft?.fecha_limite.addEventListener("change", pintarRecs);
+  const pintarAtajos = () => $$("[data-fecha-rapida]").forEach((b) => b.classList.toggle("activo", ft && b.dataset.fechaRapida === ft.fecha_limite.value));
+  ft?.addEventListener("click", (e) => { const b = e.target.closest("[data-fecha-rapida]"); if (!b) return;
+    ft.fecha_limite.value = b.dataset.fechaRapida; if (!b.dataset.fechaRapida) ft.hora.value = "";
+    ft.fecha_limite.dispatchEvent(new Event("change", { bubbles: true })); });
+  ft?.fecha_limite.addEventListener("change", pintarAtajos); pintarAtajos();
   ft?.hora.addEventListener("change", pintarRecs);
   ft?.addEventListener("submit", async (e) => {
     e.preventDefault();
@@ -1717,66 +1776,129 @@ async function enviarComentario(tareaId, f) {
 }
 
 // ---------- Proyecto (admin): datos, miembros, fases y plantillas ----------
-function modalProyecto(p = null) {
+// ---------- Equipo del proyecto (se cambia con un toque) ----------
+const ROL_EQ = { no: "Fuera", miembro: "Miembro", encargado: "Encargado" };
+function rolesEquipo(pid) {
+  const m = {};
+  E.perfiles.forEach((x) => (m[x.id] = "no"));
+  E.miembros.filter((x) => x.proyecto_id === pid).forEach((x) => (m[x.usuario_id] = x.encargado ? "encargado" : "miembro"));
+  return m;
+}
+function filasEquipo(roles, respId) {
+  const orden = [...E.perfiles].sort((a, b) => (roles[a.id] === "no") - (roles[b.id] === "no") || a.nombre.localeCompare(b.nombre));
+  return orden.map((x) => {
+    const r = roles[x.id] || "no";
+    return `<div class="eq-fila ${r}" data-uid="${x.id}">
+      <div class="eq-persona">${avatar(x)}<div><strong>${esc(x.nombre)}</strong>
+        <small>${[x.id === respId && "★ Responsable principal", x.rol !== "miembro" && ROLES[x.rol]].filter(Boolean).join(" · ") || "&nbsp;"}</small></div></div>
+      <div class="seg-rol" role="group" aria-label="Rol en el proyecto">${Object.entries(ROL_EQ).map(([k, v]) =>
+        `<button type="button" data-rol-eq="${k}" class="${r === k ? "activo" : ""}" ${k === "encargado" && x.rol === "invitado" ? "disabled title=\"Los invitados no pueden ser encargados\"" : ""}>${v}</button>`).join("")}</div>
+    </div>`;
+  }).join("");
+}
+async function ponerRolEquipo(pid, uid, val) {
+  const actual = E.miembros.find((m) => m.proyecto_id === pid && m.usuario_id === uid);
+  let q;
+  if (val === "no") { if (!actual) return true; q = await sb.from("proyecto_miembros").delete().eq("proyecto_id", pid).eq("usuario_id", uid); }
+  else if (actual) q = await sb.from("proyecto_miembros").update({ encargado: val === "encargado" }).eq("proyecto_id", pid).eq("usuario_id", uid);
+  else q = await sb.from("proyecto_miembros").insert({ proyecto_id: pid, usuario_id: uid, encargado: val === "encargado" });
+  if (q.error) { aviso(errorTexto(q.error), true); return false; }
+  E.miembros = E.miembros.filter((m) => !(m.proyecto_id === pid && m.usuario_id === uid));
+  if (val !== "no") E.miembros.push({ proyecto_id: pid, usuario_id: uid, encargado: val === "encargado" });
+  const nombre = perfil(uid)?.nombre?.split(" ")[0] || "";
+  aviso(val === "no" ? `${nombre} salió del proyecto` : `${nombre}: ${ROL_EQ[val]}`);
+  return true;
+}
+// Conecta las filas: al instante (proyecto existente) o en memoria (proyecto nuevo)
+function activarEquipo(cont, pid, roles, respId) {
+  cont.innerHTML = filasEquipo(roles, respId);
+  cont.onclick = async (e) => {
+    const b = e.target.closest("[data-rol-eq]"); if (!b || b.disabled || b.classList.contains("activo")) return;
+    const uid = b.closest(".eq-fila").dataset.uid, val = b.dataset.rolEq;
+    if (pid) { b.closest(".eq-fila").classList.add("guardando"); if (!(await ponerRolEquipo(pid, uid, val))) return (cont.innerHTML = filasEquipo(roles, respId)); }
+    roles[uid] = val;
+    const fila = b.closest(".eq-fila"); fila.className = `eq-fila ${val}`;
+    fila.querySelectorAll("[data-rol-eq]").forEach((x) => x.classList.toggle("activo", x === b));
+    if (pid) render();
+  };
+}
+function hojaEquipo(pid) {
+  const p = proyecto(pid); if (!p) return;
+  abrirModal(cabezaModal(`👥 Equipo`, p.nombre) + `
+    <div class="modal-cuerpo">
+      <p class="ayuda"><strong>Miembro:</strong> ve el proyecto y sus tareas. <strong>Encargado:</strong> además lo configura (datos, fases, equipo y todas las tareas). Los cambios se guardan al instante.</p>
+      <div class="lista-eq" id="eq-lista"></div>
+      <div class="modal-pie"><button type="button" class="btn" data-editar-proy-m="general">⚙️ Más ajustes</button><div class="der"><button type="button" class="btn primario" data-cerrar>Listo</button></div></div>
+    </div>`);
+  activarEquipo($("#eq-lista"), pid, rolesEquipo(pid), p.responsable_id);
+  $("[data-editar-proy-m]").onclick = () => modalProyecto(p, "general");
+}
+
+function modalProyecto(p = null, tabIni = "general") {
   const nuevo = !p;
-  const miembrosAct = new Set(p ? E.miembros.filter((m) => m.proyecto_id === p.id).map((m) => m.usuario_id) : []);
-  const encargadosAct = new Set(p ? E.miembros.filter((m) => m.proyecto_id === p.id && m.encargado).map((m) => m.usuario_id) : []);
+  const rolesNuevo = {};
   const fases = p ? seccionesDe(p.id) : [];
   const filaFase = (s = {}) => `<div class="fase-fila" data-fase-id="${s.id || ""}">
       <input name="f_nombre" placeholder="Nombre de la fase (ej. Obra civil)" value="${esc(s.nombre || "")}" />
-      <input type="date" name="f_inicio" value="${s.fecha_inicio || ""}" title="Inicio" />
-      <input type="date" name="f_fin" value="${s.fecha_fin || ""}" title="Fin" />
-      <button type="button" class="btn-icono" data-quitar-fase title="Quitar fase">✕</button></div>`;
-  abrirModal(cabezaModal(nuevo ? "Nuevo proyecto" : `⚙️ Gestionar · ${esc(p.nombre)}`) + `
-    <form id="form-proyecto" class="modal-cuerpo">
-      ${nuevo && E.plantillas.length ? `<label>📑 Crear desde plantilla<select name="plantilla"><option value="">— Proyecto en blanco —</option>${E.plantillas.map((x) => `<option value="${x.id}">${esc(x.nombre)}</option>`).join("")}</select></label>` : ""}
-      <label>Nombre<input name="nombre" required value="${esc(p?.nombre)}" placeholder="Ej.: Remodelación local 27" /></label>
-      <div class="fila">
-        <label>Cliente<input name="cliente" value="${esc(p?.cliente)}" placeholder="Opcional" /></label>
-        <label>Ubicación<input name="ubicacion" value="${esc(p?.ubicacion)}" placeholder="Opcional" /></label>
-      </div>
-      <div class="fila">
+      <label class="mini">Inicio<input type="date" name="f_inicio" value="${s.fecha_inicio || ""}" /></label>
+      <label class="mini">Fin<input type="date" name="f_fin" value="${s.fecha_fin || ""}" /></label>
+      <button type="button" class="btn-icono" data-quitar-fase title="Quitar fase" aria-label="Quitar fase">🗑</button></div>`;
+  const tabs = [["general", "📝 General"], ["equipo", "👥 Equipo"], ["fases", "📂 Fases"], ...(nuevo ? [] : [["mas", "⋯ Más"]])];
+  abrirModal(cabezaModal(nuevo ? "Nuevo proyecto" : "⚙️ Configurar proyecto", nuevo ? "" : p.nombre) + `
+    <form id="form-proyecto" class="modal-cuerpo" novalidate>
+      <div class="tabs-modal" role="tablist">${tabs.map(([k, v]) => `<button type="button" role="tab" data-tab-m="${k}">${v}</button>`).join("")}</div>
+      <section class="tab-m" data-panel="general">
+        ${nuevo && E.plantillas.length ? `<label>📑 Crear desde plantilla<select name="plantilla"><option value="">— Proyecto en blanco —</option>${E.plantillas.map((x) => `<option value="${x.id}">${esc(x.nombre)}</option>`).join("")}</select></label>` : ""}
+        <label>Nombre del proyecto<input name="nombre" required value="${esc(p?.nombre)}" placeholder="Ej.: Remodelación local 27" /></label>
+        <div class="fila">
+          <label>Cliente<input name="cliente" value="${esc(p?.cliente)}" placeholder="Opcional" /></label>
+          <label>Ubicación<input name="ubicacion" value="${esc(p?.ubicacion)}" placeholder="Opcional" /></label>
+        </div>
+        <label>Estado</label>
+        <div class="seg-estado" role="radiogroup">${Object.entries(ESTADOS_PROY).map(([k, v]) => `<label class="opcion-seg"><input type="radio" name="estado" value="${k}" ${k === (p?.estado || "activo") ? "checked" : ""}/><span>${v}</span></label>`).join("")}</div>
+        <div class="fila">
+          <label>Fecha de inicio<input type="date" name="fecha_inicio" value="${p?.fecha_inicio || ""}" /></label>
+          <label>Fecha de fin<input type="date" name="fecha_fin" value="${p?.fecha_fin || ""}" /></label>
+        </div>
         <label>Responsable principal<select name="responsable_id"><option value="">— Ninguno —</option>${E.perfiles.map((x) => `<option value="${x.id}" ${x.id === p?.responsable_id ? "selected" : ""}>${esc(x.nombre)}</option>`).join("")}</select></label>
-        <label>Estado<select name="estado">${Object.entries(ESTADOS_PROY).map(([k, v]) => `<option value="${k}" ${k === (p?.estado || "activo") ? "selected" : ""}>${v}</option>`).join("")}</select></label>
-      </div>
-      <div class="fila">
-        <label>Fecha de inicio<input type="date" name="fecha_inicio" value="${p?.fecha_inicio || ""}" /></label>
-        <label>Fecha de fin<input type="date" name="fecha_fin" value="${p?.fecha_fin || ""}" /></label>
-      </div>
-      <label>Descripción<textarea name="descripcion" placeholder="Opcional">${esc(p?.descripcion)}</textarea></label>
-      <div class="fila">
-        <label>Color<input type="color" name="color" value="${esc(p?.color || "#ffb300")}" /></label>
-        ${nuevo ? "" : `<label class="check-inline" style="margin-top:1.4rem"><input type="checkbox" name="archivado" ${p.archivado ? "checked" : ""}/> Archivado (ocultar)</label>`}
-      </div>
-      <fieldset><legend>👥 Equipo del proyecto</legend>
-        <p class="ayuda" style="margin:0 0 .4rem"><strong>Miembro:</strong> ve todo el proyecto. <strong>Encargado:</strong> además lo gestiona (datos, fases, miembros y todas las tareas).</p>
-        <div class="tabla-equipo">${E.perfiles.map((x) => `<div class="fila-eq">
-          <span class="fe-nombre">${avatar(x)} ${esc(x.nombre)}${x.rol !== "miembro" ? ` <span class="ayuda">(${ROLES[x.rol].toLowerCase()})</span>` : ""}</span>
-          <label class="check-inline"><input type="checkbox" name="miembro" value="${x.id}" ${miembrosAct.has(x.id) ? "checked" : ""}/> Miembro</label>
-          <label class="check-inline"><input type="checkbox" name="encargado" value="${x.id}" ${encargadosAct.has(x.id) ? "checked" : ""} ${x.rol === "invitado" ? "disabled" : ""}/> Encargado</label>
-        </div>`).join("")}</div>
-      </fieldset>
-      <fieldset><legend>📂 Fases / etapas</legend>
+        <label>Descripción<textarea name="descripcion" placeholder="Opcional: alcance, notas, contactos…">${esc(p?.descripcion)}</textarea></label>
+        <label>Color del proyecto</label>
+        ${selectorColor(p?.color || "#ffb300")}
+      </section>
+      <section class="tab-m" data-panel="equipo">
+        <p class="ayuda"><strong>Miembro:</strong> ve el proyecto y sus tareas. <strong>Encargado:</strong> además lo configura (datos, fases, equipo y todas las tareas).${nuevo ? "" : " <strong>Los cambios del equipo se guardan al instante.</strong>"}</p>
+        <div class="lista-eq" id="eq-modal"></div>
+      </section>
+      <section class="tab-m" data-panel="fases">
+        <p class="ayuda">Las fases ordenan el proyecto (ej. Obra civil → Eléctrico → Acabados). Cada una puede tener fechas.</p>
         <div id="fases">${fases.map(filaFase).join("")}</div>
-        <button type="button" class="btn texto" id="agregar-fase">＋ Agregar fase</button>
-      </fieldset>
+        <button type="button" class="btn agregar-linea" id="agregar-fase">＋ Agregar fase</button>
+      </section>
+      ${nuevo ? "" : `<section class="tab-m" data-panel="mas">
+        <label class="interruptor"><input type="checkbox" name="archivado" ${p.archivado ? "checked" : ""}/><span class="sw"></span><span><strong>Archivado</strong><small>Lo oculta de las listas sin borrar nada.</small></span></label>
+        ${esAdmin() ? `<div class="lista-acciones">
+          <button type="button" class="accion-fila" id="duplicar-proyecto"><span>📄</span><span><strong>Duplicar proyecto</strong><small>Copia fases, equipo y tareas (sin asignar).</small></span></button>
+          <button type="button" class="accion-fila" id="guardar-plantilla"><span>📑</span><span><strong>Guardar como plantilla</strong><small>Para crear proyectos parecidos más rápido.</small></span></button>
+          <button type="button" class="accion-fila peligro" id="borrar-proyecto"><span>🗑</span><span><strong>Eliminar proyecto</strong><small>Borra el proyecto y todas sus tareas. No se puede deshacer.</small></span></button>
+        </div>` : ""}
+      </section>`}
       <p class="ayuda" id="info-plantilla"></p>
       <div class="modal-pie">
-        ${nuevo || !esAdmin() ? "" : `<button type="button" class="btn peligro" id="borrar-proyecto">Eliminar</button><button type="button" class="btn" id="duplicar-proyecto">📄 Duplicar</button><button type="button" class="btn" id="guardar-plantilla">📑 Plantilla</button>`}
         <div class="der"><button type="button" class="btn" data-cerrar>Cancelar</button>
-        <button class="btn primario" type="submit">${nuevo ? "Crear" : "Guardar"}</button></div>
+        <button class="btn primario" type="submit">${nuevo ? "Crear proyecto" : "Guardar"}</button></div>
       </div>
     </form>`);
   const f = $("#form-proyecto");
-  setTimeout(() => f.nombre.focus(), 50);
+  const verTab = (k) => {
+    $$("[data-tab-m]", f).forEach((b) => b.classList.toggle("activo", b.dataset.tabM === k));
+    $$(".tab-m", f).forEach((x) => (x.hidden = x.dataset.panel !== k));
+  };
+  verTab(tabIni);
+  f.querySelector(".tabs-modal").onclick = (e) => { const b = e.target.closest("[data-tab-m]"); if (b) verTab(b.dataset.tabM); };
+  if (tabIni === "general" && nuevo) setTimeout(() => f.nombre.focus(), 50);
+  activarEquipo($("#eq-modal"), p?.id || null, p ? rolesEquipo(p.id) : rolesNuevo, p?.responsable_id);
   $("#agregar-fase").onclick = () => { $("#fases").insertAdjacentHTML("beforeend", filaFase()); $("#fases .fase-fila:last-child input").focus(); };
   $("#fases").addEventListener("click", (e) => { const b = e.target.closest("[data-quitar-fase]"); if (b) b.closest(".fase-fila").remove(); });
-  // Encargado implica miembro
-  f.addEventListener("change", (e) => {
-    const x = e.target;
-    if (x.name === "encargado" && x.checked) f.querySelector(`[name=miembro][value="${x.value}"]`).checked = true;
-    if (x.name === "miembro" && !x.checked) { const en = f.querySelector(`[name=encargado][value="${x.value}"]`); if (en) en.checked = false; }
-  });
   $("#duplicar-proyecto")?.addEventListener("click", () => { cerrarModal(); duplicarProyecto(p); });
 
   // Plantilla: al elegirla precarga fases y datos (fechas relativas al inicio)
@@ -1800,11 +1922,12 @@ function modalProyecto(p = null) {
     const datos = {
       nombre: f.nombre.value.trim(), descripcion: f.descripcion.value.trim(), color: f.color.value,
       cliente: f.cliente.value.trim(), ubicacion: f.ubicacion.value.trim(),
-      responsable_id: f.responsable_id.value || null, estado: f.estado.value,
+      responsable_id: f.responsable_id.value || null, estado: f.querySelector("[name=estado]:checked")?.value || "activo",
       fecha_inicio: f.fecha_inicio.value || null, fecha_fin: f.fecha_fin.value || null,
     };
     $$(".campo-error", f).forEach((el) => el.classList.remove("campo-error"));
-    const marcar = (...els) => { els.forEach((el) => el.classList.add("campo-error")); els[0].scrollIntoView({ behavior: "smooth", block: "center" }); };
+    const marcar = (...els) => { verTab(els[0].closest(".tab-m").dataset.panel); els.forEach((el) => el.classList.add("campo-error")); els[0].scrollIntoView({ behavior: "smooth", block: "center" }); };
+    if (!datos.nombre) { marcar(f.nombre); return aviso("Escribe el nombre del proyecto.", true); }
     if (datos.fecha_inicio && datos.fecha_fin && datos.fecha_inicio > datos.fecha_fin) { marcar(f.fecha_inicio, f.fecha_fin); return aviso("La fecha de inicio del proyecto es posterior a la de fin. Corrígela para poder guardar.", true); }
     const faseMala = $$(".fase-fila", f).map((el) => ({ el, n: el.querySelector("[name=f_nombre]").value.trim(), a: el.querySelector("[name=f_inicio]").value, b: el.querySelector("[name=f_fin]").value }))
       .find((x) => x.n && x.a && x.b && x.a > x.b);
@@ -1818,14 +1941,9 @@ function modalProyecto(p = null) {
                       : await sb.from("proyectos").update(datos).eq("id", p.id).select().single();
       if (r.error) throw r.error;
       const pid = r.data.id;
-      const elegidos = new Set($$("[name=miembro]:checked", f).map((x) => x.value));
-      const quitar = [...miembrosAct].filter((id) => !elegidos.has(id));
-      const agregar = [...elegidos].filter((id) => !miembrosAct.has(id));
-      const enc = new Set($$("[name=encargado]:checked", f).map((x) => x.value));
-      if (quitar.length) { const q = await sb.from("proyecto_miembros").delete().eq("proyecto_id", pid).in("usuario_id", quitar); if (q.error) throw q.error; }
-      if (agregar.length) { const q = await sb.from("proyecto_miembros").insert(agregar.map((u) => ({ proyecto_id: pid, usuario_id: u, encargado: enc.has(u) }))); if (q.error) throw q.error; }
-      for (const u of [...elegidos].filter((x) => miembrosAct.has(x) && enc.has(x) !== encargadosAct.has(x))) {
-        const q = await sb.from("proyecto_miembros").update({ encargado: enc.has(u) }).eq("proyecto_id", pid).eq("usuario_id", u); if (q.error) throw q.error;
+      if (nuevo) {
+        const ins = Object.entries(rolesNuevo).filter(([, v]) => v !== "no").map(([u, v]) => ({ proyecto_id: pid, usuario_id: u, encargado: v === "encargado" }));
+        if (ins.length) { const q = await sb.from("proyecto_miembros").insert(ins); if (q.error) throw q.error; }
       }
       const filas = $$(".fase-fila", f).map((el, i) => ({ id: el.dataset.faseId || null, nombre: el.querySelector("[name=f_nombre]").value.trim(),
         fecha_inicio: el.querySelector("[name=f_inicio]").value || null, fecha_fin: el.querySelector("[name=f_fin]").value || null, orden: i })).filter((x) => x.nombre);
@@ -1899,13 +2017,11 @@ function modalFiltro(f = null) {
   const chips = (lista, sel, attr) => lista.map(([v, txt, color]) => `<button type="button" data-${attr}="${v}" class="${sel.includes(v) ? "activo" : ""}">${color ? `<span class="punto" style="background:${esc(color)}"></span>` : ""}${esc(txt)}</button>`).join("");
   abrirModal(cabezaModal(f ? "Editar filtro" : "Nuevo filtro") + `
     <form id="form-filtro" class="modal-cuerpo">
-      <div class="fila"><label>Nombre<input name="nombre" required value="${esc(f?.nombre || "")}" placeholder="Ej.: Urgentes de la semana" /></label>
-        <label>Color<input type="color" name="color" value="${esc(f?.color || "#ffb300")}" /></label></div>
+      <label>Nombre<input name="nombre" required value="${esc(f?.nombre || "")}" placeholder="Ej.: Urgentes de la semana" /></label>
+      <label>Color</label>${selectorColor(f?.color || "#ffb300")}
       <label>Contiene el texto<input name="texto" value="${esc(c.texto)}" placeholder="Opcional" /></label>
-      <div class="fila">
-        <label>Fecha<select name="fecha">${Object.entries({ cualquiera: "Cualquier fecha", vencidas: "Vencidas", hoy: "Hoy", "7dias": "Próximos 7 días", con_fecha: "Con fecha", sin_fecha: "Sin fecha" }).map(([k, v]) => `<option value="${k}" ${c.fecha === k ? "selected" : ""}>${v}</option>`).join("")}</select></label>
-        <label>Estado<select name="estado">${Object.entries({ pendientes: "Pendientes", completadas: "Completadas", todas: "Todas" }).map(([k, v]) => `<option value="${k}" ${c.estado === k ? "selected" : ""}>${v}</option>`).join("")}</select></label>
-      </div>
+      <label>Fecha</label>${pillsRadio("fecha", { cualquiera: "Cualquiera", vencidas: "Vencidas", hoy: "Hoy", "7dias": "Próx. 7 días", con_fecha: "Con fecha", sin_fecha: "Sin fecha" }, c.fecha)}
+      <label>Estado</label>${pillsRadio("estado", { pendientes: "Pendientes", completadas: "Completadas", todas: "Todas" }, c.estado)}
       <label>De quién<select name="persona"><option value="yo">Mis tareas</option>${esAdmin() ? `<option value="todos" ${c.persona === "todos" ? "selected" : ""}>Todo el equipo</option>` + E.perfiles.filter((p) => p.id !== E.yo.id).map((p) => `<option value="${p.id}" ${c.persona === p.id ? "selected" : ""}>${esc(p.nombre)}</option>`).join("") : ""}</select></label>
       <div><label>Prioridad</label><div class="selector-chips" data-grupo="prioridades">${chips(Object.entries(PRIORIDADES).map(([k, v]) => [+k, v]), c.prioridades, "v")}</div></div>
       <div><label>Proyectos</label><div class="selector-chips" data-grupo="proyectos">${chips([["bandeja", "Bandeja"], ...E.proyectos.map((p) => [p.id, p.nombre, p.color])], c.proyectos, "v")}</div></div>
@@ -1938,8 +2054,8 @@ function modalFiltro(f = null) {
 function modalEtiqueta(x = null) {
   abrirModal(cabezaModal(x ? "Editar etiqueta" : "Nueva etiqueta") + `
     <form id="form-etq" class="modal-cuerpo">
-      <div class="fila"><label>Nombre<input name="nombre" required value="${esc(x?.nombre || "")}" placeholder="ej. seguridad" /></label>
-        <label>Color<input type="color" name="color" value="${esc(x?.color && x.color.startsWith("#") ? x.color : "#64748b")}" /></label></div>
+      <label>Nombre<input name="nombre" required value="${esc(x?.nombre || "")}" placeholder="ej. seguridad" /></label>
+      <label>Color</label>${selectorColor(x?.color && x.color.startsWith("#") ? x.color : "#64748b")}
       <div class="modal-pie">${x ? `<button type="button" class="btn peligro" id="borrar-etq">Eliminar</button>` : ""}
         <div class="der"><button type="button" class="btn" data-cerrar>Cancelar</button><button class="btn primario">Guardar</button></div></div>
     </form>`);
@@ -1962,24 +2078,31 @@ function modalEtiqueta(x = null) {
 function modalMiPerfil() {
   const a = apariencia();
   const muestra = { sol: "linear-gradient(135deg,#ffe600,#ffb300)", oceano: "linear-gradient(135deg,#38bdf8,#6366f1)", coral: "linear-gradient(135deg,#ff8a5b,#ff3d77)" };
-  abrirModal(cabezaModal("Mi perfil y apariencia") + `
+  abrirModal(cabezaModal("Mi perfil", `${E.yo.nombre} · ${E.yo.email}`) + `
     <div class="modal-cuerpo">
-      <div class="seccion-modal"><h4>🎨 Tema</h4><div class="temas">${Object.entries(TEMAS).map(([k, v]) => `<button type="button" class="tema-op ${a.tema === k ? "activo" : ""}" data-tema="${k}"><i style="background:${muestra[k]}"></i>${v}</button>`).join("")}</div></div>
-      <div class="fila">
+      <div class="tabs-modal">${[["apariencia", "🎨 Apariencia"], ["datos", "📝 Mis datos"], ["calendario", "📆 Calendario"]].map(([k, v]) => `<button type="button" data-tab-m="${k}">${v}</button>`).join("")}</div>
+      <section class="tab-m" data-panel="apariencia">
+      <div class="seccion-modal"><h4>Tema</h4><div class="temas">${Object.entries(TEMAS).map(([k, v]) => `<button type="button" class="tema-op ${a.tema === k ? "activo" : ""}" data-tema="${k}"><i style="background:${muestra[k]}"></i>${v}</button>`).join("")}</div></div>
+      <div class="fila apilar">
         <div><label style="margin-bottom:.35rem">Modo</label><div class="segmentado" style="margin:0">${Object.entries(MODOS).map(([k, v]) => `<button type="button" data-modo="${k}" class="${a.modo === k ? "activo" : ""}">${v}</button>`).join("")}</div></div>
         <div><label style="margin-bottom:.35rem">Fondo de pantalla</label><div class="segmentado" style="margin:0">${Object.entries(FONDOS).map(([k, v]) => `<button type="button" data-fondo="${k}" class="${a.fondo === k ? "activo" : ""}">${v}</button>`).join("")}</div></div>
-      </div>
-      <form id="form-perfil" class="modal-cuerpo" style="padding:0">
-        <div class="fila"><label>Nombre<input name="nombre" required value="${esc(E.yo.nombre)}" /></label>
-          <label>Meta diaria de tareas<input name="meta" type="number" min="1" max="50" value="${E.yo.meta_diaria || 5}" /></label></div>
+      </div><p class="ayuda">Los cambios de apariencia se aplican al instante en este dispositivo.</p>
+      </section>
+      <form id="form-perfil" class="tab-m" data-panel="datos">
+        <label>Nombre<input name="nombre" required value="${esc(E.yo.nombre)}" /></label>
+        <label>Meta diaria de tareas<div class="contador"><button type="button" data-meta="-1" aria-label="Menos">−</button><input name="meta" type="number" min="1" max="50" value="${E.yo.meta_diaria || 5}" /><button type="button" data-meta="1" aria-label="Más">＋</button></div></label>
         <label>Correo<input value="${esc(E.yo.email)}" disabled /></label>
         <label>Nueva contraseña (opcional)<input name="clave" type="password" minlength="6" autocomplete="new-password" placeholder="Dejar vacío para no cambiar" /></label>
-        <div class="modal-pie"><div class="der"><button class="btn primario">Guardar</button></div></div>
+        <div class="modal-pie"><div class="der"><button type="button" class="btn" data-cerrar>Cancelar</button><button class="btn primario">Guardar</button></div></div>
       </form>
-      <div class="seccion-modal"><h4>📆 Ver mis tareas en Google Calendar / Outlook</h4>
-        <div id="cal-feed"><button type="button" class="btn" id="cal-generar">Generar mi enlace privado</button></div></div>
+      <section class="tab-m" data-panel="calendario"><div class="seccion-modal"><h4>Ver mis tareas en Google Calendar / Outlook</h4>
+        <div id="cal-feed"><button type="button" class="btn primario" id="cal-generar">Generar mi enlace privado</button></div></div></section>
     </div>`);
   const c = $("#modal-cuerpo");
+  const verTab = (k) => { $$("[data-tab-m]", c).forEach((b) => b.classList.toggle("activo", b.dataset.tabM === k)); $$(".tab-m", c).forEach((x) => (x.hidden = x.dataset.panel !== k)); };
+  verTab("apariencia");
+  $(".tabs-modal", c).onclick = (e) => { const b = e.target.closest("[data-tab-m]"); if (b) verTab(b.dataset.tabM); };
+  $("#form-perfil").addEventListener("click", (e) => { const b = e.target.closest("[data-meta]"); if (!b) return; const i = $("#form-perfil").meta; i.value = Math.min(50, Math.max(1, (+i.value || 5) + +b.dataset.meta)); });
   c.addEventListener("click", (e) => {
     const t = e.target.closest("button[data-tema]"), m = e.target.closest("button[data-modo]"), fo = e.target.closest("button[data-fondo]");
     if (t) { aplicarApariencia({ tema: t.dataset.tema }); $$(".tema-op", c).forEach((x) => x.classList.toggle("activo", x === t)); }
@@ -2033,3 +2156,6 @@ if ("serviceWorker" in navigator) {
 }
 matchMedia("(prefers-color-scheme: dark)").addEventListener?.("change", () => aplicarApariencia());
 iniciar();
+// Texto de ayuda más corto en pantallas angostas (no se corta)
+const ajustarPlaceholder = () => { const i = $("#rapida-texto"); if (i) i.placeholder = matchMedia("(max-width: 600px)").matches ? "＋ Agregar tarea… (ej. «Revisar extintores mañana 9am»)" : "Agregar rápido: «Revisar extintores mañana 9am p1 #Proyecto @etiqueta +Erick»"; };
+ajustarPlaceholder(); matchMedia("(max-width: 600px)").addEventListener?.("change", ajustarPlaceholder);
