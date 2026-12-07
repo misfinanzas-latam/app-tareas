@@ -264,7 +264,7 @@ $("#btn-nueva").onclick = () => modalTarea();
 $("#fab").onclick = () => modalTarea();
 $("#btn-nuevo-proyecto").onclick = () => modalProyecto();
 $("#yo").onclick = modalMiPerfil;
-$("#btn-avisos").onclick = activarAvisos;
+if ($("#btn-avisos")) $("#btn-avisos").onclick = activarAvisos;
 
 // =====================================================================
 //  DIBUJAR PANTALLAS
@@ -677,6 +677,7 @@ async function guardarSuscripcion(sub) {
 
 async function revisarAvisos() {
   const btn = $("#btn-avisos");
+  if (!btn) return;
   if (!pushSoportado() || !CONFIG.VAPID_PUBLIC_KEY) { btn.textContent = "🔕 Avisos no disponibles aquí"; return; }
   const reg = await navigator.serviceWorker.ready;
   const sub = await reg.pushManager.getSubscription();
@@ -1080,5 +1081,10 @@ function modalNuevaClave() {
 // =====================================================================
 //  ARRANQUE
 // =====================================================================
-if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
+if ("serviceWorker" in navigator) {
+  navigator.serviceWorker.register("sw.js", { updateViaCache: "none" }).then((r) => r.update()).catch(() => {});
+  // Si se instala una versión nueva de la app, recarga una sola vez para usarla completa
+  let recargado = false;
+  navigator.serviceWorker.addEventListener("controllerchange", () => { if (!recargado && !modal.open) { recargado = true; location.reload(); } });
+}
 iniciar();
