@@ -1,26 +1,41 @@
 <!DOCTYPE html>
-<html lang="es">
+<html lang="es" data-tema="sol" data-modo="auto" data-fondo="burbujas">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <title>Tareas</title>
-  <meta name="theme-color" content="#4f46e5" />
+  <meta name="theme-color" content="#121211" />
   <link rel="manifest" href="manifest.json" />
   <link rel="icon" href="icon-192.png" />
   <link rel="apple-touch-icon" href="icon-192.png" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="mobile-web-app-capable" content="yes" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <script>
+    // Aplica la apariencia guardada antes de pintar (evita parpadeo)
+    try { const a = JSON.parse(localStorage.getItem("apariencia") || "{}");
+      for (const k of ["tema", "modo", "fondo"]) if (a[k]) document.documentElement.dataset[k] = a[k]; } catch (e) {}
+  </script>
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
+  <div class="fondo-deco"><i></i><i></i><i></i></div>
+
   <!-- Pantalla de carga -->
   <div id="cargando" class="pantalla-centro"><div class="spinner"></div></div>
 
   <!-- Login / registro -->
   <section id="vista-auth" class="pantalla-centro oculto">
     <form id="form-auth" class="tarjeta auth">
-      <div class="logo">✓</div>
-      <h1 id="auth-titulo">Iniciar sesión</h1>
+      <div class="auth-hero"><div class="logo">✓</div></div>
+      <h1 id="auth-titulo">Tareas</h1>
+      <p class="sub">Proyectos, tareas y recordatorios para todo tu equipo.</p>
+      <div class="segmentado" style="width:100%;display:grid;grid-template-columns:1fr 1fr;margin:0">
+        <button type="button" class="activo" id="auth-modo-entrar">Entrar</button>
+        <button type="button" id="auth-modo-crear">Crear cuenta</button>
+      </div>
       <label id="campo-nombre" class="oculto">Nombre
         <input name="nombre" autocomplete="name" placeholder="Tu nombre" />
       </label>
@@ -31,10 +46,7 @@
         <input name="password" type="password" required minlength="6" autocomplete="current-password" placeholder="Mínimo 6 caracteres" />
       </label>
       <button class="btn primario" type="submit" id="auth-boton">Entrar</button>
-      <p class="auth-links">
-        <a href="#" id="auth-cambiar">¿No tienes cuenta? Regístrate</a>
-        <a href="#" id="auth-olvide">Olvidé mi contraseña</a>
-      </p>
+      <p class="auth-links" style="justify-content:center"><a href="#" id="auth-olvide">¿Olvidaste tu contraseña?</a></p>
       <p id="auth-msg" class="msg"></p>
     </form>
   </section>
@@ -44,8 +56,9 @@
     <aside id="lateral">
       <div class="lateral-cabeza">
         <div class="logo pequeño">✓</div>
-        <strong id="nombre-app">Tareas</strong>
+        <span id="nombre-app">Tareas</span>
       </div>
+      <div class="buscador"><input id="buscar" type="search" placeholder="Buscar tareas…" autocomplete="off" /></div>
       <nav id="nav-principal">
         <a data-vista="panel"><span class="ico">📊</span>Panel</a>
         <a data-vista="hoy"><span class="ico">☀️</span>Hoy <em class="contador" id="c-hoy"></em></a>
@@ -55,8 +68,12 @@
         <a data-vista="programadas"><span class="ico">⏳</span>Programadas <em class="contador" id="c-prog"></em></a>
         <a data-vista="completadas"><span class="ico">✅</span>Completadas</a>
         <a data-vista="proyectos"><span class="ico">🏗️</span>Proyectos</a>
+        <a data-vista="filtros"><span class="ico">🏷️</span>Filtros y etiquetas</a>
+        <a data-vista="actividad"><span class="ico">🕘</span>Actividad</a>
         <a data-vista="equipo" class="solo-admin"><span class="ico">👥</span>Equipo</a>
       </nav>
+      <div class="lateral-seccion" id="sec-filtros"><span>Mis filtros</span></div>
+      <nav id="nav-filtros"></nav>
       <div class="lateral-seccion">
         <span>Mis proyectos</span>
         <button class="btn-icono solo-admin" id="btn-nuevo-proyecto" title="Nuevo proyecto">＋</button>
@@ -76,13 +93,20 @@
         <h2 id="titulo-vista">Hoy</h2>
         <div class="barra-acciones">
           <select id="filtro-persona" title="Ver tareas de…"></select>
-          <button class="btn primario escritorio" id="btn-nueva">＋ Nueva tarea</button>
+          <button class="btn primario escritorio no-invitado" id="btn-nueva">＋ Nueva tarea</button>
         </div>
       </header>
+      <form id="rapida" class="rapida no-invitado" autocomplete="off">
+        <div class="rapida-fila">
+          <input id="rapida-texto" placeholder="Agregar rápido: «Revisar extintores mañana 9am p1 #Proyecto @etiqueta»" />
+          <button class="btn primario chico" type="submit">Agregar</button>
+        </div>
+        <div class="chips-previa" id="rapida-previa"></div>
+      </form>
       <div id="contenido"></div>
     </main>
 
-    <button class="fab" id="fab" aria-label="Nueva tarea">＋</button>
+    <button class="fab no-invitado" id="fab" aria-label="Nueva tarea">＋</button>
   </div>
 
   <!-- Modal genérico -->

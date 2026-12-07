@@ -1,5 +1,5 @@
 // =====================================================================
-//  APP DE TAREAS — lógica principal (JavaScript sin compilación)  v2
+//  APP DE TAREAS — lógica principal (JavaScript sin compilación)  v3
 // =====================================================================
 import { createClient } from "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm";
 import { CONFIG } from "./config.js";
@@ -8,6 +8,8 @@ import { CONFIG } from "./config.js";
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const norm = (s) => String(s ?? "").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "");
+const pad = (n) => String(n).padStart(2, "0");
 const configurado = /^https?:\/\//.test(CONFIG.SUPABASE_URL) && !CONFIG.SUPABASE_ANON_KEY.startsWith("PEGA");
 const sb = configurado ? createClient(CONFIG.SUPABASE_URL, CONFIG.SUPABASE_ANON_KEY) : null;
 
@@ -15,6 +17,9 @@ const PRIORIDADES = { 1: "P1 · Urgente", 2: "P2 · Alta", 3: "P3 · Media", 4: 
 const ESTADOS = { pendiente: "Pendiente", en_progreso: "En progreso", completada: "Completada" };
 const REPETIR = { no: "No se repite", diaria: "Cada día", semanal: "Cada semana", mensual: "Cada mes", anual: "Cada año" };
 const ESTADOS_PROY = { activo: "Activo", pausado: "Pausado", terminado: "Terminado" };
+const DURACIONES = [15, 30, 45, 60, 90, 120, 180, 240, 480];
+const ROLES = { admin: "Admin", miembro: "Miembro", invitado: "Invitado" };
+const DIAS = ["domingo", "lunes", "martes", "miercoles", "jueves", "viernes", "sabado"];
 
 // Fechas en hora local (AAAA-MM-DD)
 const isoLocal = (d) => new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
@@ -22,6 +27,8 @@ const hoy = () => isoLocal(new Date());
 const fecha = (iso) => new Date(iso + "T12:00:00");
 const sumarDias = (iso, n) => { const d = fecha(iso); d.setDate(d.getDate() + n); return isoLocal(d); };
 const difDias = (a, b) => Math.round((fecha(b) - fecha(a)) / 864e5);
+const lunesDe = (iso) => sumarDias(iso, -((fecha(iso).getDay() + 6) % 7));
+const mayus = (x) => x.charAt(0).toUpperCase() + x.slice(1);
 function formatoFecha(iso) {
   if (!iso) return "";
   const h = hoy();
@@ -32,8 +39,10 @@ function formatoFecha(iso) {
 }
 const fechaCorta = (iso) => iso ? fecha(iso).toLocaleDateString("es", { day: "numeric", month: "short" }) : "";
 const fechaHora = (ts) => new Date(ts).toLocaleString("es", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+const horaCorta = (h) => (h ? String(h).slice(0, 5) : "");
+const fmtDur = (m) => !m ? "" : m < 60 ? `${m} min` : `${+(m / 60).toFixed(1)} h`;
+const fmtTam = (b) => !b ? "" : b < 1048576 ? `${Math.round(b / 1024)} KB` : `${(b / 1048576).toFixed(1)} MB`;
 const aInputLocal = (ts) => { if (!ts) return ""; const d = new Date(ts); return new Date(d - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 16); };
-const desdeInputLocal = (v) => (v ? new Date(v).toISOString() : null);
 const iniciales = (n) => (n || "?").trim().split(/\s+/).slice(0, 2).map((p) => p[0]).join("").toUpperCase();
 const colorDe = (id) => { let h = 0; for (const c of String(id)) h = (h * 31 + c.charCodeAt(0)) % 360; return `hsl(${h} 55% 48%)`; };
 const avatar = (p, extra = "") => p ? `<span class="avatar ${extra}" title="${esc(p.nombre)}" style="background:${colorDe(p.id)}">${esc(iniciales(p.nombre))}</span>` : "";
@@ -43,33 +52,56 @@ function aviso(texto, error = false) {
   a.textContent = texto;
   a.className = "aviso visible" + (error ? " error" : "");
   clearTimeout(aviso.t);
-  aviso.t = setTimeout(() => (a.className = "aviso"), error ? 5000 : 2500);
+  aviso.t = setTimeout(() => (a.className = "aviso"), error ? 5000 : 2600);
 }
 const errorTexto = (e) => (e?.message || String(e)).replace(/new row violates row-level security policy.*/, "No tienes permiso para esta acción");
+
+// ---------- Apariencia (tema, modo, fondo) ----------
+const TEMAS = { sol: "Sol", oceano: "Océano", coral: "Coral" };
+const MODOS = { auto: "Automático", claro: "Claro", oscuro: "Oscuro" };
+const FONDOS = { liso: "Liso", burbujas: "Burbujas", degradado: "Degradado" };
+function apariencia() { try { return { tema: "sol", modo: "auto", fondo: "burbujas", ...JSON.parse(localStorage.getItem("apariencia") || "{}") }; } catch { return { tema: "sol", modo: "auto", fondo: "burbujas" }; } }
+function aplicarApariencia(cambios = {}) {
+  const a = { ...apariencia(), ...cambios };
+  try { localStorage.setItem("apariencia", JSON.stringify(a)); } catch { /* sin almacenamiento */ }
+  const r = document.documentElement;
+  r.dataset.tema = a.tema; r.dataset.modo = a.modo; r.dataset.fondo = a.fondo;
+  const oscuro = a.modo === "oscuro" || (a.modo === "auto" && matchMedia("(prefers-color-scheme: dark)").matches);
+  $('meta[name="theme-color"]')?.setAttribute("content", oscuro ? "#121211" : "#f4f4f0");
+}
+aplicarApariencia();
 
 // ---------- Estado ----------
 const E = {
   yo: null, perfiles: [], proyectos: [], tareas: [], miembros: [], secciones: [],
+  etiquetas: [], tareaEtiquetas: [], filtros: [], plantillas: [], recordatorios: [],
   vista: "hoy", proyectoId: null, pestañaProy: "lista", verTerminados: false,
-  persona: "yo",          // filtro admin en vistas personales: "yo" | "todos" | id
-  personaProy: "todos",   // filtro dentro de un proyecto
-  calMes: hoy().slice(0, 7), calDia: hoy(),
+  persona: "yo", personaProy: "todos",
+  calModo: "mes", calMes: hoy().slice(0, 7), calDia: hoy(), calSemana: lunesDe(hoy()),
+  filtroId: null, busqueda: "",
   iniciado: false,
 };
 const esAdmin = () => E.yo?.rol === "admin";
+const esInvitado = () => E.yo?.rol === "invitado";
 const perfil = (id) => E.perfiles.find((p) => p.id === id);
 const proyecto = (id) => E.proyectos.find((p) => p.id === id);
 const seccion = (id) => E.secciones.find((s) => s.id === id);
+const etiqueta = (id) => E.etiquetas.find((x) => x.id === id);
+const tarea = (id) => E.tareas.find((t) => t.id === id);
 const seccionesDe = (pid) => E.secciones.filter((s) => s.proyecto_id === pid).sort((a, b) => a.orden - b.orden || a.creado.localeCompare(b.creado));
 const miembrosDe = (pid) => E.miembros.filter((m) => m.proyecto_id === pid).map((m) => perfil(m.usuario_id)).filter(Boolean);
+const etiquetasDe = (tid) => E.tareaEtiquetas.filter((x) => x.tarea_id === tid).map((x) => etiqueta(x.etiqueta_id)).filter(Boolean);
+const subtareasDe = (tid) => E.tareas.filter((t) => t.parent_id === tid).sort((a, b) => a.creado.localeCompare(b.creado));
+const recordatoriosDe = (tid) => E.recordatorios.filter((r) => r.tarea_id === tid).sort((a, b) => a.en.localeCompare(b.en));
 const hecha = (t) => t.estado === "completada";
 const yaInicio = (t) => !t.fecha_inicio || t.fecha_inicio <= hoy();
+const raiz = (lista) => lista.filter((t) => !t.parent_id || !tarea(t.parent_id));
+const puedeEditar = (t) => esAdmin() || t.creado_por === E.yo.id || t.asignado_a === E.yo.id;
 
 // =====================================================================
 //  AUTENTICACIÓN
 // =====================================================================
 let modoRegistro = false;
-
 function mostrarAuth(mensaje = "", ok = false) {
   $("#cargando").classList.add("oculto");
   $("#app").classList.add("oculto");
@@ -78,25 +110,23 @@ function mostrarAuth(mensaje = "", ok = false) {
   m.textContent = mensaje;
   m.className = "msg" + (ok ? " ok" : "");
 }
-
-$("#auth-cambiar").onclick = (e) => {
-  e.preventDefault();
-  modoRegistro = !modoRegistro;
-  $("#auth-titulo").textContent = modoRegistro ? "Crear cuenta" : "Iniciar sesión";
-  $("#auth-boton").textContent = modoRegistro ? "Registrarme" : "Entrar";
-  $("#auth-cambiar").textContent = modoRegistro ? "¿Ya tienes cuenta? Inicia sesión" : "¿No tienes cuenta? Regístrate";
-  $("#campo-nombre").classList.toggle("oculto", !modoRegistro);
+function modoAuth(registro) {
+  modoRegistro = registro;
+  $("#auth-modo-entrar").classList.toggle("activo", !registro);
+  $("#auth-modo-crear").classList.toggle("activo", registro);
+  $("#auth-boton").textContent = registro ? "Crear cuenta" : "Entrar";
+  $("#campo-nombre").classList.toggle("oculto", !registro);
   $("#auth-msg").textContent = "";
-};
-
+}
+$("#auth-modo-entrar").onclick = () => modoAuth(false);
+$("#auth-modo-crear").onclick = () => modoAuth(true);
 $("#auth-olvide").onclick = async (e) => {
   e.preventDefault();
   const email = $("#form-auth").email.value.trim();
-  if (!email) return mostrarAuth("Escribe tu correo primero y vuelve a tocar «Olvidé mi contraseña».");
+  if (!email) return mostrarAuth("Escribe tu correo primero y vuelve a tocar «¿Olvidaste tu contraseña?».");
   const { error } = await sb.auth.resetPasswordForEmail(email, { redirectTo: location.origin + location.pathname });
   mostrarAuth(error ? errorTexto(error) : "Te enviamos un correo para restablecer la contraseña.", !error);
 };
-
 $("#form-auth").onsubmit = async (e) => {
   e.preventDefault();
   if (!sb) return;
@@ -117,13 +147,9 @@ $("#form-auth").onsubmit = async (e) => {
   } catch (err) {
     mostrarAuth(err.message === "Invalid login credentials" ? "Correo o contraseña incorrectos" :
       err.message === "Email not confirmed" ? "Falta confirmar tu correo. Revisa tu bandeja de entrada o spam." : errorTexto(err));
-  } finally {
-    btn.disabled = false;
-  }
+  } finally { btn.disabled = false; }
 };
-
 $("#btn-salir").onclick = async () => {
-  // Este dispositivo deja de recibir los avisos de esta cuenta
   try {
     const reg = await navigator.serviceWorker?.getRegistration();
     const sub = await reg?.pushManager.getSubscription();
@@ -136,7 +162,7 @@ $("#btn-salir").onclick = async () => {
 async function iniciar() {
   if (!configurado) {
     mostrarAuth("⚙️ Falta configurar: abre config.js y pega la URL y la anon key de tu proyecto Supabase.");
-    $("#form-auth button").disabled = true;
+    $("#form-auth button[type=submit]").disabled = true;
     return;
   }
   sb.auth.onAuthStateChange((evento, sesion) => {
@@ -144,8 +170,7 @@ async function iniciar() {
     if (sesion && !E.iniciado) entrar(sesion);
   });
   const { data } = await sb.auth.getSession();
-  if (data.session) entrar(data.session);
-  else mostrarAuth();
+  if (data.session) entrar(data.session); else mostrarAuth();
 }
 
 async function entrar(sesion) {
@@ -158,7 +183,6 @@ async function entrar(sesion) {
     return mostrarAuth("No se encontró tu perfil. ¿Ya ejecutaste el archivo esquema.sql en Supabase?");
   }
   E.yo = yo;
-  document.body.classList.toggle("es-admin", esAdmin());
   await cargarTodo();
   $("#cargando").classList.add("oculto");
   $("#vista-auth").classList.add("oculto");
@@ -172,41 +196,42 @@ async function entrar(sesion) {
 //  DATOS
 // =====================================================================
 async function cargarTodo() {
-  const [pf, pr, ta, mi, se] = await Promise.all([
+  const consultas = [
     sb.from("perfiles").select("*").order("nombre"),
     sb.from("proyectos").select("*").order("nombre"),
-    sb.from("tareas").select("*").order("fecha_limite", { ascending: true, nullsFirst: false }).order("prioridad"),
+    sb.from("tareas").select("*").order("fecha_limite", { ascending: true, nullsFirst: false }).order("prioridad").limit(5000),
     sb.from("proyecto_miembros").select("*"),
     sb.from("secciones").select("*").order("orden"),
-  ]);
-  const err = pf.error || pr.error || ta.error || mi.error || se.error;
+    sb.from("etiquetas").select("*").order("nombre"),
+    sb.from("tarea_etiquetas").select("*").limit(10000),
+    sb.from("filtros").select("*").order("creado"),
+    sb.from("plantillas").select("*").order("nombre"),
+    sb.from("recordatorios").select("*").limit(5000),
+  ];
+  const r = await Promise.all(consultas);
+  const err = r.find((x) => x.error)?.error;
   if (err) aviso("Error al cargar: " + errorTexto(err), true);
-  E.perfiles = pf.data || [];
-  E.proyectos = pr.data || [];
-  E.tareas = ta.data || [];
-  E.miembros = mi.data || [];
-  E.secciones = se.data || [];
+  [E.perfiles, E.proyectos, E.tareas, E.miembros, E.secciones, E.etiquetas, E.tareaEtiquetas, E.filtros, E.plantillas, E.recordatorios] = r.map((x) => x.data || []);
   E.yo = perfil(E.yo.id) || E.yo;
   document.body.classList.toggle("es-admin", esAdmin());
+  document.body.classList.toggle("es-invitado", esInvitado());
 }
+const recargar = async () => { await cargarTodo(); render(); };
 
 let recargaPendiente;
 function suscribirCambios() {
-  const recargar = () => {
-    clearTimeout(recargaPendiente);
-    recargaPendiente = setTimeout(async () => { await cargarTodo(); render(); }, 400);
-  };
+  const programar = () => { clearTimeout(recargaPendiente); recargaPendiente = setTimeout(recargar, 400); };
   const canal = sb.channel("cambios");
-  for (const tabla of ["tareas", "proyectos", "perfiles", "secciones", "proyecto_miembros"])
-    canal.on("postgres_changes", { event: "*", schema: "public", table: tabla }, recargar);
+  for (const tabla of ["tareas", "proyectos", "perfiles", "secciones", "proyecto_miembros", "etiquetas", "tarea_etiquetas", "filtros", "plantillas"])
+    canal.on("postgres_changes", { event: "*", schema: "public", table: tabla }, programar);
   canal.on("postgres_changes", { event: "*", schema: "public", table: "comentarios" }, (p) => {
     const tid = p.new?.tarea_id || p.old?.tarea_id;
     if (tid && modalTareaId === tid) cargarComentarios(tid);
   }).subscribe();
-  document.addEventListener("visibilitychange", () => { if (!document.hidden) recargar(); });
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) programar(); });
 }
 
-// Tareas "mías" según el filtro (vistas personales)
+// Tareas "mías" según el filtro de persona
 const filtro = () => (E.vista === "proyecto" ? E.personaProy : E.persona);
 function tareasDelFiltro() {
   const f = filtro();
@@ -215,39 +240,38 @@ function tareasDelFiltro() {
   if (f === "todos") return E.tareas;
   return E.tareas.filter((t) => t.asignado_a === (f === "yo" ? E.yo.id : f));
 }
+const mias = () => E.tareas.filter((t) => t.asignado_a === E.yo.id || (!t.asignado_a && t.creado_por === E.yo.id));
 const ordenar = (lista) => [...lista].sort((a, b) =>
-  (a.fecha_limite || "9999").localeCompare(b.fecha_limite || "9999") || a.prioridad - b.prioridad || a.creado.localeCompare(b.creado));
+  (a.fecha_limite || "9999").localeCompare(b.fecha_limite || "9999") || (a.hora || "99").localeCompare(b.hora || "99") ||
+  a.prioridad - b.prioridad || a.creado.localeCompare(b.creado));
 
 function avanceProyecto(pid) {
-  const ts = E.tareas.filter((t) => t.proyecto_id === pid);
-  const h = hoy();
-  const comp = ts.filter(hecha).length;
-  return {
-    total: ts.length, completadas: comp,
-    pendientes: ts.length - comp,
+  const ts = raiz(E.tareas.filter((t) => t.proyecto_id === pid));
+  const h = hoy(), comp = ts.filter(hecha).length;
+  return { total: ts.length, completadas: comp, pendientes: ts.length - comp,
     vencidas: ts.filter((t) => !hecha(t) && t.fecha_limite && t.fecha_limite < h).length,
-    pct: ts.length ? Math.round((comp / ts.length) * 100) : 0,
-  };
+    pct: ts.length ? Math.round((comp / ts.length) * 100) : 0 };
 }
 
 // =====================================================================
-//  NAVEGACIÓN (#hash para que funcione el botón "atrás")
+//  NAVEGACIÓN (#hash)
 // =====================================================================
-const VISTAS = ["panel", "hoy", "proximo", "calendario", "todas", "programadas", "completadas", "proyectos", "equipo"];
+const VISTAS = ["panel", "hoy", "proximo", "calendario", "todas", "programadas", "completadas", "proyectos", "equipo", "filtros", "actividad", "buscar"];
 function leerRuta() {
   const h = decodeURIComponent(location.hash.slice(1));
   let abrir = null;
   if (h.startsWith("p/")) { E.vista = "proyecto"; E.proyectoId = h.slice(2); }
+  else if (h.startsWith("f/")) { E.vista = "filtro"; E.filtroId = h.slice(2); }
   else if (h.startsWith("t/")) { abrir = h.slice(2); E.vista = "hoy"; }
   else if (h === "nueva") { abrir = "nueva"; E.vista = "hoy"; }
   else if (VISTAS.includes(h)) E.vista = h;
   else E.vista = "hoy";
   if (E.vista === "equipo" && !esAdmin()) E.vista = "hoy";
   render();
-  if (abrir === "nueva") { history.replaceState(null, "", "#hoy"); modalTarea(); }
+  if (abrir === "nueva") { history.replaceState(null, "", "#hoy"); if (!esInvitado()) modalTarea(); }
   else if (abrir) {
     history.replaceState(null, "", "#hoy");
-    const t = E.tareas.find((x) => x.id === abrir);
+    const t = tarea(abrir);
     t ? modalTarea(t) : aviso("No se encontró la tarea (puede que ya no la tengas asignada).", true);
   }
 }
@@ -255,16 +279,20 @@ window.addEventListener("hashchange", () => E.iniciado && leerRuta());
 
 $("#nav-principal").onclick = (e) => { const a = e.target.closest("a[data-vista]"); if (a) { location.hash = a.dataset.vista; cerrarMenu(); } };
 $("#nav-proyectos").onclick = (e) => { const a = e.target.closest("a[data-proyecto]"); if (a) { location.hash = "p/" + a.dataset.proyecto; cerrarMenu(); } };
+$("#nav-filtros").onclick = (e) => { const a = e.target.closest("a[data-filtro]"); if (a) { location.hash = "f/" + a.dataset.filtro; cerrarMenu(); } };
 $("#btn-menu").onclick = () => { $("#lateral").classList.add("abierto"); $("#velo").classList.add("visible"); };
 $("#velo").onclick = cerrarMenu;
 function cerrarMenu() { $("#lateral").classList.remove("abierto"); $("#velo").classList.remove("visible"); }
-
 $("#filtro-persona").onchange = (e) => { E.vista === "proyecto" ? (E.personaProy = e.target.value) : (E.persona = e.target.value); render(); };
 $("#btn-nueva").onclick = () => modalTarea();
 $("#fab").onclick = () => modalTarea();
 $("#btn-nuevo-proyecto").onclick = () => modalProyecto();
 $("#yo").onclick = modalMiPerfil;
-if ($("#btn-avisos")) $("#btn-avisos").onclick = activarAvisos;
+$("#btn-avisos").onclick = activarAvisos;
+$("#buscar").addEventListener("input", (e) => {
+  E.busqueda = e.target.value;
+  if (E.busqueda.trim() && location.hash !== "#buscar") location.hash = "buscar"; else if (E.vista === "buscar") render();
+});
 
 // =====================================================================
 //  DIBUJAR PANTALLAS
@@ -273,71 +301,107 @@ function render() {
   if (!E.yo) return;
   $("#nombre-app").textContent = CONFIG.APP_NAME;
   document.title = CONFIG.APP_NAME;
-  $("#yo").innerHTML = `${avatar(E.yo)}<div><strong>${esc(E.yo.nombre)}</strong><small>${esAdmin() ? "Administrador" : "Miembro"} · editar</small></div>`;
+  $("#yo").innerHTML = `${avatar(E.yo)}<div><strong>${esc(E.yo.nombre)}</strong><small>${ROLES[E.yo.rol]} · perfil y apariencia</small></div>`;
 
-  // Filtro de persona: admin en todas las vistas; miembros solo dentro de un proyecto
+  // Filtro de persona
   const fp = $("#filtro-persona");
   const enProy = E.vista === "proyecto";
   const personas = enProy ? [...new Map([...miembrosDe(E.proyectoId), ...E.tareas.filter((t) => t.proyecto_id === E.proyectoId).map((t) => perfil(t.asignado_a)).filter(Boolean)].map((p) => [p.id, p])).values()] : E.perfiles;
   fp.innerHTML = `<option value="todos">Todo el equipo</option><option value="yo">Mis tareas</option>` +
     personas.filter((p) => p.id !== E.yo.id).map((p) => `<option value="${p.id}">${esc(p.nombre)}</option>`).join("");
   fp.value = filtro();
-  if (!fp.value) { fp.value = "todos"; }
-  fp.classList.toggle("oculto", ["equipo", "proyectos", "panel"].includes(E.vista) || (!esAdmin() && !enProy));
+  if (!fp.value) fp.value = "todos";
+  fp.classList.toggle("oculto", ["equipo", "proyectos", "panel", "filtros", "actividad", "buscar", "filtro"].includes(E.vista) || (!esAdmin() && !enProy));
+  $("#rapida").classList.toggle("oculto", ["equipo", "filtros", "actividad", "proyectos"].includes(E.vista));
 
   // Menú lateral
   $$("#nav-principal a").forEach((a) => a.classList.toggle("activo", a.dataset.vista === E.vista));
-  const vistaGuardada = E.vista; E.vista = "hoy";
-  const base = tareasDelFiltro(); E.vista = vistaGuardada;
-  const h = hoy();
+  const base = mias(), h = hoy();
   $("#c-hoy").textContent = base.filter((t) => !hecha(t) && yaInicio(t) && t.fecha_limite && t.fecha_limite <= h).length || "";
   $("#c-prog").textContent = base.filter((t) => !hecha(t) && !yaInicio(t)).length || "";
+  $("#nav-filtros").innerHTML = E.filtros.map((f) => `<a data-filtro="${f.id}" class="${E.vista === "filtro" && E.filtroId === f.id ? "activo" : ""}">
+    <span class="punto" style="background:${esc(f.color)}"></span>${esc(f.nombre)}<em class="contador">${aplicarFiltro(f.config).filter((t) => !hecha(t)).length || ""}</em></a>`).join("");
+  $("#sec-filtros").classList.toggle("oculto", !E.filtros.length);
   $("#nav-proyectos").innerHTML = E.proyectos.filter((p) => !p.archivado && p.estado !== "terminado").map((p) => {
-    const n = E.tareas.filter((t) => t.proyecto_id === p.id && !hecha(t)).length;
+    const n = raiz(E.tareas.filter((t) => t.proyecto_id === p.id && !hecha(t))).length;
     return `<a data-proyecto="${p.id}" class="${E.vista === "proyecto" && E.proyectoId === p.id ? "activo" : ""}">
       <span class="punto" style="background:${esc(p.color)}"></span>${esc(p.nombre)}${p.estado === "pausado" ? " ⏸" : ""}<em class="contador">${n || ""}</em></a>`;
   }).join("") || `<p class="nota-menu">${esAdmin() ? "Crea tu primer proyecto con ＋" : "Sin proyectos aún"}</p>`;
 
   const vistas = { panel: vistaPanel, hoy: vistaHoy, proximo: vistaProximo, calendario: vistaCalendario, todas: vistaTodas,
-    programadas: vistaProgramadas, completadas: vistaCompletadas, proyectos: vistaProyectos, proyecto: vistaProyecto, equipo: vistaEquipo };
+    programadas: vistaProgramadas, completadas: vistaCompletadas, proyectos: vistaProyectos, proyecto: vistaProyecto,
+    equipo: vistaEquipo, filtros: vistaFiltros, filtro: vistaFiltro, actividad: vistaActividad, buscar: vistaBuscar };
   (vistas[E.vista] || vistaHoy)();
 }
 
 const titulo = (t) => ($("#titulo-vista").innerHTML = t);
 const contenido = (html) => ($("#contenido").innerHTML = html);
 const vacio = (emoji, texto) => `<div class="vacio"><div class="grande">${emoji}</div><p>${texto}</p></div>`;
-const barra = (pct, color = "var(--primario)") => `<div class="progreso"><div style="width:${pct}%;background:${esc(color)}"></div></div>`;
+const barra = (pct, color = "var(--g2)") => `<div class="progreso"><div style="width:${pct}%;background:${esc(color)}"></div></div>`;
+const chipEtq = (x) => `<span class="etq" style="--c:${esc(x.color)}">@${esc(x.nombre)}</span>`;
 
-function filaTarea(t, { sinProyecto = false } = {}) {
+function metaTarea(t, { sinProyecto = false, padre = true } = {}) {
   const p = proyecto(t.proyecto_id), a = perfil(t.asignado_a), s = seccion(t.seccion_id), h = hoy();
   const meta = [];
   if (t.fecha_limite) {
     const cls = !hecha(t) && t.fecha_limite < h ? "vence" : t.fecha_limite === h ? "hoy" : "";
-    meta.push(`<span class="${cls}">📅 ${formatoFecha(t.fecha_limite)}</span>`);
-  }
+    meta.push(`<span class="${cls}">📅 ${formatoFecha(t.fecha_limite)}${t.hora ? " " + horaCorta(t.hora) : ""}</span>`);
+  } else if (t.hora) meta.push(`<span>🕒 ${horaCorta(t.hora)}</span>`);
+  if (t.duracion_min) meta.push(`<span>⏱ ${fmtDur(t.duracion_min)}</span>`);
   if (t.fecha_inicio && t.fecha_inicio > h && !hecha(t)) meta.push(`<span>⏳ desde ${fechaCorta(t.fecha_inicio)}</span>`);
-  if (t.recordatorio_en && !hecha(t)) meta.push(`<span title="Recordatorio">⏰ ${fechaHora(t.recordatorio_en)}</span>`);
+  const recs = recordatoriosDe(t.id).filter((r) => new Date(r.en) > new Date());
+  if (recs.length && !hecha(t)) meta.push(`<span title="Recordatorios">⏰ ${fechaHora(recs[0].en)}${recs.length > 1 ? ` +${recs.length - 1}` : ""}</span>`);
   if (t.repetir && t.repetir !== "no") meta.push(`<span title="${REPETIR[t.repetir]}">🔁</span>`);
+  const subs = subtareasDe(t.id);
+  if (subs.length) meta.push(`<span>☑ ${subs.filter(hecha).length}/${subs.length}</span>`);
   if (t.estado === "en_progreso") meta.push(`<span class="etiqueta-estado">En progreso</span>`);
+  if (padre && t.parent_id && tarea(t.parent_id)) meta.push(`<span>↳ ${esc(tarea(t.parent_id).titulo)}</span>`);
   if (p && !sinProyecto) meta.push(`<span><span class="punto" style="background:${esc(p.color)};margin-left:0"></span>${esc(p.nombre)}${s ? " › " + esc(s.nombre) : ""}</span>`);
-  if (!p && !sinProyecto) meta.push(`<span>📥 Bandeja</span>`);
+  if (!p && !sinProyecto && !t.parent_id) meta.push(`<span>📥 Bandeja</span>`);
+  etiquetasDe(t.id).forEach((x) => meta.push(chipEtq(x)));
   if (a && a.id !== E.yo.id && filtro() !== a.id) meta.push(`<span>👤 ${esc(a.nombre)}</span>`);
+  return meta;
+}
+function filaTarea(t, opc = {}) {
+  const a = perfil(t.asignado_a), meta = metaTarea(t, opc);
   const puedeMarcar = esAdmin() || t.asignado_a === E.yo.id || t.creado_por === E.yo.id;
-  return `<div class="tarea ${hecha(t) ? "completa" : ""}" data-id="${t.id}">
+  return `<div class="tarea ${hecha(t) ? "completa" : ""} ${opc.sub ? "sub" : ""}" data-id="${t.id}">
     <button class="check p${t.prioridad} ${hecha(t) ? "hecho" : ""}" ${puedeMarcar ? `data-check="${t.id}"` : "disabled"} title="${hecha(t) ? "Reabrir" : "Completar"}">✓</button>
     <div class="tarea-cuerpo"><div class="tarea-titulo">${esc(t.titulo)}</div>${meta.length ? `<div class="tarea-meta">${meta.join("")}</div>` : ""}</div>
     ${a ? avatar(a) : ""}
   </div>`;
 }
+// Lista con subtareas anidadas debajo de su tarea
+const conSubtareas = (lista, opc = {}) => raiz(lista).map((t) =>
+  filaTarea(t, opc) + subtareasDe(t.id).filter((s) => !hecha(s)).map((s) => filaTarea(s, { ...opc, sub: true, padre: false })).join("")).join("");
 const grupo = (tit, lista, opc = {}, clase = "", extra = "") => lista.length || extra
-  ? `<section class="grupo"><h3 class="${clase}">${tit} <span class="cant">${lista.length}</span>${extra}</h3>${lista.map((t) => filaTarea(t, opc)).join("")}</section>` : "";
+  ? `<section class="grupo"><h3 class="${clase}">${tit} <span class="cant">${lista.length}</span>${extra}</h3>${opc.anidar ? conSubtareas(lista, opc) : lista.map((t) => filaTarea(t, opc)).join("")}</section>` : "";
 
-// ---------- Panel (tipo widget) ----------
+// ---------- Panel (tipo widget) con productividad ----------
+function productividad() {
+  const meta = E.yo.meta_diaria || 5;
+  const porDia = {};
+  mias().filter((t) => t.completada_en).forEach((t) => { const d = isoLocal(new Date(t.completada_en)); porDia[d] = (porDia[d] || 0) + 1; });
+  const h = hoy(), hoyN = porDia[h] || 0;
+  let semana = 0; for (let d = lunesDe(h); d <= h; d = sumarDias(d, 1)) semana += porDia[d] || 0;
+  let racha = 0, d = (porDia[h] || 0) >= meta ? h : sumarDias(h, -1);
+  while ((porDia[d] || 0) >= meta) { racha++; d = sumarDias(d, -1); }
+  const dias = Array.from({ length: 14 }, (_, i) => sumarDias(h, i - 13));
+  const max = Math.max(meta, ...dias.map((x) => porDia[x] || 0));
+  return `<section class="grupo"><h3>🏆 Productividad</h3>
+    <div class="prod">
+      <div class="anillo" style="--p:${Math.min(100, Math.round((hoyN / meta) * 100))}"><div><strong>${hoyN}/${meta}</strong><small>hoy</small></div></div>
+      <div>
+        <div class="prod-datos"><div><strong>${semana}</strong>esta semana</div><div><strong>${racha} ${racha === 1 ? "día" : "días"}</strong>racha cumpliendo la meta</div><div><strong>${meta}</strong>meta diaria</div></div>
+        <div class="barras">${dias.map((x) => `<div class="${(porDia[x] || 0) >= meta ? "ok" : ""} ${x === h ? "hoy-b" : ""}" style="height:${Math.max(6, ((porDia[x] || 0) / max) * 100)}%" title="${fechaCorta(x)}: ${porDia[x] || 0}"></div>`).join("")}</div>
+        <p class="suave" style="margin:.4rem 0 0">Últimos 14 días · cambia la meta en tu perfil</p>
+      </div>
+    </div></section>`;
+}
 function vistaPanel() {
-  titulo("Panel de pendientes");
-  E.vista = "hoy"; const mias = tareasDelFiltro(); E.vista = "panel";
+  titulo(`Hola, ${esc(E.yo.nombre.split(" ")[0])} 👋`);
   const h = hoy(), man = sumarDias(h, 1), sem = sumarDias(h, 6);
-  const pend = mias.filter((t) => !hecha(t) && yaInicio(t));
+  const pend = mias().filter((t) => !hecha(t) && yaInicio(t));
   const c = {
     vencidas: pend.filter((t) => t.fecha_limite && t.fecha_limite < h),
     hoy: pend.filter((t) => t.fecha_limite === h),
@@ -351,17 +415,18 @@ function vistaPanel() {
   const permiso = "Notification" in window ? Notification.permission : "no";
   contenido(`
     ${permiso !== "granted" ? `<div class="nota aviso-push"><span>🔔 <strong>Activa los recordatorios</strong> en este dispositivo para recibir avisos de tus tareas.</span>
-      <button class="btn primario" data-accion="avisos">Activar</button></div>` : ""}
+      <button class="btn primario chico" data-accion="avisos">Activar</button></div>` : ""}
     <div class="contadores">
+      ${tarjeta(c.hoy.length, "Para hoy", "destacado", "hoy")}
       ${tarjeta(c.vencidas.length, "Vencidas", c.vencidas.length ? "rojo" : "", "hoy")}
-      ${tarjeta(c.hoy.length, "Para hoy", "verde", "hoy")}
       ${tarjeta(c.manana.length, "Mañana", "", "proximo")}
       ${tarjeta(c.semana.length, "Próx. 7 días", "", "proximo")}
       ${tarjeta(c.progreso.length, "En progreso", "azul", "todas")}
     </div>
-    <section class="grupo"><h3>Lo urgente <span class="cant">${urgentes.length}</span></h3>
+    <section class="grupo"><h3>🔥 Lo urgente <span class="cant">${urgentes.length}</span></h3>
       ${urgentes.map((t) => filaTarea(t)).join("") || `<p class="suave">🎉 Nada vencido ni para hoy.</p>`}</section>
-    ${proys.length ? `<section class="grupo"><h3>Proyectos activos</h3>${proys.map((p) => {
+    ${productividad()}
+    ${proys.length ? `<section class="grupo"><h3>🏗️ Proyectos activos</h3>${proys.map((p) => {
       const a = avanceProyecto(p.id);
       return `<a class="mini-proyecto" href="#p/${p.id}"><span class="punto" style="background:${esc(p.color)};margin-left:0"></span>
         <span class="mp-nombre">${esc(p.nombre)}</span><span class="mp-num">${a.pct}%</span>${barra(a.pct, p.color)}
@@ -372,7 +437,7 @@ function vistaPanel() {
 
 function vistaHoy() {
   const h = hoy();
-  titulo(`Hoy <small class="subt">${new Date().toLocaleDateString("es", { weekday: "long", day: "numeric", month: "long" })}</small>`);
+  titulo(`Hoy <span class="subt">${new Date().toLocaleDateString("es", { weekday: "long", day: "numeric", month: "long" })}</span>`);
   const pend = ordenar(tareasDelFiltro().filter((t) => !hecha(t) && yaInicio(t) && t.fecha_limite));
   contenido(grupo("Vencidas", pend.filter((t) => t.fecha_limite < h), {}, "vencido") +
     grupo("Hoy", pend.filter((t) => t.fecha_limite === h)) || vacio("🎉", "No tienes tareas para hoy."));
@@ -385,7 +450,7 @@ function vistaProximo() {
   let html = grupo("Vencidas", pend.filter((t) => t.fecha_limite < h), {}, "vencido");
   for (let i = 0; i < 7; i++) {
     const d = sumarDias(h, i);
-    const etiqueta = i < 2 ? formatoFecha(d) + " · " + fecha(d).toLocaleDateString("es", { weekday: "long" }) : formatoFecha(d);
+    const etiqueta = i < 2 ? formatoFecha(d) + " · " + fecha(d).toLocaleDateString("es", { weekday: "long" }) : mayus(formatoFecha(d));
     html += grupo(etiqueta, pend.filter((t) => t.fecha_limite === d));
   }
   contenido(html || vacio("🗓️", "Nada programado para los próximos 7 días."));
@@ -395,38 +460,41 @@ function vistaTodas() {
   const nom = esAdmin() && E.persona !== "yo" ? (E.persona === "todos" ? "Todo el equipo" : esc(perfil(E.persona)?.nombre)) : "Todas mis tareas";
   titulo(nom);
   const pend = ordenar(tareasDelFiltro().filter((t) => !hecha(t) && yaInicio(t)));
-  let html = grupo("📥 Bandeja (sin proyecto)", pend.filter((t) => !t.proyecto_id), { sinProyecto: true });
-  for (const p of E.proyectos) html += grupo(`<span class="punto" style="background:${esc(p.color)};margin:0"></span> ${esc(p.nombre)}`, pend.filter((t) => t.proyecto_id === p.id), { sinProyecto: true });
+  const opc = { sinProyecto: true, anidar: true };
+  let html = grupo("📥 Bandeja (sin proyecto)", raiz(pend.filter((t) => !t.proyecto_id)), opc);
+  for (const p of E.proyectos) html += grupo(`<span class="punto" style="background:${esc(p.color)};margin:0"></span> ${esc(p.nombre)}`, raiz(pend.filter((t) => t.proyecto_id === p.id)), opc);
   contenido(html || vacio("✨", "No hay tareas pendientes."));
 }
 
 function vistaProgramadas() {
-  titulo("Programadas <small class=\"subt\">empiezan más adelante</small>");
+  titulo('Programadas <span class="subt">empiezan más adelante</span>');
   const lista = tareasDelFiltro().filter((t) => !hecha(t) && !yaInicio(t)).sort((a, b) => a.fecha_inicio.localeCompare(b.fecha_inicio));
   const porFecha = {};
   lista.forEach((t) => (porFecha[t.fecha_inicio] ||= []).push(t));
-  contenido(Object.entries(porFecha).map(([f, ts]) => grupo("Empiezan " + formatoFecha(f), ts)).join("") ||
+  contenido(Object.entries(porFecha).map(([f, ts]) => grupo("Empiezan " + formatoFecha(f).toLowerCase(), ts)).join("") ||
     vacio("⏳", "No hay tareas programadas a futuro. Al crear una tarea, usa «Fecha de inicio» para que aparezca desde ese día."));
 }
 
 function vistaCompletadas() {
   titulo("Completadas");
-  const lista = tareasDelFiltro().filter(hecha).sort((a, b) => (b.completada_en || "").localeCompare(a.completada_en || "")).slice(0, 150);
+  const lista = tareasDelFiltro().filter(hecha).sort((a, b) => (b.completada_en || "").localeCompare(a.completada_en || "")).slice(0, 200);
   contenido(lista.length ? `<section class="grupo">${lista.map((t) => filaTarea(t)).join("")}</section>` : vacio("📭", "Aún no hay tareas completadas."));
 }
 
-// ---------- Calendario mensual ----------
+// ---------- Calendario: mes y semana (bloques de tiempo) ----------
 function vistaCalendario() {
+  titulo("Calendario");
+  const seg = `<div class="segmentado"><button data-cal-modo="mes" class="${E.calModo === "mes" ? "activo" : ""}">Mes</button><button data-cal-modo="semana" class="${E.calModo === "semana" ? "activo" : ""}">Semana</button></div>`;
+  E.calModo === "semana" ? calendarioSemana(seg) : calendarioMes(seg);
+}
+function calendarioMes(seg) {
   const [y, m] = E.calMes.split("-").map(Number);
   const primero = new Date(y, m - 1, 1);
-  const mayus = (x) => x.charAt(0).toUpperCase() + x.slice(1);
   const nombreMes = mayus(primero.toLocaleDateString("es", { month: "long", year: "numeric" }));
-  titulo(`Calendario`);
-  const inicio = new Date(primero); inicio.setDate(1 - ((primero.getDay() + 6) % 7)); // lunes
+  const inicio = new Date(primero); inicio.setDate(1 - ((primero.getDay() + 6) % 7));
   const h = hoy();
-  const lista = tareasDelFiltro().filter((t) => t.fecha_limite);
   const porDia = {};
-  lista.forEach((t) => (porDia[t.fecha_limite] ||= []).push(t));
+  tareasDelFiltro().filter((t) => t.fecha_limite).forEach((t) => (porDia[t.fecha_limite] ||= []).push(t));
   let celdas = "";
   for (let i = 0; i < 42; i++) {
     const d = new Date(inicio); d.setDate(inicio.getDate() + i);
@@ -434,30 +502,65 @@ function vistaCalendario() {
     if (i >= 35 && d.getMonth() !== m - 1) break;
     const ts = ordenar(porDia[iso] || []);
     const pend = ts.filter((t) => !hecha(t)).length;
+    const color = (t) => esc(proyecto(t.proyecto_id)?.color || "#9ca3af");
     celdas += `<div class="dia ${d.getMonth() !== m - 1 ? "fuera" : ""} ${iso === h ? "es-hoy" : ""} ${iso === E.calDia ? "sel" : ""} ${pend && iso < h ? "con-vencidas" : ""}" data-dia="${iso}">
       <span class="num">${d.getDate()}</span>
-      <div class="chips">${ts.slice(0, 3).map((t) => `<span class="chip ${hecha(t) ? "hecha" : ""}" data-id="${t.id}" style="--c:${esc(proyecto(t.proyecto_id)?.color || "#9ca3af")}">${esc(t.titulo)}</span>`).join("")}
+      <div class="chips">${ts.slice(0, 3).map((t) => `<span class="chip ${hecha(t) ? "hecha" : ""}" data-id="${t.id}" style="--c:${color(t)}">${t.hora ? horaCorta(t.hora) + " " : ""}${esc(t.titulo)}</span>`).join("")}
       ${ts.length > 3 ? `<span class="mas">+${ts.length - 3}</span>` : ""}</div>
-      ${ts.length ? `<span class="puntos">${ts.slice(0, 4).map((t) => `<i style="background:${esc(proyecto(t.proyecto_id)?.color || "#9ca3af")}"></i>`).join("")}</span>` : ""}
+      ${ts.length ? `<span class="puntos">${ts.slice(0, 4).map((t) => `<i style="background:${color(t)}"></i>`).join("")}</span>` : ""}
     </div>`;
   }
   const delDia = ordenar(porDia[E.calDia] || []);
   contenido(`
-    <div class="cal-cabeza">
-      <button class="btn" data-mes="-1">‹</button>
-      <strong class="cal-mes">${nombreMes}</strong>
-      <button class="btn" data-mes="1">›</button>
-      <button class="btn texto" data-mes="0">Hoy</button>
-    </div>
+    <div class="cal-cabeza"><button class="btn chico" data-mes="-1">‹</button><strong class="cal-mes">${nombreMes}</strong><button class="btn chico" data-mes="1">›</button>
+      <button class="btn texto" data-mes="0">Hoy</button>${seg}</div>
     <div class="calendario">${["Lun", "Mar", "Mié", "Jue", "Vie", "Sáb", "Dom"].map((d) => `<div class="dsem">${d}</div>`).join("")}${celdas}</div>
     <section class="grupo cal-lista"><h3>${mayus(formatoFecha(E.calDia))} · ${fecha(E.calDia).toLocaleDateString("es", { day: "numeric", month: "long" })}
-      <span class="cant">${delDia.length}</span><button class="btn texto" data-nueva-fecha="${E.calDia}" style="margin-left:auto">＋ Tarea este día</button></h3>
+      <span class="cant">${delDia.length}</span><button class="btn texto no-invitado" data-nueva-fecha="${E.calDia}" style="margin-left:auto">＋ Tarea este día</button></h3>
       ${delDia.map((t) => filaTarea(t)).join("") || `<p class="suave">Sin tareas este día.</p>`}</section>`);
+}
+const HORA_INI = 6, HORA_FIN = 22, ALTO = 44;
+function calendarioSemana(seg) {
+  const lun = E.calSemana, h = hoy();
+  const dias = Array.from({ length: 7 }, (_, i) => sumarDias(lun, i));
+  const rango = `${fechaCorta(dias[0])} – ${fechaCorta(dias[6])}`;
+  const lista = tareasDelFiltro().filter((t) => t.fecha_limite >= dias[0] && t.fecha_limite <= dias[6]);
+  const color = (t) => esc(proyecto(t.proyecto_id)?.color || "#9ca3af");
+  let cab = `<div class="sem-cab"></div>`, todo = `<div class="sem-todo" style="border-left:none;font-size:.65rem;color:var(--texto-2);justify-content:center">todo el día</div>`, cols = "";
+  for (const d of dias) {
+    const f = fecha(d);
+    cab += `<div class="sem-cab ${d === h ? "es-hoy" : ""}">${f.toLocaleDateString("es", { weekday: "short" })}<strong>${f.getDate()}</strong></div>`;
+    const sinHora = ordenar(lista.filter((t) => t.fecha_limite === d && !t.hora));
+    todo += `<div class="sem-todo">${sinHora.map((t) => `<span class="chip ${hecha(t) ? "hecha" : ""}" data-id="${t.id}" style="--c:${color(t)}">${esc(t.titulo)}</span>`).join("")}</div>`;
+    // bloques con hora, en carriles para no encimarse
+    const conHora = lista.filter((t) => t.fecha_limite === d && t.hora).map((t) => {
+      const [hh, mm] = t.hora.split(":").map(Number);
+      const ini = hh * 60 + mm, fin = ini + (t.duracion_min || 30);
+      return { t, ini, fin };
+    }).sort((a, b) => a.ini - b.ini);
+    const carriles = [];
+    conHora.forEach((b) => { let c = carriles.findIndex((fin) => fin <= b.ini); if (c < 0) { c = carriles.length; carriles.push(0); } carriles[c] = b.fin; b.c = c; });
+    const n = Math.max(1, carriles.length);
+    const bloques = conHora.map((b) => {
+      const top = Math.max(0, ((b.ini - HORA_INI * 60) / 60) * ALTO), alto = Math.max(22, ((b.fin - b.ini) / 60) * ALTO);
+      return `<div class="bloque ${hecha(b.t) ? "hecha" : ""}" data-id="${b.t.id}" style="--c:${color(b.t)};top:${top}px;height:${alto}px;left:calc(${(100 / n) * b.c}% + 2px);width:calc(${100 / n}% - 4px)">
+        ${esc(b.t.titulo)}<small>${horaCorta(b.t.hora)}${b.t.duracion_min ? " · " + fmtDur(b.t.duracion_min) : ""}</small></div>`;
+    }).join("");
+    const ahora = new Date(), minAhora = ahora.getHours() * 60 + ahora.getMinutes();
+    const linea = d === h && minAhora >= HORA_INI * 60 && minAhora <= HORA_FIN * 60 ? `<div class="linea-ahora" style="top:${((minAhora - HORA_INI * 60) / 60) * ALTO}px"></div>` : "";
+    cols += `<div class="sem-col ${d === h ? "es-hoy" : ""}" data-sem-dia="${d}">${bloques}${linea}</div>`;
+  }
+  const horas = `<div class="sem-horas">${Array.from({ length: HORA_FIN - HORA_INI }, (_, i) => `<span>${pad(HORA_INI + i)}:00</span>`).join("")}</div>`;
+  contenido(`
+    <div class="cal-cabeza"><button class="btn chico" data-semana="-1">‹</button><strong class="cal-mes">${rango}</strong><button class="btn chico" data-semana="1">›</button>
+      <button class="btn texto" data-semana="0">Hoy</button>${seg}</div>
+    <div class="semana"><div class="sem-grid">${cab}${todo}${horas}${cols}</div></div>
+    <p class="suave">Toca un espacio vacío para crear una tarea a esa hora. Las tareas con hora y duración aparecen como bloques de tiempo.</p>`);
 }
 
 // ---------- Proyectos: vista general ----------
 function vistaProyectos() {
-  titulo(`Proyectos ${esAdmin() ? `<button class="btn primario pequeño-btn" id="nuevo-proy-2">＋ Proyecto</button>` : ""}`);
+  titulo(`Proyectos ${esAdmin() ? `<button class="btn primario chico" id="nuevo-proy-2">＋ Proyecto</button>` : ""}`);
   $("#nuevo-proy-2")?.addEventListener("click", () => modalProyecto());
   const lista = E.proyectos.filter((p) => !p.archivado && (E.verTerminados || p.estado !== "terminado"));
   const tarjetas = lista.map((p) => {
@@ -475,18 +578,22 @@ function vistaProyectos() {
     </a>`;
   }).join("");
   const items = lista.map((p) => {
-    const ts = E.tareas.filter((t) => t.proyecto_id === p.id);
-    const fechas = ts.flatMap((t) => [t.fecha_inicio, t.fecha_limite]).filter(Boolean).sort();
+    const fechas = E.tareas.filter((t) => t.proyecto_id === p.id).flatMap((t) => [t.fecha_inicio, t.fecha_limite]).filter(Boolean).sort();
     return { id: p.id, tipo: "proyecto", label: p.nombre, color: p.color, inicio: p.fecha_inicio || fechas[0], fin: p.fecha_fin || fechas.at(-1), pct: avanceProyecto(p.id).pct };
   });
+  const plantillas = esAdmin() && E.plantillas.length ? `<section class="grupo"><h3>📑 Plantillas <span class="cant">${E.plantillas.length}</span></h3>
+    ${E.plantillas.map((pl) => `<div class="fila-filtro"><a>${esc(pl.nombre)}</a><small class="suave">${(pl.datos.tareas || []).length} tareas · ${(pl.datos.fases || []).length} fases</small>
+      <button class="btn-icono" data-borrar-plantilla="${pl.id}" title="Eliminar plantilla">🗑</button></div>`).join("")}
+    <p class="suave">Usa una plantilla al crear un proyecto nuevo. Para crear una: ✏️ Editar proyecto → «Guardar como plantilla».</p></section>` : "";
   contenido(`
     <div class="filtros-proy"><label class="check-inline"><input type="checkbox" id="ver-term" ${E.verTerminados ? "checked" : ""}/> Mostrar terminados</label></div>
     <div class="grid-proy">${tarjetas || vacio("🏗️", esAdmin() ? "Crea tu primer proyecto con «＋ Proyecto»." : "Aún no participas en proyectos.")}</div>
-    ${lista.length ? `<section class="grupo"><h3>Cronograma general</h3>${gantt(items)}</section>` : ""}`);
+    ${lista.length ? `<h3 style="margin:.5rem 0">Cronograma general</h3>${gantt(items)}` : ""}
+    ${plantillas}`);
   $("#ver-term").onchange = (e) => { E.verTerminados = e.target.checked; render(); };
 }
 
-// ---------- Proyecto: panel, lista por fases y Gantt ----------
+// ---------- Proyecto: panel, lista, tablero y Gantt ----------
 function vistaProyecto() {
   const p = proyecto(E.proyectoId);
   if (!p) { location.hash = "proyectos"; return; }
@@ -500,29 +607,40 @@ function vistaProyecto() {
     (p.fecha_inicio || p.fecha_fin) && `📅 ${fechaCorta(p.fecha_inicio) || "…"} → ${fechaCorta(p.fecha_fin) || "…"}`,
     r && `👷 ${esc(r.nombre)}`].filter(Boolean);
   let cuerpo = "";
+  const sinFase = (t) => !t.seccion_id || !seccion(t.seccion_id);
   if (E.pestañaProy === "lista") {
-    const bloque = (tit, ts, sid) => {
-      const abiertas = ts.filter((t) => !hecha(t)), cerradas = ts.filter(hecha);
-      if (!ts.length && sid === undefined) return "";
-      const btn = `<button class="btn texto" data-nueva-seccion="${sid ?? ""}" style="margin-left:auto">＋ Tarea</button>`;
+    const bloque = (tit, ts, sid, siempre) => {
+      const abiertas = raiz(ts.filter((t) => !hecha(t))), cerradas = raiz(ts.filter(hecha));
+      if (!ts.length && !siempre) return "";
+      const btn = `<button class="btn texto no-invitado" data-nueva-seccion="${sid ?? ""}" style="margin-left:auto">＋ Tarea</button>`;
       return `<section class="grupo"><h3>${tit} <span class="cant">${abiertas.length}</span>${btn}</h3>
-        ${abiertas.map((t) => filaTarea(t, { sinProyecto: true })).join("")}
+        ${conSubtareas(abiertas, { sinProyecto: true })}
         ${cerradas.length ? `<details><summary class="suave">Completadas (${cerradas.length})</summary>${cerradas.map((t) => filaTarea(t, { sinProyecto: true })).join("")}</details>` : ""}
       </section>`;
     };
-    cuerpo = fases.map((s) => bloque(`📂 ${esc(s.nombre)}${s.fecha_inicio || s.fecha_fin ? ` <small class="subt">${fechaCorta(s.fecha_inicio)} → ${fechaCorta(s.fecha_fin)}</small>` : ""}`, lista.filter((t) => t.seccion_id === s.id), s.id)).join("")
-      + bloque(fases.length ? "Sin fase" : "Tareas", lista.filter((t) => !t.seccion_id || !seccion(t.seccion_id)), fases.length ? (lista.some((t) => !t.seccion_id) ? "" : undefined) : "");
-    if (!lista.length && !fases.length) cuerpo = vacio("📂", "Este proyecto no tiene tareas aún.") + `<p style="text-align:center"><button class="btn primario" data-nueva-seccion="">＋ Primera tarea</button></p>`;
+    cuerpo = fases.map((s) => bloque(`📂 ${esc(s.nombre)}${s.fecha_inicio || s.fecha_fin ? ` <span class="subt">${fechaCorta(s.fecha_inicio)} → ${fechaCorta(s.fecha_fin)}</span>` : ""}`, lista.filter((t) => t.seccion_id === s.id), s.id, true)).join("")
+      + bloque(fases.length ? "Sin fase" : "Tareas", lista.filter(sinFase), "", !fases.length);
+    if (!lista.length && !fases.length) cuerpo = vacio("📂", "Este proyecto no tiene tareas aún.") + `<p style="text-align:center"><button class="btn primario no-invitado" data-nueva-seccion="">＋ Primera tarea</button></p>`;
+  } else if (E.pestañaProy === "tablero") {
+    const col = (tit, ts, sid) => {
+      const abiertas = raiz(ts.filter((t) => !hecha(t))), cerr = raiz(ts.filter(hecha)).length;
+      return `<div class="columna" data-col="${sid}"><h4>${tit} <span class="cant">${abiertas.length}</span>
+        <button class="btn-icono no-invitado" data-nueva-seccion="${sid}" title="Agregar tarea">＋</button></h4>
+        ${abiertas.map(tarjetaTablero).join("")}
+        ${cerr ? `<p class="suave" style="margin:.3rem">✓ ${cerr} completadas</p>` : ""}</div>`;
+    };
+    cuerpo = `<div class="tablero">${fases.map((s) => col(esc(s.nombre), lista.filter((t) => t.seccion_id === s.id), s.id)).join("")}${col(fases.length ? "Sin fase" : "Tareas", lista.filter(sinFase), "")}</div>
+      <p class="suave">Arrastra las tarjetas entre columnas para cambiarlas de fase${fases.length ? "" : ". Crea fases en ✏️ Editar proyecto para tener más columnas"}.</p>`;
   } else {
     const items = [];
     for (const s of [...fases, null]) {
-      const ts = lista.filter((t) => (s ? t.seccion_id === s.id : !t.seccion_id || !seccion(t.seccion_id)));
+      const ts = raiz(lista.filter((t) => (s ? t.seccion_id === s.id : sinFase(t))));
       const fs = ts.flatMap((t) => [t.fecha_inicio, t.fecha_limite]).filter(Boolean).sort();
       if (s) items.push({ tipo: "fase", label: s.nombre, color: p.color, inicio: s.fecha_inicio || fs[0], fin: s.fecha_fin || fs.at(-1) });
       else if (ts.length && fases.length) items.push({ tipo: "fase", label: "Sin fase", color: "#9ca3af" });
       ts.forEach((t) => items.push({ id: t.id, tipo: "tarea", label: t.titulo, color: p.color, inicio: t.fecha_inicio || t.fecha_limite, fin: t.fecha_limite || t.fecha_inicio, hecha: hecha(t), persona: perfil(t.asignado_a)?.nombre }));
     }
-    const sinFecha = lista.filter((t) => !t.fecha_limite && !t.fecha_inicio).length;
+    const sinFecha = raiz(lista).filter((t) => !t.fecha_limite && !t.fecha_inicio).length;
     cuerpo = gantt(items) + (sinFecha ? `<p class="suave">${sinFecha} tareas sin fechas no aparecen en el cronograma.</p>` : "");
   }
   contenido(`
@@ -530,18 +648,28 @@ function vistaProyecto() {
       ${info.length ? `<div class="info-proy">${info.map((x) => `<span>${x}</span>`).join("")}<span class="estado-proy ${p.estado}">${ESTADOS_PROY[p.estado]}</span></div>` : ""}
       ${p.descripcion ? `<p class="suave">${esc(p.descripcion)}</p>` : ""}
       <div class="stats-proy">
-        <div><strong>${a.pct}%</strong><span>Avance</span></div>
-        <div><strong>${a.pendientes}</strong><span>Pendientes</span></div>
-        <div class="${a.vencidas ? "rojo-t" : ""}"><strong>${a.vencidas}</strong><span>Vencidas</span></div>
-        <div><strong>${a.completadas}</strong><span>Completadas</span></div>
+        <div><strong>${a.pct}%</strong><span>Avance</span></div><div><strong>${a.pendientes}</strong><span>Pendientes</span></div>
+        <div class="${a.vencidas ? "rojo-t" : ""}"><strong>${a.vencidas}</strong><span>Vencidas</span></div><div><strong>${a.completadas}</strong><span>Completadas</span></div>
       </div>${barra(a.pct, p.color)}
       ${ms.length ? `<div class="miembros-proy"><small>Equipo:</small>${ms.map((x) => avatar(x)).join("")}</div>` : ""}
     </div>
-    <div class="pestañas"><button data-pest="lista" class="${E.pestañaProy === "lista" ? "activo" : ""}">📋 Lista</button><button data-pest="gantt" class="${E.pestañaProy === "gantt" ? "activo" : ""}">📊 Cronograma</button></div>
+    <div class="pestañas"><button data-pest="lista" class="${E.pestañaProy === "lista" ? "activo" : ""}">📋 Lista</button>
+      <button data-pest="tablero" class="${E.pestañaProy === "tablero" ? "activo" : ""}">🗂️ Tablero</button>
+      <button data-pest="gantt" class="${E.pestañaProy === "gantt" ? "activo" : ""}">📊 Cronograma</button></div>
     ${cuerpo}`);
 }
+function tarjetaTablero(t) {
+  const a = perfil(t.asignado_a), h = hoy(), subs = subtareasDe(t.id);
+  const puedeMarcar = esAdmin() || t.asignado_a === E.yo.id || t.creado_por === E.yo.id;
+  const fechaTxt = t.fecha_limite ? `<span class="${t.fecha_limite < h ? "rojo-t" : t.fecha_limite === h ? "hoy" : ""}">📅 ${formatoFecha(t.fecha_limite)}${t.hora ? " " + horaCorta(t.hora) : ""}</span>` : "";
+  return `<div class="tarjeta-t" draggable="${esAdmin() || t.creado_por === E.yo.id}" data-id="${t.id}">
+    <div class="tt-cab"><button class="check p${t.prioridad}" ${puedeMarcar ? `data-check="${t.id}"` : "disabled"}>✓</button><div class="tarea-titulo">${esc(t.titulo)}</div></div>
+    <div class="tarea-meta">${etiquetasDe(t.id).map(chipEtq).join("")}${t.estado === "en_progreso" ? `<span class="etiqueta-estado">En progreso</span>` : ""}</div>
+    <div class="tt-pie"><span class="tarea-meta" style="margin:0">${fechaTxt}${subs.length ? `<span>☑ ${subs.filter(hecha).length}/${subs.length}</span>` : ""}</span>${a ? avatar(a) : ""}</div>
+  </div>`;
+}
 
-// ---------- Diagrama de Gantt (HTML/CSS) ----------
+// ---------- Diagrama de Gantt ----------
 function gantt(items) {
   const conFecha = items.filter((i) => i.inicio && i.fin);
   if (!conFecha.length) return `<p class="suave">Agrega fechas (inicio y/o límite) para ver el cronograma.</p>`;
@@ -554,36 +682,111 @@ function gantt(items) {
   const dias = difDias(min, max) + 1;
   const dw = dias <= 40 ? 28 : dias <= 100 ? 14 : dias <= 250 ? 6 : 3;
   const ancho = dias * dw;
-  // Encabezado: meses y días
   let meses = "", numeros = "";
   for (let i = 0; i < dias; i++) {
-    const d = sumarDias(min, i), f = fecha(d);
-    if (i === 0 || f.getDate() === 1) meses += `<span style="left:${i * dw}px">${f.toLocaleDateString("es", { month: "short", year: "2-digit" })}</span>`;
+    const f = fecha(sumarDias(min, i));
+    if (i === 0 || f.getDate() === 1) meses += `<span style="left:${i * dw}px">${mayus(f.toLocaleDateString("es", { month: "short", year: "2-digit" }))}</span>`;
     if (dw >= 14 || (dw >= 6 && f.getDay() === 1)) numeros += `<span style="left:${i * dw}px;width:${dw >= 14 ? dw : dw * 7}px" class="${f.getDay() === 0 || f.getDay() === 6 ? "finde" : ""}">${f.getDate()}</span>`;
   }
   const xHoy = h >= min && h <= max ? difDias(min, h) * dw + dw / 2 : null;
   const filas = items.map((i) => {
-    let barraHtml = "";
+    let b = "";
     if (i.inicio && i.fin) {
-      const a = i.inicio < i.fin ? i.inicio : i.fin, b = i.inicio < i.fin ? i.fin : i.inicio;
-      const x = difDias(min, a) * dw, w = Math.max(dw, (difDias(a, b) + 1) * dw);
+      const a = i.inicio < i.fin ? i.inicio : i.fin, z = i.inicio < i.fin ? i.fin : i.inicio;
+      const x = difDias(min, a) * dw, w = Math.max(dw, (difDias(a, z) + 1) * dw);
       const vencida = i.tipo === "tarea" && !i.hecha && i.fin < h;
-      barraHtml = `<div class="g-barra g-${i.tipo} ${i.hecha ? "hecha" : ""} ${vencida ? "vencida" : ""}" style="left:${x}px;width:${w}px;--c:${esc(i.color)}"
-        title="${esc(i.label)} · ${fechaCorta(a)} → ${fechaCorta(b)}${i.persona ? " · " + esc(i.persona) : ""}" ${i.id ? `data-g="${i.tipo}:${i.id}"` : ""}>
+      b = `<div class="g-barra g-${i.tipo} ${i.hecha ? "hecha" : ""} ${vencida ? "vencida" : ""}" style="left:${x}px;width:${w}px;--c:${esc(i.color)}"
+        title="${esc(i.label)} · ${fechaCorta(a)} → ${fechaCorta(z)}${i.persona ? " · " + esc(i.persona) : ""}" ${i.id ? `data-g="${i.tipo}:${i.id}"` : ""}>
         ${i.pct !== undefined ? `<i style="width:${i.pct}%"></i>` : ""}<em>${i.tipo !== "tarea" ? esc(i.label) : ""}</em></div>`;
     }
     return `<div class="g-fila g-${i.tipo}"><div class="g-etq" ${i.id ? `data-g="${i.tipo}:${i.id}"` : ""} title="${esc(i.label)}">${i.tipo === "tarea" && i.hecha ? "✓ " : ""}${esc(i.label)}</div>
-      <div class="g-pista" style="width:${ancho}px">${barraHtml}</div></div>`;
+      <div class="g-pista" style="width:${ancho}px">${b}</div></div>`;
   }).join("");
   return `<div class="gantt"><div class="g-interior">
     <div class="g-fila g-cab"><div class="g-etq"></div><div class="g-pista" style="width:${ancho}px"><div class="g-meses">${meses}</div><div class="g-dias">${numeros}</div></div></div>
-    ${filas}
-    ${xHoy !== null ? `<div class="g-hoy" style="left:calc(var(--g-etq) + ${xHoy}px)"></div>` : ""}
-  </div></div>`;
+    ${filas}${xHoy !== null ? `<div class="g-hoy" style="left:calc(var(--g-etq) + ${xHoy}px)"></div>` : ""}</div></div>`;
+}
+
+// ---------- Filtros y etiquetas ----------
+function aplicarFiltro(cfg = {}) {
+  const h = hoy(), lim = sumarDias(h, 6), txt = norm(cfg.texto || "");
+  let base = cfg.persona === "todos" && esAdmin() ? E.tareas : cfg.persona && !["yo", "todos"].includes(cfg.persona) ? E.tareas.filter((t) => t.asignado_a === cfg.persona) : cfg.persona === "todos" ? E.tareas : mias();
+  return ordenar(base.filter((t) => {
+    if (cfg.estado !== "todas" && (cfg.estado === "completadas" ? !hecha(t) : hecha(t))) return false;
+    if (cfg.proyectos?.length && !cfg.proyectos.includes(t.proyecto_id || "bandeja")) return false;
+    if (cfg.prioridades?.length && !cfg.prioridades.includes(t.prioridad)) return false;
+    if (cfg.etiquetas?.length && !etiquetasDe(t.id).some((x) => cfg.etiquetas.includes(x.id))) return false;
+    if (txt && !norm(t.titulo + " " + (t.descripcion || "")).includes(txt)) return false;
+    switch (cfg.fecha) {
+      case "vencidas": return !!t.fecha_limite && t.fecha_limite < h;
+      case "hoy": return t.fecha_limite === h;
+      case "7dias": return !!t.fecha_limite && t.fecha_limite >= h && t.fecha_limite <= lim;
+      case "sin_fecha": return !t.fecha_limite;
+      case "con_fecha": return !!t.fecha_limite;
+      default: return true;
+    }
+  }));
+}
+function vistaFiltros() {
+  titulo("Filtros y etiquetas");
+  const conteo = (id) => E.tareaEtiquetas.filter((x) => x.etiqueta_id === id && tarea(x.tarea_id) && !hecha(tarea(x.tarea_id))).length;
+  contenido(`
+    <section class="grupo"><h3>🔎 Mis filtros guardados <span class="cant">${E.filtros.length}</span><button class="btn texto" data-accion="nuevo-filtro" style="margin-left:auto">＋ Nuevo filtro</button></h3>
+      ${E.filtros.map((f) => `<div class="fila-filtro"><span class="punto" style="background:${esc(f.color)}"></span><a href="#f/${f.id}">${esc(f.nombre)}</a>
+        <small class="suave">${aplicarFiltro(f.config).length} tareas</small>
+        <button class="btn-icono" data-editar-filtro="${f.id}" title="Editar">✏️</button></div>`).join("") ||
+        `<p class="suave">Crea filtros como «Urgentes de esta semana» o «Todo lo de @seguridad». Solo tú los ves.</p>`}</section>
+    <section class="grupo"><h3>🏷️ Etiquetas del equipo <span class="cant">${E.etiquetas.length}</span>${esInvitado() ? "" : `<button class="btn texto" data-accion="nueva-etiqueta" style="margin-left:auto">＋ Nueva etiqueta</button>`}</h3>
+      <div class="lista-etq" style="padding:.6rem 0">${E.etiquetas.map((x) => `<span class="etq-grande" style="--c:${esc(x.color)}" data-ver-etq="${x.id}">@${esc(x.nombre)} <small>${conteo(x.id)}</small>
+        ${esAdmin() || x.creado_por === E.yo.id ? `<button class="btn-icono" data-editar-etq="${x.id}" title="Editar" style="font-size:.85rem;padding:0 .2rem">✏️</button>` : ""}</span>`).join("") ||
+        `<p class="suave">Aún no hay etiquetas. También se crean al escribir <strong>@nombre</strong> en «Agregar rápido».</p>`}</div></section>`);
+}
+function vistaFiltro() {
+  let cfg, nombre;
+  if (E.filtroId?.startsWith("e-")) {
+    const x = etiqueta(E.filtroId.slice(2));
+    if (!x) { location.hash = "filtros"; return; }
+    cfg = { etiquetas: [x.id], persona: esAdmin() ? "todos" : "yo", estado: "pendientes" }; nombre = `<span class="etq" style="--c:${esc(x.color)};font-size:1rem">@${esc(x.nombre)}</span>`;
+  } else {
+    const f = E.filtros.find((x) => x.id === E.filtroId);
+    if (!f) { location.hash = "filtros"; return; }
+    cfg = f.config; nombre = `<span class="punto" style="background:${esc(f.color)};margin-left:0"></span>${esc(f.nombre)} <button class="btn-icono" data-editar-filtro="${f.id}">✏️</button>`;
+  }
+  titulo(nombre);
+  const lista = aplicarFiltro(cfg);
+  contenido(lista.length ? `<section class="grupo">${lista.map((t) => filaTarea(t)).join("")}</section>` : vacio("🔎", "Ninguna tarea cumple este filtro."));
+}
+
+// ---------- Búsqueda ----------
+function vistaBuscar() {
+  const q = norm(E.busqueda.trim());
+  titulo(`Buscar <span class="subt">«${esc(E.busqueda)}»</span>`);
+  if (!q) return contenido(vacio("🔎", "Escribe en el buscador del menú."));
+  const res = E.tareas.filter((t) => norm(t.titulo + " " + (t.descripcion || "") + " " + etiquetasDe(t.id).map((x) => x.nombre).join(" ")).includes(q));
+  contenido(grupo("Pendientes", ordenar(res.filter((t) => !hecha(t)))) + grupo("Completadas", res.filter(hecha).slice(0, 50)) || vacio("🔎", "Sin resultados."));
+}
+
+// ---------- Historial de actividad ----------
+async function vistaActividad() {
+  titulo("Actividad");
+  contenido(`<div class="spinner chico"></div>`);
+  const { data, error } = await sb.from("actividad").select("*").order("creado", { ascending: false }).limit(150);
+  if (E.vista !== "actividad") return;
+  if (error) return contenido(`<p class="msg">${esc(errorTexto(error))}</p>`);
+  if (!data.length) return contenido(vacio("🕘", "Aún no hay actividad registrada."));
+  const porDia = {};
+  data.forEach((a) => (porDia[isoLocal(new Date(a.creado))] ||= []).push(a));
+  contenido(Object.entries(porDia).map(([d, xs]) => `<section class="grupo"><h3>${mayus(formatoFecha(d))}</h3>${xs.map(filaActividad).join("")}</section>`).join(""));
+}
+function filaActividad(a, conProyecto = true) {
+  const u = perfil(a.usuario_id), p = proyecto(a.proyecto_id), t = a.tarea_id && tarea(a.tarea_id);
+  return `<div class="act">${u ? avatar(u) : avatar({ id: "x", nombre: "Sistema" })}<div class="act-cuerpo">
+    <strong>${esc(u?.nombre || "Sistema")}</strong> ${esc(a.accion)}: ${t ? `<a data-abrir-tarea="${t.id}">${esc(a.detalle)}</a>` : esc(a.detalle)}
+    <small>${new Date(a.creado).toLocaleTimeString("es", { hour: "2-digit", minute: "2-digit" })}${conProyecto && p ? ` · ${esc(p.nombre)}` : ""}</small></div></div>`;
 }
 
 // ---------- Equipo ----------
-function vistaEquipo() {
+async function vistaEquipo() {
   titulo("Equipo");
   const h = hoy();
   const filas = E.perfiles.map((p) => {
@@ -593,63 +796,186 @@ function vistaEquipo() {
       <div class="info"><strong>${esc(p.nombre)}</strong>${p.id === E.yo.id ? " (tú)" : ""}
         <small>${esc(p.email)}</small>
         <small><a data-ver="${p.id}">${suyas.length} pendientes</a>${venc ? ` · <span class="rojo-t">${venc} vencidas</span>` : ""}</small></div>
-      <select data-rol="${p.id}">
-        <option value="miembro" ${p.rol === "miembro" ? "selected" : ""}>Miembro</option>
-        <option value="admin" ${p.rol === "admin" ? "selected" : ""}>Admin</option>
-      </select></div>`;
+      <select data-rol="${p.id}">${Object.entries(ROLES).map(([k, v]) => `<option value="${k}" ${p.rol === k ? "selected" : ""}>${v}</option>`).join("")}</select></div>`;
   }).join("");
   contenido(`<div class="nota">
-      <strong>¿Cómo agrego personas?</strong> Envíales el enlace de esta app para que se registren con su correo.
-      Aparecerán aquí como <em>Miembro</em>. Para que vean un proyecto completo, agrégalos como miembros en ✏️ Editar proyecto.<br>
-      <strong>Miembro:</strong> ve sus tareas y los proyectos donde es miembro, cambia el estado de lo suyo y comenta. <strong>Admin:</strong> crea proyectos, asigna y ve todo.
-    </div>${filas}`);
+      <strong>¿Cómo agrego personas?</strong> Envíales el enlace de esta app para que se registren. Aparecerán aquí como <em>Miembro</em>.
+      Para que vean un proyecto completo, agrégalos en ✏️ Editar proyecto.<br>
+      <strong>Admin:</strong> todo. <strong>Miembro:</strong> sus tareas y sus proyectos; crea tareas propias. <strong>Invitado:</strong> solo ve y comenta los proyectos donde es miembro y marca lo que se le asigna.
+    </div><section class="grupo">${filas}</section>
+    <section class="grupo"><h3>💾 Respaldos automáticos <span class="subt">uno por día, se guardan 30</span></h3><div id="lista-respaldos"><div class="spinner chico"></div></div></section>`);
+  const { data, error } = await sb.storage.from("respaldos").list("", { limit: 40, sortBy: { column: "name", order: "desc" } });
+  const cont = $("#lista-respaldos");
+  if (!cont) return;
+  cont.innerHTML = error ? `<p class="suave">${esc(errorTexto(error))}</p>` : (data || []).filter((f) => f.name.endsWith(".json")).map((f) =>
+    `<div class="fila-filtro"><span>💾</span><a data-respaldo="${esc(f.name)}">${esc(f.name)}</a><small class="suave">${fmtTam(f.metadata?.size)}</small></div>`).join("") ||
+    `<p class="suave">El primer respaldo se crea esta madrugada (3:00 a. m.).</p>`;
 }
 
-// ---------- Clics dentro del contenido ----------
+// =====================================================================
+//  ENTRADA RÁPIDA (lenguaje natural, sin IA)
+// =====================================================================
+function proximoDia(nombre) {
+  const objetivo = DIAS.indexOf(norm(nombre).replace(/s$/, ""));
+  if (objetivo < 0) return null;
+  const h = hoy(), hd = fecha(h).getDay();
+  return sumarDias(h, (objetivo - hd + 7) % 7);
+}
+function parsear(texto) {
+  let s = ` ${texto} `;
+  const r = { etiquetas: [] };
+  const quitar = (m) => { s = s.replace(m, " "); };
+  let m = s.match(/\s[pP]([1-4])(?=\s)/); if (m) { r.prioridad = +m[1]; quitar(m[0]); }
+  m = s.match(/\s#([^\s#@]+)/);
+  if (m) { const q = norm(m[1]); const p = E.proyectos.find((p) => norm(p.nombre).replace(/\s+/g, "").startsWith(q)); if (p) { r.proyecto_id = p.id; r.proyecto = p.nombre; quitar(m[0]); } }
+  s = s.replace(/\s@([^\s#@]+)/g, (_, e) => { r.etiquetas.push(e); return " "; });
+  m = s.match(/\s(?:todos los|cada)\s+(lunes|martes|mi[eé]rcoles|jueves|viernes|s[aá]bados?|domingos?)(?=\s)/i);
+  if (m) { r.repetir = "semanal"; r.fecha = proximoDia(m[1]); quitar(m[0]); }
+  for (const [re, v] of [[/\s(cada d[ií]a|diario|diariamente|todos los d[ií]as)(?=\s)/i, "diaria"], [/\s(cada semana|semanal|semanalmente)(?=\s)/i, "semanal"],
+    [/\s(cada mes|mensual|mensualmente)(?=\s)/i, "mensual"], [/\s(cada a[ñn]o|anual|anualmente)(?=\s)/i, "anual"]]) {
+    m = s.match(re); if (m) { r.repetir = v; quitar(m[0]); break; }
+  }
+  m = s.match(/\spor\s+(\d+(?:[.,]\d+)?)\s*(min|minutos?|h|hrs?|horas?)(?=\s)/i);
+  if (m) { const n = parseFloat(m[1].replace(",", ".")); r.duracion_min = Math.round(/^m/i.test(m[2]) ? n : n * 60); quitar(m[0]); }
+  m = s.match(/\s(?:a las\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm|a\.\s?m\.|p\.\s?m\.)(?=\s)/i) || s.match(/\s(?:a las\s+)?(\d{1,2}):(\d{2})(?=\s)/i);
+  if (m) {
+    let hh = +m[1]; const mm = +(m[2] || 0); const ap = (m[3] || "").toLowerCase();
+    if (ap.startsWith("p") && hh < 12) hh += 12; if (ap.startsWith("a") && hh === 12) hh = 0;
+    if (hh < 24 && mm < 60) { r.hora = `${pad(hh)}:${pad(mm)}`; quitar(m[0]); }
+  }
+  if (!r.fecha) {
+    const fechas = [
+      [/\spasado ma[ñn]ana(?=\s)/i, () => sumarDias(hoy(), 2)], [/\sma[ñn]ana(?=\s)/i, () => sumarDias(hoy(), 1)], [/\shoy(?=\s)/i, () => hoy()],
+      [/\sen\s+(\d+)\s+d[ií]as(?=\s)/i, (x) => sumarDias(hoy(), +x[1])],
+      [/\s(?:el\s+)?(lunes|martes|mi[eé]rcoles|jueves|viernes|s[aá]bado|domingo)(?=\s)/i, (x) => proximoDia(x[1])],
+      [/\s(\d{1,2})\/(\d{1,2})(?:\/(\d{2,4}))?(?=\s)/, (x) => {
+        const d = +x[1], mes = +x[2]; let y = x[3] ? +x[3] : new Date().getFullYear(); if (y < 100) y += 2000;
+        if (d < 1 || d > 31 || mes < 1 || mes > 12) return null;
+        let iso = `${y}-${pad(mes)}-${pad(d)}`; if (!x[3] && iso < hoy()) iso = `${y + 1}-${pad(mes)}-${pad(d)}`; return iso;
+      }]];
+    for (const [re, f] of fechas) { m = s.match(re); if (m) { const v = f(m); if (v) { r.fecha = v; quitar(m[0]); } break; } }
+  }
+  if ((r.hora || r.repetir) && !r.fecha) r.fecha = hoy();
+  r.titulo = s.replace(/\s+/g, " ").trim();
+  return r;
+}
+function previaRapida() {
+  const r = parsear($("#rapida-texto").value);
+  const chips = [];
+  if (r.fecha) chips.push(`📅 ${formatoFecha(r.fecha)}${r.hora ? " " + r.hora : ""}`);
+  else if (r.hora) chips.push(`🕒 ${r.hora}`);
+  if (r.duracion_min) chips.push(`⏱ ${fmtDur(r.duracion_min)}`);
+  if (r.prioridad) chips.push(PRIORIDADES[r.prioridad]);
+  if (r.proyecto) chips.push(`📁 ${r.proyecto}`);
+  if (r.repetir) chips.push(`🔁 ${REPETIR[r.repetir]}`);
+  r.etiquetas.forEach((e) => chips.push(`@${e}`));
+  $("#rapida-previa").innerHTML = chips.map((c) => `<span class="chip-p">${esc(c)}</span>`).join("");
+}
+$("#rapida-texto").addEventListener("input", previaRapida);
+$("#rapida").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const inp = $("#rapida-texto"), r = parsear(inp.value);
+  if (!r.titulo) return;
+  const pid = r.proyecto_id || (E.vista === "proyecto" ? E.proyectoId : null);
+  const datos = {
+    titulo: r.titulo, prioridad: r.prioridad || 4, proyecto_id: pid, fecha_limite: r.fecha || (E.vista === "hoy" ? hoy() : E.vista === "calendario" ? E.calDia : null),
+    hora: r.hora || null, duracion_min: r.duracion_min || null, repetir: r.repetir || "no", creado_por: E.yo.id,
+    asignado_a: esAdmin() && !["yo", "todos"].includes(filtro()) ? filtro() : E.yo.id,
+  };
+  const { data, error } = await sb.from("tareas").insert(datos).select().single();
+  if (error) return aviso(errorTexto(error), true);
+  if (r.etiquetas.length) await ponerEtiquetasPorNombre(data.id, r.etiquetas);
+  inp.value = ""; previaRapida();
+  aviso(`✓ Agregada: ${r.titulo}`);
+  await recargar();
+});
+async function ponerEtiquetasPorNombre(tid, nombres) {
+  for (const n of nombres) {
+    let x = E.etiquetas.find((y) => norm(y.nombre) === norm(n));
+    if (!x) {
+      const { data, error } = await sb.from("etiquetas").insert({ nombre: n.toLowerCase(), color: colorDe(n) }).select().single();
+      if (error) { aviso(errorTexto(error), true); continue; }
+      x = data; E.etiquetas.push(x);
+    }
+    await sb.from("tarea_etiquetas").insert({ tarea_id: tid, etiqueta_id: x.id });
+  }
+}
+
+// =====================================================================
+//  CLICS Y ARRASTRE EN EL CONTENIDO
+// =====================================================================
 $("#contenido").addEventListener("click", async (e) => {
-  const chk = e.target.closest("[data-check]");
-  if (chk) { e.stopPropagation(); return alternarCompleta(chk.dataset.check); }
-  const ver = e.target.closest("[data-ver]");
-  if (ver) { E.persona = ver.dataset.ver; location.hash = "todas"; return render(); }
-  const acc = e.target.closest("[data-accion]");
-  if (acc?.dataset.accion === "avisos") return activarAvisos();
-  const pest = e.target.closest("[data-pest]");
-  if (pest) { E.pestañaProy = pest.dataset.pest; return render(); }
-  const mes = e.target.closest("[data-mes]");
-  if (mes) {
-    const n = +mes.dataset.mes;
+  const q = (s) => e.target.closest(s);
+  let el;
+  if ((el = q("[data-check]"))) { e.stopPropagation(); return alternarCompleta(el.dataset.check); }
+  if ((el = q("[data-ver]"))) { E.persona = el.dataset.ver; location.hash = "todas"; return render(); }
+  if ((el = q("[data-accion]"))) {
+    const a = el.dataset.accion;
+    if (a === "avisos") return activarAvisos();
+    if (a === "nuevo-filtro") return modalFiltro();
+    if (a === "nueva-etiqueta") return modalEtiqueta();
+  }
+  if ((el = q("[data-editar-filtro]"))) return modalFiltro(E.filtros.find((f) => f.id === el.dataset.editarFiltro));
+  if ((el = q("[data-editar-etq]"))) { e.stopPropagation(); return modalEtiqueta(etiqueta(el.dataset.editarEtq)); }
+  if ((el = q("[data-ver-etq]"))) { location.hash = "f/e-" + el.dataset.verEtq; return; }
+  if ((el = q("[data-borrar-plantilla]"))) {
+    if (!confirm("¿Eliminar esta plantilla?")) return;
+    const { error } = await sb.from("plantillas").delete().eq("id", el.dataset.borrarPlantilla);
+    return error ? aviso(errorTexto(error), true) : recargar();
+  }
+  if ((el = q("[data-respaldo]"))) {
+    const { data, error } = await sb.storage.from("respaldos").createSignedUrl(el.dataset.respaldo, 300, { download: true });
+    return error ? aviso(errorTexto(error), true) : window.open(data.signedUrl, "_blank");
+  }
+  if ((el = q("[data-abrir-tarea]"))) return modalTarea(tarea(el.dataset.abrirTarea));
+  if ((el = q("[data-pest]"))) { E.pestañaProy = el.dataset.pest; return render(); }
+  if ((el = q("[data-cal-modo]"))) { E.calModo = el.dataset.calModo; return render(); }
+  if ((el = q("[data-mes]"))) {
+    const n = +el.dataset.mes;
     if (n === 0) { E.calMes = hoy().slice(0, 7); E.calDia = hoy(); }
-    else { const [y, m] = E.calMes.split("-").map(Number); const d = new Date(y, m - 1 + n, 1); E.calMes = isoLocal(d).slice(0, 7); }
+    else { const [y, m] = E.calMes.split("-").map(Number); E.calMes = isoLocal(new Date(y, m - 1 + n, 1)).slice(0, 7); }
     return render();
   }
-  const nf = e.target.closest("[data-nueva-fecha]");
-  if (nf) return modalTarea(null, { fecha_limite: nf.dataset.nuevaFecha });
-  const ns = e.target.closest("[data-nueva-seccion]");
-  if (ns) return modalTarea(null, { proyecto_id: E.proyectoId, seccion_id: ns.dataset.nuevaSeccion || null });
-  const g = e.target.closest("[data-g]");
-  if (g) {
-    const [tipo, id] = g.dataset.g.split(":");
-    if (tipo === "proyecto") location.hash = "p/" + id;
-    else if (tipo === "tarea") modalTarea(E.tareas.find((t) => t.id === id));
+  if ((el = q("[data-semana]"))) { const n = +el.dataset.semana; E.calSemana = n === 0 ? lunesDe(hoy()) : sumarDias(E.calSemana, 7 * n); return render(); }
+  if ((el = q("[data-nueva-fecha]"))) return modalTarea(null, { fecha_limite: el.dataset.nuevaFecha });
+  if ((el = q("[data-nueva-seccion]"))) return modalTarea(null, { proyecto_id: E.proyectoId, seccion_id: el.dataset.nuevaSeccion || null });
+  if ((el = q("[data-g]"))) {
+    const [tipo, id] = el.dataset.g.split(":");
+    if (tipo === "proyecto") location.hash = "p/" + id; else if (tipo === "tarea") modalTarea(tarea(id));
     return;
   }
-  const chip = e.target.closest(".chip[data-id]");
-  if (chip) { e.stopPropagation(); return modalTarea(E.tareas.find((t) => t.id === chip.dataset.id)); }
-  const dia = e.target.closest("[data-dia]");
-  if (dia) { E.calDia = dia.dataset.dia; if (dia.classList.contains("fuera")) E.calMes = E.calDia.slice(0, 7); return render(); }
-  const fila = e.target.closest(".tarea");
-  if (fila) modalTarea(E.tareas.find((t) => t.id === fila.dataset.id));
+  if ((el = q(".chip[data-id], .bloque[data-id], .tarjeta-t[data-id]"))) { e.stopPropagation(); return modalTarea(tarea(el.dataset.id)); }
+  if ((el = q("[data-sem-dia]")) && !esInvitado()) {
+    const rect = el.getBoundingClientRect(), min = Math.round((((e.clientY - rect.top) / ALTO) * 60 + HORA_INI * 60) / 30) * 30;
+    return modalTarea(null, { fecha_limite: el.dataset.semDia, hora: `${pad(Math.floor(min / 60))}:${pad(min % 60)}`, duracion_min: 60 });
+  }
+  if ((el = q("[data-dia]"))) { E.calDia = el.dataset.dia; if (el.classList.contains("fuera")) E.calMes = E.calDia.slice(0, 7); return render(); }
+  if ((el = q(".tarea"))) modalTarea(tarea(el.dataset.id));
 });
 $("#contenido").addEventListener("change", async (e) => {
   const sel = e.target.closest("[data-rol]");
   if (!sel) return;
   const { error } = await sb.from("perfiles").update({ rol: sel.value }).eq("id", sel.dataset.rol);
   if (error) aviso(errorTexto(error), true); else aviso("Rol actualizado");
-  await cargarTodo(); render();
+  recargar();
+});
+// Arrastrar tarjetas del tablero entre columnas
+$("#contenido").addEventListener("dragstart", (e) => { const c = e.target.closest(".tarjeta-t"); if (c) { e.dataTransfer.setData("text/plain", c.dataset.id); c.classList.add("arrastrando"); } });
+$("#contenido").addEventListener("dragend", (e) => e.target.closest(".tarjeta-t")?.classList.remove("arrastrando"));
+$("#contenido").addEventListener("dragover", (e) => { const col = e.target.closest(".columna"); if (col) { e.preventDefault(); $$(".columna.sobre").forEach((c) => c !== col && c.classList.remove("sobre")); col.classList.add("sobre"); } });
+$("#contenido").addEventListener("dragleave", (e) => { const col = e.target.closest(".columna"); if (col && !col.contains(e.relatedTarget)) col.classList.remove("sobre"); });
+$("#contenido").addEventListener("drop", async (e) => {
+  const col = e.target.closest(".columna"); if (!col) return;
+  e.preventDefault(); col.classList.remove("sobre");
+  const t = tarea(e.dataTransfer.getData("text/plain")), sid = col.dataset.col || null;
+  if (!t || (t.seccion_id || null) === sid) return;
+  t.seccion_id = sid; render();
+  const { error } = await sb.from("tareas").update({ seccion_id: sid }).eq("id", t.id);
+  if (error) { aviso(errorTexto(error), true); recargar(); } else aviso("Movida a " + (seccion(sid)?.nombre || "Sin fase"));
 });
 
 async function alternarCompleta(id) {
-  const t = E.tareas.find((x) => x.id === id);
+  const t = tarea(id);
   if (!t) return;
   const antes = t.estado;
   t.estado = hecha(t) ? "pendiente" : "completada";
@@ -658,15 +984,14 @@ async function alternarCompleta(id) {
   const { error } = await sb.from("tareas").update({ estado: t.estado }).eq("id", id);
   if (error) { t.estado = antes; render(); return aviso(errorTexto(error), true); }
   aviso(hecha(t) ? (t.repetir !== "no" ? "✓ Completada · se programó la siguiente 🔁" : "✓ Tarea completada") : "Tarea reabierta");
-  if (t.repetir !== "no") { await cargarTodo(); render(); }
+  if (t.repetir !== "no") recargar();
 }
 
 // =====================================================================
-//  RECORDATORIOS (notificaciones push)
+//  RECORDATORIOS PUSH
 // =====================================================================
 const b64aBytes = (b64) => { const p = "=".repeat((4 - (b64.length % 4)) % 4); const s = atob((b64 + p).replace(/-/g, "+").replace(/_/g, "/")); return Uint8Array.from(s, (c) => c.charCodeAt(0)); };
 const pushSoportado = () => "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
-
 async function guardarSuscripcion(sub) {
   const j = sub.toJSON();
   const { error } = await sb.from("push_suscripciones").upsert(
@@ -674,7 +999,6 @@ async function guardarSuscripcion(sub) {
     { onConflict: "endpoint" });
   return error;
 }
-
 async function revisarAvisos() {
   const btn = $("#btn-avisos");
   if (!btn) return;
@@ -683,13 +1007,12 @@ async function revisarAvisos() {
   const sub = await reg.pushManager.getSubscription();
   if (Notification.permission === "granted" && sub) {
     btn.textContent = "🔔 Recordatorios activos"; btn.classList.add("activo");
-    guardarSuscripcion(sub); // por si cambió de usuario o se perdió
+    guardarSuscripcion(sub);
   } else {
     btn.textContent = Notification.permission === "denied" ? "🔕 Avisos bloqueados" : "🔕 Activar recordatorios";
     btn.classList.remove("activo");
   }
 }
-
 async function activarAvisos() {
   if (!pushSoportado()) {
     const ios = /iPhone|iPad/.test(navigator.userAgent);
@@ -711,7 +1034,7 @@ async function activarAvisos() {
     aviso("🔔 Recordatorios activados en este dispositivo");
     reg.showNotification("🔔 Recordatorios activados", { body: "Recibirás avisos de tareas asignadas y recordatorios.", icon: "icon-192.png" });
   } catch (err) {
-    aviso("No se pudo activar: " + errorTexto(err) + (/brave/i.test(navigator.userAgent) || navigator.brave ? " (En Brave: Configuración → Privacidad → activa «Usar servicios de Google para mensajes push»)" : ""), true);
+    aviso("No se pudo activar: " + errorTexto(err) + (navigator.brave ? " (En Brave: Configuración → Privacidad → activa «Usar servicios de Google para mensajes push»)" : ""), true);
   }
   revisarAvisos();
   if (E.vista === "panel") render();
@@ -724,36 +1047,38 @@ const modal = $("#modal");
 let modalTareaId = null;
 function abrirModal(html) { $("#modal-cuerpo").innerHTML = html; if (!modal.open) modal.showModal(); }
 function cerrarModal() { modal.close(); }
-modal.addEventListener("close", () => { modalTareaId = null; $("#modal-cuerpo").innerHTML = ""; });
+// El evento "close" llega después; si ya se abrió otro modal, no se borra
+modal.addEventListener("close", () => { if (!modal.open) { modalTareaId = null; $("#modal-cuerpo").innerHTML = ""; } });
 modal.addEventListener("click", (e) => { if (e.target === modal) cerrarModal(); });
 const cabezaModal = (t) => `<div class="modal-cabeza"><h3>${t}</h3><button class="btn-icono" type="button" data-cerrar>✕</button></div>`;
 $("#modal-cuerpo").addEventListener("click", (e) => { if (e.target.closest("[data-cerrar]")) cerrarModal(); });
 
-// ---------- Tarea (nueva / editar) ----------
+// ---------- Tarea ----------
 function modalTarea(t = null, valores = {}) {
+  if (!t && esInvitado()) return aviso("Los invitados no pueden crear tareas.", true);
   const nueva = !t;
   const editaTodo = esAdmin() || nueva || t.creado_por === E.yo.id;
+  const editaExtras = nueva || puedeEditar(t);
   const puedeBorrar = !nueva && (esAdmin() || t.creado_por === E.yo.id);
   const puedeEstado = !nueva && (esAdmin() || t.asignado_a === E.yo.id || t.creado_por === E.yo.id);
   modalTareaId = t?.id || null;
-
   const def = t || {
-    titulo: "", descripcion: "", prioridad: 4, repetir: "no",
+    titulo: "", descripcion: "", prioridad: 4, repetir: "no", hora: null, duracion_min: null,
     proyecto_id: E.vista === "proyecto" ? E.proyectoId : null, seccion_id: null,
-    fecha_limite: E.vista === "hoy" ? hoy() : E.vista === "calendario" ? E.calDia : null,
-    fecha_inicio: null, recordatorio_en: null,
-    asignado_a: esAdmin() && !["yo", "todos"].includes(filtro()) ? filtro() : E.yo.id,
-    ...valores,
+    fecha_limite: E.vista === "hoy" ? hoy() : E.vista === "calendario" ? E.calDia : null, fecha_inicio: null,
+    asignado_a: esAdmin() && !["yo", "todos"].includes(filtro()) ? filtro() : E.yo.id, ...valores,
   };
+  // Etiquetas y recordatorios "en espera" para tareas nuevas
+  const pend = { etiquetas: new Set(nueva ? [] : etiquetasDe(t.id).map((x) => x.id)), recs: nueva ? [] : null };
 
   const optsProyecto = `<option value="">📥 Bandeja (sin proyecto)</option>` + E.proyectos.filter((p) => !p.archivado || p.id === def.proyecto_id)
     .map((p) => `<option value="${p.id}" ${p.id === def.proyecto_id ? "selected" : ""}>${esc(p.nombre)}</option>`).join("");
   const optsSeccion = (pid, sel) => `<option value="">— Sin fase —</option>` + seccionesDe(pid).map((s) => `<option value="${s.id}" ${s.id === sel ? "selected" : ""}>${esc(s.nombre)}</option>`).join("");
-  const optsPersona = (esAdmin() ? E.perfiles : [E.yo])
+  const optsPersona = (esAdmin() ? E.perfiles.filter((p) => p.rol !== "invitado" || p.id === def.asignado_a) : [E.yo])
     .map((p) => `<option value="${p.id}" ${p.id === def.asignado_a ? "selected" : ""}>${esc(p.nombre)}${p.id === E.yo.id ? " (yo)" : ""}</option>`).join("")
     + (esAdmin() ? `<option value="" ${!def.asignado_a ? "selected" : ""}>— Sin asignar —</option>` : "");
-  const optsPrioridad = Object.entries(PRIORIDADES).map(([k, v]) => `<option value="${k}" ${+k === def.prioridad ? "selected" : ""}>${v}</option>`).join("");
-  const optsRepetir = Object.entries(REPETIR).map(([k, v]) => `<option value="${k}" ${k === def.repetir ? "selected" : ""}>${v}</option>`).join("");
+  const opts = (obj, sel) => Object.entries(obj).map(([k, v]) => `<option value="${k}" ${String(k) === String(sel) ? "selected" : ""}>${v}</option>`).join("");
+  const optsDur = `<option value="">—</option>` + DURACIONES.map((m) => `<option value="${m}" ${m === def.duracion_min ? "selected" : ""}>${fmtDur(m)}</option>`).join("");
 
   const formulario = editaTodo ? `
     <form id="form-tarea" class="modal-cuerpo" style="padding:0">
@@ -765,17 +1090,19 @@ function modalTarea(t = null, valores = {}) {
       </div>
       <div class="fila">
         <label>Asignado a<select name="asignado_a" ${esAdmin() ? "" : "disabled"}>${optsPersona}</select></label>
-        <label>Prioridad<select name="prioridad">${optsPrioridad}</select></label>
+        <label>Prioridad<select name="prioridad">${opts(PRIORIDADES, def.prioridad)}</select></label>
       </div>
-      <div class="fila">
+      <div class="fila tres">
         <label>Fecha límite<input type="date" name="fecha_limite" value="${def.fecha_limite || ""}" /></label>
-        <label>Fecha de inicio <small class="ayuda">(aparece desde ese día)</small><input type="date" name="fecha_inicio" value="${def.fecha_inicio || ""}" /></label>
+        <label>Hora<input type="time" name="hora" value="${horaCorta(def.hora)}" /></label>
+        <label>Duración<select name="duracion_min">${optsDur}</select></label>
       </div>
       <div class="fila">
-        <label>⏰ Recordatorio<input type="datetime-local" name="recordatorio_en" value="${aInputLocal(def.recordatorio_en)}" /></label>
-        <label>🔁 Repetir<select name="repetir">${optsRepetir}</select></label>
+        <label>Fecha de inicio <span class="ayuda">(aparece desde ese día)</span><input type="date" name="fecha_inicio" value="${def.fecha_inicio || ""}" /></label>
+        <label>🔁 Repetir<select name="repetir">${opts(REPETIR, def.repetir)}</select></label>
       </div>
-      <p class="ayuda">El recordatorio llega a la persona asignada en los dispositivos donde activó los recordatorios. Al completar una tarea repetitiva se crea la siguiente automáticamente.</p>
+      ${seccionEtiquetas()}
+      ${seccionRecordatorios()}
       <div class="modal-pie">
         ${puedeBorrar ? `<button type="button" class="btn peligro" id="borrar-tarea">Eliminar</button>` : ""}
         <div class="der"><button type="button" class="btn" data-cerrar>Cancelar</button>
@@ -783,76 +1110,142 @@ function modalTarea(t = null, valores = {}) {
       </div>
     </form>` : `
     <div class="solo-lectura">
-      <div style="font-size:1.05rem;color:var(--texto);margin-bottom:.4rem"><strong>${esc(t.titulo)}</strong></div>
-      ${t.descripcion ? `<p style="white-space:pre-wrap;margin:.3rem 0 .6rem">${esc(t.descripcion)}</p>` : ""}
-      <div>📁 <strong>${esc(proyecto(t.proyecto_id)?.nombre || "Bandeja")}</strong>${seccion(t.seccion_id) ? " › " + esc(seccion(t.seccion_id).nombre) : ""}
-        · 📅 <strong>${t.fecha_limite ? formatoFecha(t.fecha_limite) : "Sin fecha"}</strong> · ${PRIORIDADES[t.prioridad]}</div>
+      <div style="font-size:1.05rem;color:var(--texto)"><strong>${esc(t.titulo)}</strong></div>
+      ${t.descripcion ? `<p style="white-space:pre-wrap;margin:.2rem 0 .4rem">${esc(t.descripcion)}</p>` : ""}
+      <div>📁 <strong>${esc(proyecto(t.proyecto_id)?.nombre || "Bandeja")}</strong>${seccion(t.seccion_id) ? " › " + esc(seccion(t.seccion_id).nombre) : ""} · ${PRIORIDADES[t.prioridad]}</div>
+      <div>📅 <strong>${t.fecha_limite ? formatoFecha(t.fecha_limite) : "Sin fecha"}${t.hora ? " " + horaCorta(t.hora) : ""}</strong>${t.duracion_min ? ` · ⏱ ${fmtDur(t.duracion_min)}` : ""}</div>
       ${t.fecha_inicio ? `<div>⏳ Inicia: <strong>${formatoFecha(t.fecha_inicio)}</strong></div>` : ""}
-      ${t.recordatorio_en ? `<div>⏰ Recordatorio: <strong>${fechaHora(t.recordatorio_en)}</strong></div>` : ""}
       ${t.repetir !== "no" ? `<div>🔁 ${REPETIR[t.repetir]}</div>` : ""}
-      <div style="margin-top:.3rem">Asignada a <strong>${esc(perfil(t.asignado_a)?.nombre || "—")}</strong> por <strong>${esc(perfil(t.creado_por)?.nombre || "—")}</strong></div>
-    </div>`;
+      ${t.parent_id && tarea(t.parent_id) ? `<div>↳ Subtarea de <a data-abrir-padre="${t.parent_id}">${esc(tarea(t.parent_id).titulo)}</a></div>` : ""}
+      <div>Asignada a <strong>${esc(perfil(t.asignado_a)?.nombre || "—")}</strong> por <strong>${esc(perfil(t.creado_por)?.nombre || "—")}</strong></div>
+    </div>
+    ${editaExtras ? seccionEtiquetas() + seccionRecordatorios() : `<div class="tarea-meta">${etiquetasDe(t.id).map(chipEtq).join("")}</div>`}`;
 
-  const estado = puedeEstado ? `<div><label style="margin-bottom:.3rem">Estado</label><div class="estados">
+  function seccionEtiquetas() {
+    return `<div class="seccion-modal"><h4>🏷️ Etiquetas</h4><div class="selector-chips" id="sel-etq">
+      ${E.etiquetas.map((x) => `<button type="button" data-etq="${x.id}" class="${pend.etiquetas.has(x.id) ? "activo" : ""}"><span class="punto" style="background:${esc(x.color)}"></span>${esc(x.nombre)}</button>`).join("")}</div>
+      ${esInvitado() ? "" : `<div class="fila-agregar" style="margin-top:.5rem"><input id="nueva-etq" placeholder="Nueva etiqueta…" /><button type="button" class="btn chico" id="crear-etq">＋</button></div>`}</div>`;
+  }
+  function seccionRecordatorios() {
+    return `<div class="seccion-modal"><h4>⏰ Recordatorios <span class="ayuda">(llegan a la persona asignada)</span></h4>
+      <div class="recs" id="lista-recs"></div>
+      <div class="fila-agregar"><input type="datetime-local" id="rec-en" /><button type="button" class="btn chico" id="rec-agregar">＋ Agregar</button></div>
+      <div class="selector-chips" style="margin-top:.4rem" id="rec-atajos"></div></div>`;
+  }
+
+  const estado = puedeEstado ? `<div><label style="margin-bottom:.35rem">Estado</label><div class="estados">
       ${Object.entries(ESTADOS).map(([k, v]) => `<button type="button" data-estado="${k}" class="${t.estado === k ? "activo" : ""}">${v}</button>`).join("")}
     </div></div>` : (!nueva ? `<div class="suave">Estado: <strong>${ESTADOS[t.estado]}</strong></div>` : "");
-
-  const comentarios = nueva ? "" : `<div class="comentarios"><h4>💬 Comentarios y fotos</h4><div id="lista-comentarios"><div class="spinner chico"></div></div>
+  const subtareas = nueva || t.parent_id ? "" : `<div class="seccion-modal"><h4>☑ Subtareas <span class="cant suave" id="subs-cant"></span></h4><div id="lista-subs"></div>
+    ${esInvitado() ? "" : `<form class="fila-agregar" id="form-sub" style="margin-top:.4rem"><input name="titulo" placeholder="Agregar subtarea…" /><button class="btn chico">＋</button></form>`}</div>`;
+  const comentarios = nueva ? "" : `<div class="comentarios"><h4>💬 Comentarios y archivos</h4><div id="lista-comentarios"><div class="spinner chico"></div></div>
     <form class="nuevo-comentario" id="form-comentario">
       <textarea name="texto" placeholder="Escribe un comentario o avance…" style="min-height:60px"></textarea>
-      <img id="previa" class="vista-previa oculto" alt="" />
-      <div class="acciones">
-        <label class="adjuntar">📷 Adjuntar foto<input type="file" name="foto" accept="image/*" /></label>
-        <button class="btn primario" type="submit">Enviar</button>
-      </div>
+      <div id="previa" class="oculto"></div>
+      <div class="acciones"><label class="adjuntar">📎 Adjuntar foto o archivo<input type="file" name="archivo" /></label><button class="btn primario chico" type="submit">Enviar</button></div>
     </form></div>`;
+  const historial = nueva ? "" : `<details id="historial"><summary><strong>🕘 Historial</strong></summary><div id="lista-hist"><div class="spinner chico"></div></div></details>`;
 
-  abrirModal(cabezaModal(nueva ? "Nueva tarea" : "Detalle de tarea") + `<div class="modal-cuerpo">${estado}${formulario}${comentarios}</div>`);
+  abrirModal(cabezaModal(nueva ? "Nueva tarea" : t.parent_id ? "Subtarea" : "Detalle de tarea") + `<div class="modal-cuerpo">${estado}${formulario}${subtareas}${comentarios}${historial}</div>`);
   if (nueva) setTimeout(() => $("#form-tarea [name=titulo]")?.focus(), 50);
 
+  // --- Etiquetas ---
+  const pintarEtq = () => $$("#sel-etq [data-etq]").forEach((b) => b.classList.toggle("activo", pend.etiquetas.has(b.dataset.etq)));
+  $("#sel-etq")?.addEventListener("click", async (e) => {
+    const b = e.target.closest("[data-etq]"); if (!b) return;
+    const id = b.dataset.etq, puesto = pend.etiquetas.has(id);
+    puesto ? pend.etiquetas.delete(id) : pend.etiquetas.add(id); pintarEtq();
+    if (nueva) return;
+    const r = puesto ? await sb.from("tarea_etiquetas").delete().eq("tarea_id", t.id).eq("etiqueta_id", id) : await sb.from("tarea_etiquetas").insert({ tarea_id: t.id, etiqueta_id: id });
+    if (r.error) { aviso(errorTexto(r.error), true); puesto ? pend.etiquetas.add(id) : pend.etiquetas.delete(id); pintarEtq(); }
+    else { E.tareaEtiquetas = puesto ? E.tareaEtiquetas.filter((x) => !(x.tarea_id === t.id && x.etiqueta_id === id)) : [...E.tareaEtiquetas, { tarea_id: t.id, etiqueta_id: id }]; render(); }
+  });
+  $("#crear-etq")?.addEventListener("click", async () => {
+    const n = $("#nueva-etq").value.trim().replace(/^@/, ""); if (!n) return;
+    const { data, error } = await sb.from("etiquetas").insert({ nombre: n.toLowerCase(), color: colorDe(n) }).select().single();
+    if (error) return aviso(errorTexto(error).replace(/duplicate key.*/, "Esa etiqueta ya existe"), true);
+    E.etiquetas.push(data);
+    $("#sel-etq").insertAdjacentHTML("beforeend", `<button type="button" data-etq="${data.id}"><span class="punto" style="background:${esc(data.color)}"></span>${esc(data.nombre)}</button>`);
+    $("#nueva-etq").value = "";
+    $(`#sel-etq [data-etq="${data.id}"]`).click();
+  });
+  $("#nueva-etq")?.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); $("#crear-etq").click(); } });
+
+  // --- Recordatorios ---
+  const recsActuales = () => (nueva ? pend.recs : recordatoriosDe(t.id).map((r) => ({ id: r.id, en: r.en })));
+  const pintarRecs = () => {
+    const l = $("#lista-recs"); if (!l) return;
+    const rs = recsActuales().sort((a, b) => a.en.localeCompare(b.en));
+    l.innerHTML = rs.map((r, i) => `<span class="rec-chip" style="${new Date(r.en) < new Date() ? "opacity:.5" : ""}">⏰ ${fechaHora(r.en)}<button type="button" data-quitar-rec="${r.id || i}" title="Quitar">✕</button></span>`).join("") || `<span class="suave">Sin recordatorios.</span>`;
+    // atajos según la fecha/hora del formulario o de la tarea
+    const f = $("#form-tarea"), fl = f ? f.fecha_limite.value : t?.fecha_limite, hr = f ? f.hora.value : horaCorta(t?.hora);
+    const at = $("#rec-atajos"); if (!at) return;
+    if (!fl) { at.innerHTML = `<span class="ayuda">Pon una fecha límite para ver atajos (a la hora, 30 min antes, 1 día antes…).</span>`; return; }
+    const base = new Date(`${fl}T${hr || "08:00"}`);
+    const lista = hr ? [["A la hora", 0], ["10 min antes", 10], ["30 min antes", 30], ["1 h antes", 60], ["1 día antes", 1440]] : [["El día a las 8:00", 0], ["1 día antes 8:00", 1440], ["2 días antes", 2880]];
+    at.innerHTML = lista.map(([n, m]) => `<button type="button" data-rec-atajo="${new Date(base - m * 60000).toISOString()}">${n}</button>`).join("");
+  };
+  const agregarRec = async (iso) => {
+    if (!iso) return;
+    if (nueva) { pend.recs.push({ en: iso }); return pintarRecs(); }
+    const { data, error } = await sb.from("recordatorios").insert({ tarea_id: t.id, en: iso }).select().single();
+    if (error) return aviso(errorTexto(error), true);
+    E.recordatorios.push(data); pintarRecs(); render();
+    aviso(new Date(iso) < new Date() ? "La hora ya pasó: el aviso se envía de inmediato" : "⏰ Recordatorio agregado");
+  };
+  $("#rec-agregar")?.addEventListener("click", () => { const v = $("#rec-en").value; if (v) { agregarRec(new Date(v).toISOString()); $("#rec-en").value = ""; } });
+  $("#rec-atajos")?.addEventListener("click", (e) => { const b = e.target.closest("[data-rec-atajo]"); if (b) agregarRec(b.dataset.recAtajo); });
+  $("#lista-recs")?.addEventListener("click", async (e) => {
+    const b = e.target.closest("[data-quitar-rec]"); if (!b) return;
+    if (nueva) { pend.recs.splice(+b.dataset.quitarRec, 1); return pintarRecs(); }
+    const { error } = await sb.from("recordatorios").delete().eq("id", b.dataset.quitarRec);
+    if (error) return aviso(errorTexto(error), true);
+    E.recordatorios = E.recordatorios.filter((r) => r.id !== b.dataset.quitarRec); pintarRecs(); render();
+  });
+  pintarRecs();
+
+  // --- Formulario principal ---
   const ft = $("#form-tarea");
   ft?.proyecto_id.addEventListener("change", () => {
     const pid = ft.proyecto_id.value;
     ft.seccion_id.innerHTML = optsSeccion(pid, null);
     $("#campo-fase").classList.toggle("oculto", !pid || !seccionesDe(pid).length);
   });
+  ft?.fecha_limite.addEventListener("change", pintarRecs);
+  ft?.hora.addEventListener("change", pintarRecs);
   ft?.addEventListener("submit", async (e) => {
     e.preventDefault();
     const f = e.target, btn = f.querySelector("[type=submit]");
     const datos = {
-      titulo: f.titulo.value.trim(),
-      descripcion: f.descripcion.value.trim(),
-      proyecto_id: f.proyecto_id.value || null,
-      seccion_id: f.proyecto_id.value ? f.seccion_id.value || null : null,
+      titulo: f.titulo.value.trim(), descripcion: f.descripcion.value.trim(),
+      proyecto_id: f.proyecto_id.value || null, seccion_id: f.proyecto_id.value ? f.seccion_id.value || null : null,
       asignado_a: esAdmin() ? (f.asignado_a.value || null) : (nueva ? E.yo.id : t.asignado_a),
-      fecha_limite: f.fecha_limite.value || null,
-      fecha_inicio: f.fecha_inicio.value || null,
-      recordatorio_en: desdeInputLocal(f.recordatorio_en.value),
-      repetir: f.repetir.value,
-      prioridad: +f.prioridad.value,
+      fecha_limite: f.fecha_limite.value || null, hora: f.hora.value || null, duracion_min: +f.duracion_min.value || null,
+      fecha_inicio: f.fecha_inicio.value || null, repetir: f.repetir.value, prioridad: +f.prioridad.value,
+      ...(nueva && valores.parent_id ? { parent_id: valores.parent_id } : {}),
     };
     if (!datos.titulo) return;
     if (datos.repetir !== "no" && !datos.fecha_limite) return aviso("Para repetir una tarea ponle una fecha límite.", true);
     if (datos.fecha_inicio && datos.fecha_limite && datos.fecha_inicio > datos.fecha_limite) return aviso("La fecha de inicio no puede ser posterior a la fecha límite.", true);
-    if (datos.recordatorio_en && new Date(datos.recordatorio_en) < new Date() && (nueva || datos.recordatorio_en !== t.recordatorio_en)) {
-      if (!confirm("La hora del recordatorio ya pasó; se enviará de inmediato. ¿Continuar?")) return;
-    }
     btn.disabled = true;
-    const r = nueva ? await sb.from("tareas").insert({ ...datos, creado_por: E.yo.id }) : await sb.from("tareas").update(datos).eq("id", t.id);
-    btn.disabled = false;
-    if (r.error) return aviso(errorTexto(r.error), true);
+    const r = nueva ? await sb.from("tareas").insert({ ...datos, creado_por: E.yo.id }).select().single() : await sb.from("tareas").update(datos).eq("id", t.id).select().single();
+    if (r.error) { btn.disabled = false; return aviso(errorTexto(r.error), true); }
+    if (nueva) {
+      if (pend.etiquetas.size) await sb.from("tarea_etiquetas").insert([...pend.etiquetas].map((id) => ({ tarea_id: r.data.id, etiqueta_id: id })));
+      if (pend.recs.length) await sb.from("recordatorios").insert(pend.recs.map((x) => ({ tarea_id: r.data.id, en: x.en })));
+    }
     aviso(nueva ? "Tarea creada" : "Cambios guardados");
-    cerrarModal();
-    await cargarTodo(); render();
+    cerrarModal(); recargar();
   });
 
   $("#borrar-tarea")?.addEventListener("click", async () => {
-    if (!confirm("¿Eliminar esta tarea y sus comentarios? No se puede deshacer.")) return;
-    const { data: fotos } = await sb.from("comentarios").select("foto_path").eq("tarea_id", t.id).not("foto_path", "is", null);
-    if (fotos?.length) await sb.storage.from("fotos").remove(fotos.map((x) => x.foto_path));
+    const subs = subtareasDe(t.id).length;
+    if (!confirm(`¿Eliminar esta tarea${subs ? ` y sus ${subs} subtareas` : ""} con sus comentarios? No se puede deshacer.`)) return;
+    const { data: archivos } = await sb.from("comentarios").select("foto_path").eq("tarea_id", t.id).not("foto_path", "is", null);
+    if (archivos?.length) await sb.storage.from("fotos").remove(archivos.map((x) => x.foto_path));
     const { error } = await sb.from("tareas").delete().eq("id", t.id);
     if (error) return aviso(errorTexto(error), true);
-    aviso("Tarea eliminada"); cerrarModal(); await cargarTodo(); render();
+    aviso("Tarea eliminada"); cerrarModal(); recargar();
   });
 
   $$(".estados button").forEach((b) => b.addEventListener("click", async () => {
@@ -861,17 +1254,58 @@ function modalTarea(t = null, valores = {}) {
     t.estado = b.dataset.estado;
     $$(".estados button").forEach((x) => x.classList.toggle("activo", x === b));
     aviso("Estado: " + ESTADOS[t.estado] + (t.estado === "completada" && t.repetir !== "no" ? " · siguiente programada 🔁" : ""));
-    await cargarTodo(); render();
+    recargar();
   }));
+  $("[data-abrir-padre]")?.addEventListener("click", () => modalTarea(tarea(t.parent_id)));
 
   if (!nueva) {
+    // Subtareas
+    const pintarSubs = () => {
+      const l = $("#lista-subs"); if (!l) return;
+      const subs = subtareasDe(t.id);
+      $("#subs-cant").textContent = subs.length ? `${subs.filter(hecha).length}/${subs.length}` : "";
+      l.innerHTML = subs.map((s) => {
+        const puede = esAdmin() || s.asignado_a === E.yo.id || s.creado_por === E.yo.id;
+        return `<div class="subtarea ${hecha(s) ? "completa" : ""}"><button type="button" class="check p${s.prioridad} ${hecha(s) ? "hecho" : ""}" ${puede ? `data-sub-check="${s.id}"` : "disabled"}>✓</button>
+          <span data-sub-abrir="${s.id}">${esc(s.titulo)}</span>${s.asignado_a && s.asignado_a !== t.asignado_a ? avatar(perfil(s.asignado_a)) : ""}</div>`;
+      }).join("") || `<p class="suave" style="margin:.2rem 0">Divide esta tarea en pasos más pequeños.</p>`;
+    };
+    pintarSubs();
+    $("#lista-subs")?.addEventListener("click", async (e) => {
+      const c = e.target.closest("[data-sub-check]");
+      if (c) {
+        const s = tarea(c.dataset.subCheck); const nuevo = hecha(s) ? "pendiente" : "completada";
+        const { error } = await sb.from("tareas").update({ estado: nuevo }).eq("id", s.id);
+        if (error) return aviso(errorTexto(error), true);
+        s.estado = nuevo; s.completada_en = nuevo === "completada" ? new Date().toISOString() : null; pintarSubs(); render(); return;
+      }
+      const a = e.target.closest("[data-sub-abrir]"); if (a) modalTarea(tarea(a.dataset.subAbrir));
+    });
+    $("#form-sub")?.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const titulo = e.target.titulo.value.trim(); if (!titulo) return;
+      const datos = { titulo, parent_id: t.id, proyecto_id: t.proyecto_id, seccion_id: t.seccion_id, prioridad: 4, creado_por: E.yo.id,
+        asignado_a: esAdmin() ? t.asignado_a : E.yo.id };
+      const { data, error } = await sb.from("tareas").insert(datos).select().single();
+      if (error) return aviso(errorTexto(error), true);
+      E.tareas.push(data); e.target.reset(); pintarSubs(); render();
+    });
+    // Comentarios
     cargarComentarios(t.id);
     const fc = $("#form-comentario");
-    fc.foto.addEventListener("change", () => {
-      const file = fc.foto.files[0], img = $("#previa");
-      if (file) { img.src = URL.createObjectURL(file); img.classList.remove("oculto"); } else img.classList.add("oculto");
+    fc.archivo.addEventListener("change", () => {
+      const file = fc.archivo.files[0], pv = $("#previa");
+      if (!file) return pv.classList.add("oculto");
+      pv.classList.remove("oculto");
+      pv.innerHTML = file.type.startsWith("image/") ? `<img class="vista-previa" src="${URL.createObjectURL(file)}" alt="" />` : `<span class="archivo">📄 ${esc(file.name)} <small>${fmtTam(file.size)}</small></span>`;
     });
     fc.addEventListener("submit", (e) => { e.preventDefault(); enviarComentario(t.id, fc); });
+    // Historial
+    $("#historial").addEventListener("toggle", async (e) => {
+      if (!e.target.open) return;
+      const { data, error } = await sb.from("actividad").select("*").eq("tarea_id", t.id).order("creado", { ascending: false }).limit(40);
+      $("#lista-hist").innerHTML = error ? esc(errorTexto(error)) : (data.map((a) => filaActividad(a, false).replace("<small>", `<small>${fechaCorta(isoLocal(new Date(a.creado)))} · `)).join("") || `<p class="suave">Sin movimientos.</p>`);
+    });
   }
 }
 
@@ -888,16 +1322,17 @@ async function cargarComentarios(tareaId) {
   }
   if (modalTareaId !== tareaId) return;
   cont.innerHTML = data.length ? data.map((c) => {
-    const a = perfil(c.autor_id);
+    const a = perfil(c.autor_id), u = urls[c.foto_path];
+    const esImg = c.foto_path && (!c.archivo_tipo || c.archivo_tipo.startsWith("image/"));
     const borrar = c.autor_id === E.yo.id || esAdmin() ? `<a data-borrar-com="${c.id}" data-ruta="${esc(c.foto_path || "")}" style="margin-left:auto;color:var(--texto-2)">Eliminar</a>` : "";
     return `<div class="comentario">${avatar(a)}<div class="c-cuerpo">
       <div class="c-cab"><strong style="color:var(--texto)">${esc(a?.nombre || "—")}</strong>${fechaHora(c.creado)}${borrar}</div>
       ${c.texto ? `<p>${esc(c.texto)}</p>` : ""}
-      ${c.foto_path && urls[c.foto_path] ? `<img src="${urls[c.foto_path]}" alt="Foto adjunta" loading="lazy" data-abrir="${urls[c.foto_path]}" />` : ""}
+      ${u && esImg ? `<img src="${u}" alt="Foto adjunta" loading="lazy" data-abrir="${u}" />` : ""}
+      ${u && !esImg ? `<a class="archivo" href="${u}" target="_blank" rel="noopener">📄 ${esc(c.archivo_nombre || "archivo")} <small>${fmtTam(c.archivo_tamano)}</small></a>` : ""}
     </div></div>`;
   }).join("") : `<p class="suave">Sin comentarios todavía.</p>`;
 }
-
 $("#modal-cuerpo").addEventListener("click", async (e) => {
   const img = e.target.closest("[data-abrir]");
   if (img) return window.open(img.dataset.abrir, "_blank");
@@ -908,7 +1343,6 @@ $("#modal-cuerpo").addEventListener("click", async (e) => {
   if (error) return aviso(errorTexto(error), true);
   cargarComentarios(modalTareaId);
 });
-
 async function comprimirFoto(file, max = 1600, calidad = 0.8) {
   try {
     const bmp = await createImageBitmap(file);
@@ -919,32 +1353,33 @@ async function comprimirFoto(file, max = 1600, calidad = 0.8) {
     return await new Promise((r) => c.toBlob(r, "image/jpeg", calidad));
   } catch { return file; }
 }
-
 async function enviarComentario(tareaId, f) {
-  const texto = f.texto.value.trim(), archivo = f.foto.files[0];
+  const texto = f.texto.value.trim(), archivo = f.archivo.files[0];
   if (!texto && !archivo) return;
+  if (archivo && archivo.size > 25 * 1048576) return aviso("El archivo pesa más de 25 MB.", true);
   const btn = f.querySelector("[type=submit]");
   btn.disabled = true; btn.textContent = archivo ? "Subiendo…" : "Enviando…";
   try {
-    let foto_path = null;
+    const fila = { tarea_id: tareaId, autor_id: E.yo.id, texto };
     if (archivo) {
-      const blob = await comprimirFoto(archivo);
-      foto_path = `${tareaId}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.jpg`;
-      const { error } = await sb.storage.from("fotos").upload(foto_path, blob, { contentType: "image/jpeg" });
+      const esImg = /^image\/(jpeg|png|webp|heic|heif)/.test(archivo.type);
+      const blob = esImg ? await comprimirFoto(archivo) : archivo;
+      const nombre = esImg ? "foto.jpg" : archivo.name.replace(/[^\w.\-]+/g, "_").slice(-80);
+      fila.foto_path = `${tareaId}/${Date.now()}-${Math.random().toString(36).slice(2, 7)}-${nombre}`;
+      const tipo = esImg ? "image/jpeg" : archivo.type || "application/octet-stream";
+      const { error } = await sb.storage.from("fotos").upload(fila.foto_path, blob, { contentType: tipo });
       if (error) throw error;
+      Object.assign(fila, { archivo_nombre: esImg ? null : archivo.name, archivo_tipo: tipo, archivo_tamano: blob.size });
     }
-    const { error } = await sb.from("comentarios").insert({ tarea_id: tareaId, autor_id: E.yo.id, texto, foto_path });
+    const { error } = await sb.from("comentarios").insert(fila);
     if (error) throw error;
     f.reset(); $("#previa").classList.add("oculto");
     cargarComentarios(tareaId);
-  } catch (err) {
-    aviso(errorTexto(err), true);
-  } finally {
-    btn.disabled = false; btn.textContent = "Enviar";
-  }
+  } catch (err) { aviso(errorTexto(err), true); }
+  finally { btn.disabled = false; btn.textContent = "Enviar"; }
 }
 
-// ---------- Proyecto (solo admin): datos, miembros y fases ----------
+// ---------- Proyecto (admin): datos, miembros, fases y plantillas ----------
 function modalProyecto(p = null) {
   const nuevo = !p;
   const miembrosAct = new Set(p ? E.miembros.filter((m) => m.proyecto_id === p.id).map((m) => m.usuario_id) : []);
@@ -956,6 +1391,7 @@ function modalProyecto(p = null) {
       <button type="button" class="btn-icono" data-quitar-fase title="Quitar fase">✕</button></div>`;
   abrirModal(cabezaModal(nuevo ? "Nuevo proyecto" : "Editar proyecto") + `
     <form id="form-proyecto" class="modal-cuerpo">
+      ${nuevo && E.plantillas.length ? `<label>📑 Crear desde plantilla<select name="plantilla"><option value="">— Proyecto en blanco —</option>${E.plantillas.map((x) => `<option value="${x.id}">${esc(x.nombre)}</option>`).join("")}</select></label>` : ""}
       <label>Nombre<input name="nombre" required value="${esc(p?.nombre)}" placeholder="Ej.: Remodelación local 27" /></label>
       <div class="fila">
         <label>Cliente<input name="cliente" value="${esc(p?.cliente)}" placeholder="Opcional" /></label>
@@ -971,29 +1407,46 @@ function modalProyecto(p = null) {
       </div>
       <label>Descripción<textarea name="descripcion" placeholder="Opcional">${esc(p?.descripcion)}</textarea></label>
       <div class="fila">
-        <label>Color<input type="color" name="color" value="${esc(p?.color || "#4f46e5")}" style="height:44px;padding:.2rem" /></label>
+        <label>Color<input type="color" name="color" value="${esc(p?.color || "#ffb300")}" /></label>
         ${nuevo ? "" : `<label class="check-inline" style="margin-top:1.4rem"><input type="checkbox" name="archivado" ${p.archivado ? "checked" : ""}/> Archivado (ocultar)</label>`}
       </div>
-      <fieldset><legend>👥 Miembros del proyecto <small class="ayuda">(ven todo el proyecto)</small></legend>
-        <div class="lista-check">${E.perfiles.map((x) => `<label class="check-inline"><input type="checkbox" name="miembro" value="${x.id}" ${miembrosAct.has(x.id) ? "checked" : ""}/> ${avatar(x)} ${esc(x.nombre)}${x.rol === "admin" ? " <small class=\"ayuda\">(admin)</small>" : ""}</label>`).join("")}</div>
+      <fieldset><legend>👥 Miembros del proyecto <span class="ayuda">(ven todo el proyecto)</span></legend>
+        <div class="lista-check">${E.perfiles.map((x) => `<label class="check-inline"><input type="checkbox" name="miembro" value="${x.id}" ${miembrosAct.has(x.id) ? "checked" : ""}/> ${avatar(x)} ${esc(x.nombre)}${x.rol !== "miembro" ? ` <span class="ayuda">(${ROLES[x.rol].toLowerCase()})</span>` : ""}</label>`).join("")}</div>
       </fieldset>
       <fieldset><legend>📂 Fases / etapas</legend>
         <div id="fases">${fases.map(filaFase).join("")}</div>
         <button type="button" class="btn texto" id="agregar-fase">＋ Agregar fase</button>
       </fieldset>
+      <p class="ayuda" id="info-plantilla"></p>
       <div class="modal-pie">
-        ${nuevo ? "" : `<button type="button" class="btn peligro" id="borrar-proyecto">Eliminar proyecto</button>`}
+        ${nuevo ? "" : `<button type="button" class="btn peligro" id="borrar-proyecto">Eliminar</button><button type="button" class="btn" id="guardar-plantilla">📑 Guardar como plantilla</button>`}
         <div class="der"><button type="button" class="btn" data-cerrar>Cancelar</button>
         <button class="btn primario" type="submit">${nuevo ? "Crear" : "Guardar"}</button></div>
       </div>
     </form>`);
-  setTimeout(() => $("#form-proyecto [name=nombre]").focus(), 50);
+  const f = $("#form-proyecto");
+  setTimeout(() => f.nombre.focus(), 50);
   $("#agregar-fase").onclick = () => { $("#fases").insertAdjacentHTML("beforeend", filaFase()); $("#fases .fase-fila:last-child input").focus(); };
   $("#fases").addEventListener("click", (e) => { const b = e.target.closest("[data-quitar-fase]"); if (b) b.closest(".fase-fila").remove(); });
 
-  $("#form-proyecto").addEventListener("submit", async (e) => {
+  // Plantilla: al elegirla precarga fases y datos (fechas relativas al inicio)
+  const plantillaElegida = () => E.plantillas.find((x) => x.id === f.plantilla?.value);
+  const precargar = () => {
+    const pl = plantillaElegida(); if (!pl) { $("#info-plantilla").textContent = ""; return; }
+    const base = f.fecha_inicio.value || hoy(); const d = pl.datos;
+    if (!f.nombre.value) f.nombre.value = pl.nombre;
+    if (d.color) f.color.value = d.color;
+    if (d.descripcion && !f.descripcion.value) f.descripcion.value = d.descripcion;
+    $("#fases").innerHTML = (d.fases || []).map((x) => filaFase({ nombre: x.nombre, fecha_inicio: x.ini != null ? sumarDias(base, x.ini) : "", fecha_fin: x.fin != null ? sumarDias(base, x.fin) : "" })).join("");
+    if (d.duracion != null && !f.fecha_fin.value) f.fecha_fin.value = sumarDias(base, d.duracion);
+    $("#info-plantilla").textContent = `Se crearán ${(d.tareas || []).length} tareas (sin asignar) con fechas calculadas desde la fecha de inicio.`;
+  };
+  f.plantilla?.addEventListener("change", precargar);
+  f.fecha_inicio.addEventListener("change", () => plantillaElegida() && precargar());
+
+  f.addEventListener("submit", async (e) => {
     e.preventDefault();
-    const f = e.target, btn = f.querySelector("[type=submit]");
+    const btn = f.querySelector("[type=submit]");
     const datos = {
       nombre: f.nombre.value.trim(), descripcion: f.descripcion.value.trim(), color: f.color.value,
       cliente: f.cliente.value.trim(), ubicacion: f.ubicacion.value.trim(),
@@ -1002,35 +1455,37 @@ function modalProyecto(p = null) {
     };
     if (datos.fecha_inicio && datos.fecha_fin && datos.fecha_inicio > datos.fecha_fin) return aviso("La fecha de inicio no puede ser posterior a la de fin.", true);
     if (!nuevo) datos.archivado = f.archivado.checked;
+    const pl = nuevo ? plantillaElegida() : null;
+    if (pl && !datos.fecha_inicio) datos.fecha_inicio = hoy();
     btn.disabled = true;
     try {
       const r = nuevo ? await sb.from("proyectos").insert({ ...datos, creado_por: E.yo.id }).select().single()
                       : await sb.from("proyectos").update(datos).eq("id", p.id).select().single();
       if (r.error) throw r.error;
       const pid = r.data.id;
-      // Miembros
       const elegidos = new Set($$("[name=miembro]:checked", f).map((x) => x.value));
       const quitar = [...miembrosAct].filter((id) => !elegidos.has(id));
       const agregar = [...elegidos].filter((id) => !miembrosAct.has(id));
       if (quitar.length) { const q = await sb.from("proyecto_miembros").delete().eq("proyecto_id", pid).in("usuario_id", quitar); if (q.error) throw q.error; }
       if (agregar.length) { const q = await sb.from("proyecto_miembros").insert(agregar.map((u) => ({ proyecto_id: pid, usuario_id: u }))); if (q.error) throw q.error; }
-      // Fases
       const filas = $$(".fase-fila", f).map((el, i) => ({ id: el.dataset.faseId || null, nombre: el.querySelector("[name=f_nombre]").value.trim(),
         fecha_inicio: el.querySelector("[name=f_inicio]").value || null, fecha_fin: el.querySelector("[name=f_fin]").value || null, orden: i })).filter((x) => x.nombre);
       const quedan = new Set(filas.filter((x) => x.id).map((x) => x.id));
       const borrar = fases.filter((s) => !quedan.has(s.id)).map((s) => s.id);
       if (borrar.length) { const q = await sb.from("secciones").delete().in("id", borrar); if (q.error) throw q.error; }
+      const idsFase = [];
       for (const x of filas) {
         const { id, ...resto } = x;
-        const q = id ? await sb.from("secciones").update(resto).eq("id", id) : await sb.from("secciones").insert({ ...resto, proyecto_id: pid });
+        const q = id ? await sb.from("secciones").update(resto).eq("id", id).select().single() : await sb.from("secciones").insert({ ...resto, proyecto_id: pid }).select().single();
         if (q.error) throw q.error;
+        idsFase.push(q.data.id);
       }
+      if (pl) await aplicarPlantilla(pl, pid, datos.fecha_inicio, idsFase);
       cerrarModal(); await cargarTodo();
-      aviso(nuevo ? "Proyecto creado" : "Proyecto actualizado");
+      aviso(nuevo ? (pl ? "Proyecto creado desde la plantilla" : "Proyecto creado") : "Proyecto actualizado");
       location.hash = "p/" + pid; render();
-    } catch (err) {
-      aviso(errorTexto(err), true);
-    } finally { btn.disabled = false; }
+    } catch (err) { aviso(errorTexto(err), true); }
+    finally { btn.disabled = false; }
   });
 
   $("#borrar-proyecto")?.addEventListener("click", async () => {
@@ -1040,28 +1495,157 @@ function modalProyecto(p = null) {
     if (error) return aviso(errorTexto(error), true);
     cerrarModal(); await cargarTodo(); location.hash = "proyectos";
   });
+  $("#guardar-plantilla")?.addEventListener("click", async () => {
+    const nombre = prompt("Nombre de la plantilla:", p.nombre);
+    if (!nombre) return;
+    const { error } = await sb.from("plantillas").insert({ nombre, descripcion: p.descripcion || "", datos: crearPlantilla(p) });
+    if (error) return aviso(errorTexto(error), true);
+    aviso("📑 Plantilla guardada"); recargar();
+  });
+}
+function crearPlantilla(p) {
+  const ts = E.tareas.filter((t) => t.proyecto_id === p.id);
+  const fechas = [p.fecha_inicio, ...ts.flatMap((t) => [t.fecha_inicio, t.fecha_limite])].filter(Boolean).sort();
+  const base = p.fecha_inicio || fechas[0] || hoy();
+  const off = (d) => (d ? difDias(base, d) : null);
+  const fases = seccionesDe(p.id);
+  const idx = (sid) => { const i = fases.findIndex((s) => s.id === sid); return i < 0 ? null : i; };
+  return {
+    color: p.color, descripcion: p.descripcion || "", duracion: p.fecha_fin ? off(p.fecha_fin) : null,
+    fases: fases.map((s) => ({ nombre: s.nombre, ini: off(s.fecha_inicio), fin: off(s.fecha_fin) })),
+    tareas: raiz(ts).map((t) => ({ titulo: t.titulo, descripcion: t.descripcion || "", prioridad: t.prioridad, fase: idx(t.seccion_id),
+      ini: off(t.fecha_inicio), lim: off(t.fecha_limite), hora: t.hora, duracion_min: t.duracion_min, repetir: t.repetir,
+      etiquetas: etiquetasDe(t.id).map((x) => x.id), subs: subtareasDe(t.id).map((s) => ({ titulo: s.titulo, prioridad: s.prioridad })) })),
+  };
+}
+async function aplicarPlantilla(pl, pid, base, idsFase) {
+  for (const x of pl.datos.tareas || []) {
+    const { data, error } = await sb.from("tareas").insert({
+      proyecto_id: pid, seccion_id: x.fase != null ? idsFase[x.fase] || null : null, titulo: x.titulo, descripcion: x.descripcion, prioridad: x.prioridad || 4,
+      fecha_inicio: x.ini != null ? sumarDias(base, x.ini) : null, fecha_limite: x.lim != null ? sumarDias(base, x.lim) : null,
+      hora: x.hora || null, duracion_min: x.duracion_min || null, repetir: x.lim != null ? x.repetir || "no" : "no", creado_por: E.yo.id, asignado_a: null,
+    }).select().single();
+    if (error) throw error;
+    const etqs = (x.etiquetas || []).filter((id) => etiqueta(id));
+    if (etqs.length) await sb.from("tarea_etiquetas").insert(etqs.map((id) => ({ tarea_id: data.id, etiqueta_id: id })));
+    if (x.subs?.length) await sb.from("tareas").insert(x.subs.map((s) => ({ proyecto_id: pid, seccion_id: data.seccion_id, parent_id: data.id, titulo: s.titulo, prioridad: s.prioridad || 4, creado_por: E.yo.id, asignado_a: null })));
+  }
 }
 
-// ---------- Mi perfil ----------
-function modalMiPerfil() {
-  abrirModal(cabezaModal("Mi perfil") + `
-    <form id="form-perfil" class="modal-cuerpo">
-      <label>Nombre<input name="nombre" required value="${esc(E.yo.nombre)}" /></label>
-      <label>Correo<input value="${esc(E.yo.email)}" disabled /></label>
-      <label>Nueva contraseña (opcional)<input name="clave" type="password" minlength="6" autocomplete="new-password" placeholder="Dejar vacío para no cambiar" /></label>
-      <div class="modal-pie"><div class="der"><button type="button" class="btn" data-cerrar>Cancelar</button><button class="btn primario">Guardar</button></div></div>
+// ---------- Filtro guardado ----------
+function modalFiltro(f = null) {
+  const c = { persona: "yo", fecha: "cualquiera", estado: "pendientes", proyectos: [], etiquetas: [], prioridades: [], texto: "", ...(f?.config || {}) };
+  const chips = (lista, sel, attr) => lista.map(([v, txt, color]) => `<button type="button" data-${attr}="${v}" class="${sel.includes(v) ? "activo" : ""}">${color ? `<span class="punto" style="background:${esc(color)}"></span>` : ""}${esc(txt)}</button>`).join("");
+  abrirModal(cabezaModal(f ? "Editar filtro" : "Nuevo filtro") + `
+    <form id="form-filtro" class="modal-cuerpo">
+      <div class="fila"><label>Nombre<input name="nombre" required value="${esc(f?.nombre || "")}" placeholder="Ej.: Urgentes de la semana" /></label>
+        <label>Color<input type="color" name="color" value="${esc(f?.color || "#ffb300")}" /></label></div>
+      <label>Contiene el texto<input name="texto" value="${esc(c.texto)}" placeholder="Opcional" /></label>
+      <div class="fila">
+        <label>Fecha<select name="fecha">${Object.entries({ cualquiera: "Cualquier fecha", vencidas: "Vencidas", hoy: "Hoy", "7dias": "Próximos 7 días", con_fecha: "Con fecha", sin_fecha: "Sin fecha" }).map(([k, v]) => `<option value="${k}" ${c.fecha === k ? "selected" : ""}>${v}</option>`).join("")}</select></label>
+        <label>Estado<select name="estado">${Object.entries({ pendientes: "Pendientes", completadas: "Completadas", todas: "Todas" }).map(([k, v]) => `<option value="${k}" ${c.estado === k ? "selected" : ""}>${v}</option>`).join("")}</select></label>
+      </div>
+      <label>De quién<select name="persona"><option value="yo">Mis tareas</option>${esAdmin() ? `<option value="todos" ${c.persona === "todos" ? "selected" : ""}>Todo el equipo</option>` + E.perfiles.filter((p) => p.id !== E.yo.id).map((p) => `<option value="${p.id}" ${c.persona === p.id ? "selected" : ""}>${esc(p.nombre)}</option>`).join("") : ""}</select></label>
+      <div><label>Prioridad</label><div class="selector-chips" data-grupo="prioridades">${chips(Object.entries(PRIORIDADES).map(([k, v]) => [+k, v]), c.prioridades, "v")}</div></div>
+      <div><label>Proyectos</label><div class="selector-chips" data-grupo="proyectos">${chips([["bandeja", "Bandeja"], ...E.proyectos.map((p) => [p.id, p.nombre, p.color])], c.proyectos, "v")}</div></div>
+      <div><label>Etiquetas <span class="ayuda">(cualquiera de ellas)</span></label><div class="selector-chips" data-grupo="etiquetas">${chips(E.etiquetas.map((x) => [x.id, "@" + x.nombre, x.color]), c.etiquetas, "v") || `<span class="ayuda">No hay etiquetas.</span>`}</div></div>
+      <div class="modal-pie">${f ? `<button type="button" class="btn peligro" id="borrar-filtro">Eliminar</button>` : ""}
+        <div class="der"><button type="button" class="btn" data-cerrar>Cancelar</button><button class="btn primario">Guardar</button></div></div>
     </form>`);
+  const sel = { prioridades: new Set(c.prioridades), proyectos: new Set(c.proyectos), etiquetas: new Set(c.etiquetas) };
+  $("#form-filtro").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-v]"); if (!b) return;
+    const g = b.closest("[data-grupo]").dataset.grupo, v = g === "prioridades" ? +b.dataset.v : b.dataset.v;
+    sel[g].has(v) ? sel[g].delete(v) : sel[g].add(v); b.classList.toggle("activo");
+  });
+  $("#form-filtro").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const fm = e.target;
+    const fila = { nombre: fm.nombre.value.trim(), color: fm.color.value, config: { texto: fm.texto.value.trim(), fecha: fm.fecha.value, estado: fm.estado.value, persona: fm.persona.value,
+      prioridades: [...sel.prioridades], proyectos: [...sel.proyectos], etiquetas: [...sel.etiquetas] } };
+    const r = f ? await sb.from("filtros").update(fila).eq("id", f.id).select().single() : await sb.from("filtros").insert(fila).select().single();
+    if (r.error) return aviso(errorTexto(r.error), true);
+    cerrarModal(); await cargarTodo(); location.hash = "f/" + r.data.id; render();
+  });
+  $("#borrar-filtro")?.addEventListener("click", async () => {
+    if (!confirm("¿Eliminar este filtro?")) return;
+    await sb.from("filtros").delete().eq("id", f.id); cerrarModal(); await cargarTodo(); location.hash = "filtros";
+  });
+}
+
+// ---------- Etiqueta ----------
+function modalEtiqueta(x = null) {
+  abrirModal(cabezaModal(x ? "Editar etiqueta" : "Nueva etiqueta") + `
+    <form id="form-etq" class="modal-cuerpo">
+      <div class="fila"><label>Nombre<input name="nombre" required value="${esc(x?.nombre || "")}" placeholder="ej. seguridad" /></label>
+        <label>Color<input type="color" name="color" value="${esc(x?.color && x.color.startsWith("#") ? x.color : "#64748b")}" /></label></div>
+      <div class="modal-pie">${x ? `<button type="button" class="btn peligro" id="borrar-etq">Eliminar</button>` : ""}
+        <div class="der"><button type="button" class="btn" data-cerrar>Cancelar</button><button class="btn primario">Guardar</button></div></div>
+    </form>`);
+  $("#form-etq").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const fila = { nombre: e.target.nombre.value.trim().replace(/^@/, "").toLowerCase(), color: e.target.color.value };
+    const r = x ? await sb.from("etiquetas").update(fila).eq("id", x.id) : await sb.from("etiquetas").insert(fila);
+    if (r.error) return aviso(errorTexto(r.error).replace(/duplicate key.*/, "Esa etiqueta ya existe"), true);
+    cerrarModal(); recargar();
+  });
+  $("#borrar-etq")?.addEventListener("click", async () => {
+    if (!confirm(`¿Eliminar la etiqueta «${x.nombre}»? Se quitará de todas las tareas.`)) return;
+    const { error } = await sb.from("etiquetas").delete().eq("id", x.id);
+    if (error) return aviso(errorTexto(error), true);
+    cerrarModal(); recargar();
+  });
+}
+
+// ---------- Mi perfil: datos, apariencia, meta y calendario ----------
+function modalMiPerfil() {
+  const a = apariencia();
+  const muestra = { sol: "linear-gradient(135deg,#ffe600,#ffb300)", oceano: "linear-gradient(135deg,#38bdf8,#6366f1)", coral: "linear-gradient(135deg,#ff8a5b,#ff3d77)" };
+  abrirModal(cabezaModal("Mi perfil y apariencia") + `
+    <div class="modal-cuerpo">
+      <div class="seccion-modal"><h4>🎨 Tema</h4><div class="temas">${Object.entries(TEMAS).map(([k, v]) => `<button type="button" class="tema-op ${a.tema === k ? "activo" : ""}" data-tema="${k}"><i style="background:${muestra[k]}"></i>${v}</button>`).join("")}</div></div>
+      <div class="fila">
+        <div><label style="margin-bottom:.35rem">Modo</label><div class="segmentado" style="margin:0">${Object.entries(MODOS).map(([k, v]) => `<button type="button" data-modo="${k}" class="${a.modo === k ? "activo" : ""}">${v}</button>`).join("")}</div></div>
+        <div><label style="margin-bottom:.35rem">Fondo de pantalla</label><div class="segmentado" style="margin:0">${Object.entries(FONDOS).map(([k, v]) => `<button type="button" data-fondo="${k}" class="${a.fondo === k ? "activo" : ""}">${v}</button>`).join("")}</div></div>
+      </div>
+      <form id="form-perfil" class="modal-cuerpo" style="padding:0">
+        <div class="fila"><label>Nombre<input name="nombre" required value="${esc(E.yo.nombre)}" /></label>
+          <label>Meta diaria de tareas<input name="meta" type="number" min="1" max="50" value="${E.yo.meta_diaria || 5}" /></label></div>
+        <label>Correo<input value="${esc(E.yo.email)}" disabled /></label>
+        <label>Nueva contraseña (opcional)<input name="clave" type="password" minlength="6" autocomplete="new-password" placeholder="Dejar vacío para no cambiar" /></label>
+        <div class="modal-pie"><div class="der"><button class="btn primario">Guardar</button></div></div>
+      </form>
+      <div class="seccion-modal"><h4>📆 Ver mis tareas en Google Calendar / Outlook</h4>
+        <div id="cal-feed"><button type="button" class="btn" id="cal-generar">Generar mi enlace privado</button></div></div>
+    </div>`);
+  const c = $("#modal-cuerpo");
+  c.addEventListener("click", (e) => {
+    const t = e.target.closest("button[data-tema]"), m = e.target.closest("button[data-modo]"), fo = e.target.closest("button[data-fondo]");
+    if (t) { aplicarApariencia({ tema: t.dataset.tema }); $$(".tema-op", c).forEach((x) => x.classList.toggle("activo", x === t)); }
+    if (m) { aplicarApariencia({ modo: m.dataset.modo }); $$("button[data-modo]", c).forEach((x) => x.classList.toggle("activo", x === m)); }
+    if (fo) { aplicarApariencia({ fondo: fo.dataset.fondo }); $$("button[data-fondo]", c).forEach((x) => x.classList.toggle("activo", x === fo)); }
+  });
   $("#form-perfil").addEventListener("submit", async (e) => {
     e.preventDefault();
     const f = e.target;
-    const { error } = await sb.from("perfiles").update({ nombre: f.nombre.value.trim() }).eq("id", E.yo.id);
+    const { error } = await sb.from("perfiles").update({ nombre: f.nombre.value.trim(), meta_diaria: Math.max(1, +f.meta.value || 5) }).eq("id", E.yo.id);
     if (error) return aviso(errorTexto(error), true);
-    if (f.clave.value) {
-      const r = await sb.auth.updateUser({ password: f.clave.value });
-      if (r.error) return aviso(errorTexto(r.error), true);
-    }
-    aviso("Perfil actualizado"); cerrarModal(); await cargarTodo(); render();
+    if (f.clave.value) { const r = await sb.auth.updateUser({ password: f.clave.value }); if (r.error) return aviso(errorTexto(r.error), true); }
+    aviso("Perfil actualizado"); cerrarModal(); recargar();
   });
+  const mostrarFeed = async (renovar = false) => {
+    if (renovar) await sb.from("calendario_tokens").delete().eq("usuario_id", E.yo.id);
+    let { data } = await sb.from("calendario_tokens").select("token").eq("usuario_id", E.yo.id).maybeSingle();
+    if (!data) { const r = await sb.from("calendario_tokens").insert({ usuario_id: E.yo.id }).select("token").single(); if (r.error) return aviso(errorTexto(r.error), true); data = r.data; }
+    const url = `${CONFIG.SUPABASE_URL}/functions/v1/${CONFIG.FUNCION_SERVIDOR}?accion=ics&t=${data.token}`;
+    $("#cal-feed").innerHTML = `<div class="copiar"><input readonly value="${esc(url)}" id="cal-url" /><button type="button" class="btn chico" id="cal-copiar">Copiar</button></div>
+      <p class="ayuda" style="margin-top:.5rem"><strong>Google Calendar (en computadora):</strong> Otros calendarios → ＋ → «Desde URL» → pega el enlace. Se actualiza solo (Google tarda unas horas).<br>
+      <strong>Outlook:</strong> Agregar calendario → Suscribirse desde la web. Es un enlace privado: no lo compartas.</p>
+      <button type="button" class="btn texto" id="cal-renovar">↻ Cambiar enlace (el anterior deja de funcionar)</button>`;
+    $("#cal-copiar").onclick = async () => { try { await navigator.clipboard.writeText(url); aviso("Enlace copiado"); } catch { $("#cal-url").select(); } };
+    $("#cal-renovar").onclick = () => confirm("¿Cambiar el enlace? Tendrás que volver a suscribirte.") && mostrarFeed(true);
+  };
+  $("#cal-generar").onclick = () => mostrarFeed();
 }
 
 function modalNuevaClave() {
@@ -1083,8 +1667,8 @@ function modalNuevaClave() {
 // =====================================================================
 if ("serviceWorker" in navigator) {
   navigator.serviceWorker.register("sw.js", { updateViaCache: "none" }).then((r) => r.update()).catch(() => {});
-  // Si se instala una versión nueva de la app, recarga una sola vez para usarla completa
   let recargado = false;
   navigator.serviceWorker.addEventListener("controllerchange", () => { if (!recargado && !modal.open) { recargado = true; location.reload(); } });
 }
+matchMedia("(prefers-color-scheme: dark)").addEventListener?.("change", () => aplicarApariencia());
 iniciar();

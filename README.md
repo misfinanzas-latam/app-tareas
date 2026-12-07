@@ -40,6 +40,26 @@ Los cambios se ven al instante en todos los dispositivos (tiempo real).
 - `funcion-enviar-notificaciones.ts`: Edge Function `enviar-notificaciones`, con secretos `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT`, `CRON_SECRET`.
 - Un cron (`pg_cron` + `pg_net`) llama a la función cada minuto.
 
+## Novedades v3 (funciones tipo Todoist Pro, sin IA)
+- **Diseño nuevo** con 3 temas (Sol, Océano, Coral), modo claro/oscuro/automático y 3 fondos (liso, burbujas, degradado). Se cambia en tu perfil (toca tu nombre abajo a la izquierda).
+- **Agregar rápido** escribiendo: `Revisar extintores mañana 9am p1 #Proyecto @etiqueta por 30 min`, `cada lunes`, `15/12`, etc.
+- **Subtareas**, **etiquetas**, **filtros guardados** y **buscador**.
+- **Hora y duración** + **vista semanal** con bloques de tiempo.
+- **Tablero (Kanban)** por proyecto: arrastra tarjetas entre fases.
+- **Varios recordatorios** por tarea con atajos (a la hora, 30 min antes, 1 día antes…).
+- **Historial de actividad** (por tarea y general).
+- **Plantillas de proyecto** (guardar un proyecto y crear otros iguales).
+- **Archivos adjuntos** de cualquier tipo hasta 25 MB.
+- **Suscripción de calendario** (Google Calendar / Outlook) con enlace privado en tu perfil.
+- **Rol Invitado** (solo ve/comenta sus proyectos y marca lo asignado).
+- **Productividad**: meta diaria, racha y gráfico de 14 días.
+- **Respaldos diarios** automáticos (admin → Equipo).
+
+### Piezas en Supabase (v3)
+- `migracion-v3.sql`: ejecutar después de `migracion-v2.sql`.
+- Actualizar el código de la Edge Function con `funcion-enviar-notificaciones.ts` y desactivar **Verify JWT** (el enlace de calendario no lleva sesión; la función se protege con `x-cron-secret` y el token privado).
+- Cron diario: `...functions/v1/<función>?accion=respaldo` con el encabezado `x-cron-secret`.
+
 ---
 
 ## Paso 1 — Preparar la base de datos (Supabase)

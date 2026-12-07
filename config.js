@@ -13,6 +13,9 @@ export const CONFIG = {
   // Nombre que se muestra en la app
   APP_NAME: "Tareas",
 
+  // Nombre (slug) de la Edge Function: avisos, respaldos y calendario ICS
+  FUNCION_SERVIDOR: "rapid-function",
+
   // Clave PÚBLICA para notificaciones push (la privada está solo en Supabase)
   VAPID_PUBLIC_KEY: "BKkbcAH0pB3aV2VOZQAsJhdmNq6tmgRhyVA0OZWhtfYsTB9lzZRtvDrU405cumotcwxLqiP7dOq9HNynK4Ef0gE",
 };
