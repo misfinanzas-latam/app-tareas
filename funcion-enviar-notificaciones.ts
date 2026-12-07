@@ -3,6 +3,8 @@
 //  1) Sin "accion": envía los avisos push pendientes (cron cada minuto).
 //  2) ?accion=respaldo: guarda un respaldo diario en Storage (cron diario).
 //  3) ?accion=ics&t=TOKEN: calendario personal para Google Calendar/Outlook.
+//  4) ?accion=usuarios (POST desde la app, solo admin con su sesión):
+//     listar, crear (sin enviar correo), eliminar, cambiar contraseña, confirmar.
 //
 //  Secretos (Edge Functions → Secrets): VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY,
 //  VAPID_SUBJECT, CRON_SECRET. SUPABASE_URL y SUPABASE_SERVICE_ROLE_KEY
@@ -21,11 +23,19 @@ webpush.setVapidDetails(
   Deno.env.get("VAPID_PRIVATE_KEY")!,
 );
 
+const CORS = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Headers": "authorization, apikey, content-type, x-client-info",
+  "Access-Control-Allow-Methods": "POST, OPTIONS",
+};
+
 Deno.serve(async (req) => {
   const url = new URL(req.url);
   const accion = url.searchParams.get("accion");
+  if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
   try {
     if (accion === "ics") return await calendario(url.searchParams.get("t") ?? "");
+    if (accion === "usuarios") return await usuarios(req);
     if (req.headers.get("x-cron-secret") !== Deno.env.get("CRON_SECRET")) {
       return new Response("No autorizado", { status: 401 });
     }
@@ -146,4 +156,63 @@ async function calendario(token: string) {
   return new Response(lineas.join("\r\n") + "\r\n", {
     headers: { "Content-Type": "text/calendar; charset=utf-8", "Cache-Control": "max-age=900" },
   });
+}
+
+// ---------------------------------------------------------------------
+// 4) Gestión de usuarios (solo administradores, con su sesión)
+// ---------------------------------------------------------------------
+const resp = (cuerpo: unknown, status = 200) => Response.json(cuerpo, { status, headers: CORS });
+
+async function usuarios(req: Request) {
+  const token = (req.headers.get("authorization") ?? "").replace(/^Bearer\s+/i, "");
+  const { data: quien } = await sb.auth.getUser(token);
+  if (!quien?.user) return resp({ error: "Sesión no válida" }, 401);
+  const { data: yo } = await sb.from("perfiles").select("rol").eq("id", quien.user.id).single();
+  if (yo?.rol !== "admin") return resp({ error: "Solo un administrador puede gestionar usuarios" }, 403);
+
+  const b = await req.json().catch(() => ({}));
+  const op = String(b.op ?? "");
+
+  if (op === "listar") {
+    const { data, error } = await sb.auth.admin.listUsers({ page: 1, perPage: 1000 });
+    if (error) return resp({ error: error.message }, 400);
+    return resp({ usuarios: data.users.map((u) => ({
+      id: u.id, email: u.email, confirmado: !!u.email_confirmed_at, ultimo: u.last_sign_in_at, creado: u.created_at,
+    })) });
+  }
+  if (op === "crear") {
+    const email = String(b.email ?? "").trim().toLowerCase(), nombre = String(b.nombre ?? "").trim();
+    const rol = ["admin", "miembro", "invitado"].includes(b.rol) ? b.rol : "miembro";
+    if (!email || !nombre) return resp({ error: "Falta el nombre o el correo" }, 400);
+    if (String(b.clave ?? "").length < 6) return resp({ error: "La contraseña debe tener al menos 6 caracteres" }, 400);
+    const { data, error } = await sb.auth.admin.createUser({ email, password: b.clave, email_confirm: true, user_metadata: { nombre } });
+    if (error) return resp({ error: error.message.includes("already") ? "Ese correo ya tiene cuenta" : error.message }, 400);
+    const id = data.user!.id;
+    await sb.from("perfiles").update({ nombre, rol }).eq("id", id);
+    const proyectos: string[] = Array.isArray(b.proyectos) ? b.proyectos : [];
+    if (proyectos.length) await sb.from("proyecto_miembros").insert(proyectos.map((p) => ({ proyecto_id: p, usuario_id: id })));
+    return resp({ ok: true, id });
+  }
+  const id = String(b.id ?? "");
+  if (!id) return resp({ error: "Falta el usuario" }, 400);
+  if (op === "eliminar") {
+    if (id === quien.user.id) return resp({ error: "No puedes eliminar tu propia cuenta" }, 400);
+    const { data: obj } = await sb.from("perfiles").select("rol").eq("id", id).single();
+    if (obj?.rol === "admin") {
+      const { count } = await sb.from("perfiles").select("id", { count: "exact", head: true }).eq("rol", "admin");
+      if ((count ?? 0) <= 1) return resp({ error: "No puedes eliminar al único administrador" }, 400);
+    }
+    const { error } = await sb.auth.admin.deleteUser(id);
+    return error ? resp({ error: error.message }, 400) : resp({ ok: true });
+  }
+  if (op === "clave") {
+    if (String(b.clave ?? "").length < 6) return resp({ error: "La contraseña debe tener al menos 6 caracteres" }, 400);
+    const { error } = await sb.auth.admin.updateUserById(id, { password: b.clave });
+    return error ? resp({ error: error.message }, 400) : resp({ ok: true });
+  }
+  if (op === "confirmar") {
+    const { error } = await sb.auth.admin.updateUserById(id, { email_confirm: true });
+    return error ? resp({ error: error.message }, 400) : resp({ ok: true });
+  }
+  return resp({ error: "Operación desconocida" }, 400);
 }
