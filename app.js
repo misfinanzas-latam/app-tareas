@@ -145,7 +145,8 @@ $("#form-auth").onsubmit = async (e) => {
       if (error) throw error;
     }
   } catch (err) {
-    mostrarAuth(err.message === "Invalid login credentials" ? "Correo o contraseña incorrectos" :
+    mostrarAuth(/rate limit/i.test(err.message) ? "Se alcanzó el límite de correos de registro por hora. Pide al administrador que te cree la cuenta desde Equipo → ＋ Usuario." :
+      err.message === "Invalid login credentials" ? "Correo o contraseña incorrectos" :
       err.message === "Email not confirmed" ? "Falta confirmar tu correo. Revisa tu bandeja de entrada o spam." : errorTexto(err));
   } finally { btn.disabled = false; }
 };
@@ -848,31 +849,131 @@ function filaActividad(a, conProyecto = true) {
     <small>${new Date(a.creado).toLocaleTimeString("es", { hour: "2-digit", minute: "2-digit" })}${conProyecto && p ? ` · ${esc(p.nombre)}` : ""}</small></div></div>`;
 }
 
-// ---------- Equipo ----------
+// ---------- Equipo y gestión de usuarios (admin) ----------
+async function llamarUsuarios(op, datos = {}) {
+  const { data: { session } } = await sb.auth.getSession();
+  const r = await fetch(`${CONFIG.SUPABASE_URL}/functions/v1/${CONFIG.FUNCION_SERVIDOR}?accion=usuarios`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${session?.access_token}`, apikey: CONFIG.SUPABASE_ANON_KEY },
+    body: JSON.stringify({ op, ...datos }),
+  });
+  const j = await r.json().catch(() => ({ error: "Respuesta inválida del servidor" }));
+  if (!r.ok || j.error) throw new Error(j.error || `Error ${r.status}`);
+  return j;
+}
 async function vistaEquipo() {
-  titulo("Equipo");
+  titulo(`Equipo <button class="btn primario chico" id="nuevo-usuario">＋ Usuario</button>`);
+  $("#nuevo-usuario").onclick = () => modalUsuario();
   const h = hoy();
-  const filas = E.perfiles.map((p) => {
-    const suyas = E.tareas.filter((t) => t.asignado_a === p.id && !hecha(t));
-    const venc = suyas.filter((t) => t.fecha_limite && t.fecha_limite < h).length;
-    return `<div class="persona">${avatar(p)}
-      <div class="info"><strong>${esc(p.nombre)}</strong>${p.id === E.yo.id ? " (tú)" : ""}
-        <small>${esc(p.email)}</small>
-        <small><a data-ver="${p.id}">${suyas.length} pendientes</a>${venc ? ` · <span class="rojo-t">${venc} vencidas</span>` : ""}</small></div>
-      <select data-rol="${p.id}">${Object.entries(ROLES).map(([k, v]) => `<option value="${k}" ${p.rol === k ? "selected" : ""}>${v}</option>`).join("")}</select></div>`;
-  }).join("");
+  let cuentas = {};
+  const pintar = () => {
+    const filas = E.perfiles.map((p) => {
+      const suyas = E.tareas.filter((t) => t.asignado_a === p.id && !hecha(t));
+      const venc = suyas.filter((t) => t.fecha_limite && t.fecha_limite < h).length;
+      const c = cuentas[p.id];
+      const estado = !c ? "" : !c.confirmado ? `<span class="etiqueta-estado" style="background:#fde68a">Correo sin confirmar</span>`
+        : c.ultimo ? `<span class="suave">último ingreso ${fechaHora(c.ultimo)}</span>` : `<span class="suave">nunca ha entrado</span>`;
+      const proys = E.miembros.filter((m) => m.usuario_id === p.id).map((m) => proyecto(m.proyecto_id)?.nombre).filter(Boolean);
+      return `<div class="persona">${avatar(p)}
+        <div class="info"><strong>${esc(p.nombre)}</strong>${p.id === E.yo.id ? " (tú)" : ""} <span class="rol-chip rol-${p.rol}">${ROLES[p.rol]}</span>
+          <small>${esc(p.email)} ${estado}</small>
+          <small><a data-ver="${p.id}">${suyas.length} pendientes</a>${venc ? ` · <span class="rojo-t">${venc} vencidas</span>` : ""}${proys.length ? ` · 🏗️ ${esc(proys.join(", "))}` : ""}</small></div>
+        <button class="btn chico" data-gestionar="${p.id}">Gestionar</button></div>`;
+    }).join("");
+    $("#lista-equipo").innerHTML = filas;
+  };
   contenido(`<div class="nota">
-      <strong>¿Cómo agrego personas?</strong> Envíales el enlace de esta app para que se registren. Aparecerán aquí como <em>Miembro</em>.
-      Para que vean un proyecto completo, agrégalos en ✏️ Editar proyecto.<br>
-      <strong>Admin:</strong> todo. <strong>Miembro:</strong> sus tareas y sus proyectos; crea tareas propias. <strong>Invitado:</strong> solo ve y comenta los proyectos donde es miembro y marca lo que se le asigna.
-    </div><section class="grupo">${filas}</section>
+      <strong>Crear usuarios aquí</strong> (botón «＋ Usuario»): no se envía correo, la cuenta queda lista para entrar con el correo y la contraseña temporal que le des. Así se evita el límite de correos de Supabase.<br>
+      <strong>Admin:</strong> todo. <strong>Miembro:</strong> ve sus tareas y sus proyectos; crea tareas y las asigna. <strong>Invitado:</strong> solo ve y comenta los proyectos donde es miembro y marca lo que se le asigna.
+    </div><section class="grupo" id="lista-equipo"></section>
     <section class="grupo"><h3>💾 Respaldos automáticos <span class="subt">uno por día, se guardan 30</span></h3><div id="lista-respaldos"><div class="spinner chico"></div></div></section>`);
+  pintar();
+  llamarUsuarios("listar").then((r) => { r.usuarios.forEach((u) => (cuentas[u.id] = u)); if (E.vista === "equipo" && $("#lista-equipo")) pintar(); E.cuentas = cuentas; })
+    .catch((e) => aviso("No se pudo leer el estado de las cuentas: " + errorTexto(e), true));
   const { data, error } = await sb.storage.from("respaldos").list("", { limit: 40, sortBy: { column: "name", order: "desc" } });
   const cont = $("#lista-respaldos");
   if (!cont) return;
   cont.innerHTML = error ? `<p class="suave">${esc(errorTexto(error))}</p>` : (data || []).filter((f) => f.name.endsWith(".json")).map((f) =>
     `<div class="fila-filtro"><span>💾</span><a data-respaldo="${esc(f.name)}">${esc(f.name)}</a><small class="suave">${fmtTam(f.metadata?.size)}</small></div>`).join("") ||
     `<p class="suave">El primer respaldo se crea esta madrugada (3:00 a. m.).</p>`;
+}
+const opcionesRol = (sel = "miembro") => Object.entries(ROLES).map(([k, v]) => `<option value="${k}" ${k === sel ? "selected" : ""}>${v}</option>`).join("");
+const listaProyectosCheck = (marcados = new Set()) => E.proyectos.filter((p) => !p.archivado).map((p) =>
+  `<label class="check-inline"><input type="checkbox" name="proy" value="${p.id}" ${marcados.has(p.id) ? "checked" : ""}/> <span class="punto" style="background:${esc(p.color)}"></span>${esc(p.nombre)}</label>`).join("") || `<span class="ayuda">No hay proyectos.</span>`;
+function modalUsuario() {
+  abrirModal(cabezaModal("Nuevo usuario") + `
+    <form id="form-usuario" class="modal-cuerpo">
+      <div class="fila"><label>Nombre<input name="nombre" required placeholder="Ej.: Daniel Vásquez" /></label>
+        <label>Rol<select name="rol">${opcionesRol()}</select></label></div>
+      <label>Correo<input name="email" type="email" required placeholder="correo@empresa.com" autocomplete="off" /></label>
+      <label>Contraseña temporal <span class="ayuda">(mínimo 6; compártela con la persona y pídele que la cambie en su perfil)</span>
+        <input name="clave" type="text" required minlength="6" autocomplete="off" /></label>
+      <fieldset><legend>🏗️ Agregar a proyectos <span class="ayuda">(opcional)</span></legend><div class="lista-check">${listaProyectosCheck()}</div></fieldset>
+      <div class="modal-pie"><div class="der"><button type="button" class="btn" data-cerrar>Cancelar</button><button class="btn primario">Crear usuario</button></div></div>
+    </form>`);
+  setTimeout(() => $("#form-usuario [name=nombre]")?.focus(), 50);
+  $("#form-usuario").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const f = e.target, btn = f.querySelector(".primario");
+    btn.disabled = true; btn.textContent = "Creando…";
+    try {
+      await llamarUsuarios("crear", { nombre: f.nombre.value.trim(), email: f.email.value.trim(), clave: f.clave.value, rol: f.rol.value,
+        proyectos: $$("[name=proy]:checked", f).map((x) => x.value) });
+      aviso(`✓ Usuario creado: ${f.email.value.trim()}`);
+      cerrarModal(); recargar();
+    } catch (err) { aviso(errorTexto(err), true); btn.disabled = false; btn.textContent = "Crear usuario"; }
+  });
+}
+function modalGestionar(id) {
+  const p = perfil(id); if (!p) return;
+  const c = E.cuentas?.[id];
+  const marcados = new Set(E.miembros.filter((m) => m.usuario_id === id).map((m) => m.proyecto_id));
+  const yo = id === E.yo.id;
+  abrirModal(cabezaModal(`Gestionar · ${esc(p.nombre)}`) + `
+    <form id="form-gestion" class="modal-cuerpo">
+      <div class="fila"><label>Nombre<input name="nombre" required value="${esc(p.nombre)}" /></label>
+        <label>Rol<select name="rol" ${yo ? "disabled" : ""}>${opcionesRol(p.rol)}</select></label></div>
+      <label>Correo<input value="${esc(p.email)}" disabled /></label>
+      <fieldset><legend>🏗️ Proyectos donde es miembro</legend><div class="lista-check">${listaProyectosCheck(marcados)}</div></fieldset>
+      <div class="modal-pie"><div class="der"><button class="btn primario">Guardar cambios</button></div></div>
+    </form>
+    <div class="modal-cuerpo" style="padding-top:0">
+      <div class="seccion-modal"><h4>🔑 Nueva contraseña temporal</h4>
+        <div class="fila-agregar"><input id="g-clave" type="text" minlength="6" placeholder="Mínimo 6 caracteres" autocomplete="off" /><button type="button" class="btn chico" id="g-cambiar-clave">Cambiar</button></div></div>
+      ${c && !c.confirmado ? `<div class="seccion-modal"><h4>✉️ Correo sin confirmar</h4><button type="button" class="btn" id="g-confirmar">Confirmar cuenta manualmente</button></div>` : ""}
+      ${yo ? "" : `<div class="seccion-modal"><h4>🗑️ Eliminar usuario</h4><p class="ayuda">Se borra su cuenta. Sus tareas quedan <strong>sin asignar</strong> y sus comentarios se conservan sin autor.</p>
+        <button type="button" class="btn peligro" id="g-eliminar">Eliminar a ${esc(p.nombre)}</button></div>`}
+    </div>`);
+  $("#form-gestion").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const f = e.target;
+    try {
+      const cambios = { nombre: f.nombre.value.trim() };
+      if (!yo) cambios.rol = f.rol.value;
+      const r = await sb.from("perfiles").update(cambios).eq("id", id);
+      if (r.error) throw r.error;
+      const elegidos = new Set($$("[name=proy]:checked", f).map((x) => x.value));
+      const quitar = [...marcados].filter((x) => !elegidos.has(x)), agregar = [...elegidos].filter((x) => !marcados.has(x));
+      if (quitar.length) { const q = await sb.from("proyecto_miembros").delete().eq("usuario_id", id).in("proyecto_id", quitar); if (q.error) throw q.error; }
+      if (agregar.length) { const q = await sb.from("proyecto_miembros").insert(agregar.map((pid) => ({ proyecto_id: pid, usuario_id: id }))); if (q.error) throw q.error; }
+      aviso("Cambios guardados"); cerrarModal(); recargar();
+    } catch (err) { aviso(errorTexto(err), true); }
+  });
+  $("#g-cambiar-clave").onclick = async () => {
+    const clave = $("#g-clave").value;
+    if (clave.length < 6) return aviso("La contraseña debe tener al menos 6 caracteres", true);
+    try { await llamarUsuarios("clave", { id, clave }); aviso("🔑 Contraseña cambiada. Compártela con la persona."); $("#g-clave").value = ""; }
+    catch (err) { aviso(errorTexto(err), true); }
+  };
+  $("#g-confirmar")?.addEventListener("click", async () => {
+    try { await llamarUsuarios("confirmar", { id }); aviso("✓ Cuenta confirmada; ya puede entrar"); cerrarModal(); render(); }
+    catch (err) { aviso(errorTexto(err), true); }
+  });
+  $("#g-eliminar")?.addEventListener("click", async () => {
+    if (!confirm(`¿Eliminar la cuenta de ${p.nombre} (${p.email})? No se puede deshacer.`)) return;
+    try { await llamarUsuarios("eliminar", { id }); aviso("Usuario eliminado"); cerrarModal(); recargar(); }
+    catch (err) { aviso(errorTexto(err), true); }
+  });
 }
 
 // =====================================================================
@@ -971,6 +1072,7 @@ $("#contenido").addEventListener("click", async (e) => {
   const q = (s) => e.target.closest(s);
   let el;
   if ((el = q("[data-check]"))) { e.stopPropagation(); return alternarCompleta(el.dataset.check); }
+  if ((el = q("[data-gestionar]"))) return modalGestionar(el.dataset.gestionar);
   if ((el = q("[data-ver]"))) { E.persona = el.dataset.ver; location.hash = "todas"; return render(); }
   if ((el = q("[data-accion]"))) {
     const a = el.dataset.accion;
@@ -1137,9 +1239,9 @@ function modalTarea(t = null, valores = {}) {
   const optsProyecto = `<option value="">📥 Bandeja (sin proyecto)</option>` + E.proyectos.filter((p) => !p.archivado || p.id === def.proyecto_id)
     .map((p) => `<option value="${p.id}" ${p.id === def.proyecto_id ? "selected" : ""}>${esc(p.nombre)}</option>`).join("");
   const optsSeccion = (pid, sel) => `<option value="">— Sin fase —</option>` + seccionesDe(pid).map((s) => `<option value="${s.id}" ${s.id === sel ? "selected" : ""}>${esc(s.nombre)}</option>`).join("");
-  const optsPersona = (esAdmin() ? E.perfiles.filter((p) => p.rol !== "invitado" || p.id === def.asignado_a) : [E.yo])
+  const optsPersona = E.perfiles.filter((p) => p.rol !== "invitado" || p.id === def.asignado_a)
     .map((p) => `<option value="${p.id}" ${p.id === def.asignado_a ? "selected" : ""}>${esc(p.nombre)}${p.id === E.yo.id ? " (yo)" : ""}</option>`).join("")
-    + (esAdmin() ? `<option value="" ${!def.asignado_a ? "selected" : ""}>— Sin asignar —</option>` : "");
+    + `<option value="" ${!def.asignado_a ? "selected" : ""}>— Sin asignar —</option>`;
   const opts = (obj, sel) => Object.entries(obj).map(([k, v]) => `<option value="${k}" ${String(k) === String(sel) ? "selected" : ""}>${v}</option>`).join("");
   const optsDur = `<option value="">—</option>` + DURACIONES.map((m) => `<option value="${m}" ${m === def.duracion_min ? "selected" : ""}>${fmtDur(m)}</option>`).join("");
 
@@ -1152,7 +1254,7 @@ function modalTarea(t = null, valores = {}) {
         <label id="campo-fase" class="${def.proyecto_id && seccionesDe(def.proyecto_id).length ? "" : "oculto"}">Fase<select name="seccion_id">${optsSeccion(def.proyecto_id, def.seccion_id)}</select></label>
       </div>
       <div class="fila">
-        <label>Asignado a<select name="asignado_a" ${esAdmin() ? "" : "disabled"}>${optsPersona}</select></label>
+        <label>Asignado a<select name="asignado_a">${optsPersona}</select></label>
         <label>Prioridad<select name="prioridad">${opts(PRIORIDADES, def.prioridad)}</select></label>
       </div>
       <div class="fila tres">
@@ -1282,7 +1384,7 @@ function modalTarea(t = null, valores = {}) {
     const datos = {
       titulo: f.titulo.value.trim(), descripcion: f.descripcion.value.trim(),
       proyecto_id: f.proyecto_id.value || null, seccion_id: f.proyecto_id.value ? f.seccion_id.value || null : null,
-      asignado_a: esAdmin() ? (f.asignado_a.value || null) : (nueva ? E.yo.id : t.asignado_a),
+      asignado_a: f.asignado_a.value || null,
       fecha_limite: f.fecha_limite.value || null, hora: f.hora.value || null, duracion_min: +f.duracion_min.value || null,
       fecha_inicio: f.fecha_inicio.value || null, repetir: f.repetir.value, prioridad: +f.prioridad.value,
       ...(nueva && valores.parent_id ? { parent_id: valores.parent_id } : {}),
@@ -1348,7 +1450,7 @@ function modalTarea(t = null, valores = {}) {
       e.preventDefault();
       const titulo = e.target.titulo.value.trim(); if (!titulo) return;
       const datos = { titulo, parent_id: t.id, proyecto_id: t.proyecto_id, seccion_id: t.seccion_id, prioridad: 4, creado_por: E.yo.id,
-        asignado_a: esAdmin() ? t.asignado_a : E.yo.id };
+        asignado_a: t.asignado_a || E.yo.id };
       const { data, error } = await sb.from("tareas").insert(datos).select().single();
       if (error) return aviso(errorTexto(error), true);
       E.tareas.push(data); e.target.reset(); pintarSubs(); render();
