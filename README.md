@@ -49,7 +49,7 @@ Los cambios se ven al instante en todos los dispositivos (tiempo real).
 - **Varios recordatorios** por tarea con atajos (a la hora, 30 min antes, 1 día antes…).
 - **Historial de actividad** (por tarea y general).
 - **Plantillas de proyecto** (guardar un proyecto y crear otros iguales).
-- **Archivos adjuntos** de cualquier tipo hasta 25 MB.
+- **Archivos adjuntos** de cualquier tipo hasta 10 MB por archivo.
 - **Suscripción de calendario** (Google Calendar / Outlook) con enlace privado en tu perfil.
 - **Rol Invitado** (solo ve/comenta sus proyectos y marca lo asignado).
 - **Productividad**: meta diaria, racha y gráfico de 14 días.
