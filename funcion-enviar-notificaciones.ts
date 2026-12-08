@@ -50,25 +50,37 @@ Deno.serve(async (req) => {
 // 1) Avisos push
 // ---------------------------------------------------------------------
 async function enviarAvisos() {
-  const { data: pendientes, error } = await sb
-    .from("notificaciones").select("*")
-    .is("enviada_en", null).lte("enviar_en", new Date().toISOString())
-    .order("enviar_en").limit(200);
+  // v3.11: la base llama a esta función al instante de cada cambio (y el cron cada minuto).
+  // tomar_avisos() aparta los avisos de forma atómica: aunque dos envíos coincidan,
+  // cada aviso sale una sola vez. Si la base aún no la tiene, se usa el método anterior.
+  let tomados = true;
+  let { data: pendientes, error } = await sb.rpc("tomar_avisos", { limite: 200 });
+  if (error) {
+    tomados = false;
+    ({ data: pendientes, error } = await sb
+      .from("notificaciones").select("*")
+      .is("enviada_en", null).lte("enviar_en", new Date().toISOString())
+      .order("enviar_en").limit(200));
+  }
   if (error) return Response.json({ error: error.message }, { status: 500 });
 
   let enviadas = 0, sinDispositivo = 0;
-  for (const n of pendientes ?? []) {
+  // Todos en paralelo para que lleguen en segundos aunque sean varios
+  await Promise.all((pendientes ?? []).map(async (n: Record<string, string | null>) => {
     const { data: subs } = await sb.from("push_suscripciones").select("*").eq("usuario_id", n.usuario_id);
     if (!subs?.length) sinDispositivo++;
     let fallo: string | null = null;
     const payload = JSON.stringify({
-      title: n.titulo, body: n.cuerpo,
+      title: n.titulo, body: n.cuerpo, tipo: n.tipo,
       url: n.tarea_id ? `${APP_URL}#t/${n.tarea_id}` : APP_URL,
       tag: n.tarea_id ?? n.id,
     });
     for (const s of subs ?? []) {
       try {
-        await webpush.sendNotification({ endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } }, payload, { TTL: 3600 });
+        // urgency "high": Android lo entrega de inmediato aunque el teléfono esté en reposo.
+        // TTL 24 h: si el teléfono está sin señal, le llega al reconectarse.
+        await webpush.sendNotification({ endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } }, payload,
+          { TTL: 86400, urgency: "high" });
         enviadas++;
       } catch (e) {
         const code = (e as { statusCode?: number }).statusCode;
@@ -76,8 +88,9 @@ async function enviarAvisos() {
         else fallo = String((e as { body?: string }).body ?? (e as Error).message).slice(0, 300);
       }
     }
-    await sb.from("notificaciones").update({ enviada_en: new Date().toISOString(), error: fallo }).eq("id", n.id);
-  }
+    if (!tomados) await sb.from("notificaciones").update({ enviada_en: new Date().toISOString(), error: fallo }).eq("id", n.id);
+    else if (fallo) await sb.from("notificaciones").update({ error: fallo }).eq("id", n.id);
+  }));
   await sb.from("notificaciones").delete().lt("enviada_en", new Date(Date.now() - 30 * 864e5).toISOString());
   return Response.json({ procesadas: pendientes?.length ?? 0, enviadas, sinDispositivo });
 }
