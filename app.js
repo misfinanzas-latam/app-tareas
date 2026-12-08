@@ -23,19 +23,47 @@ const REP_ANTIGUA = { quincenal: ["semanal", 2], trimestral: ["mensual", 3], sem
 const normRep = (rep, cada = 1) => REP_ANTIGUA[rep] ? { repetir: REP_ANTIGUA[rep][0], cada: REP_ANTIGUA[rep][1] * (Math.max(1, +cada || 1)) }
   : { repetir: rep || "no", cada: Math.max(1, +cada || 1) };
 const fechaCompleta = (iso) => fecha(iso).toLocaleDateString("es", { day: "numeric", month: "short", year: "numeric" });
-// «Cada cuánto» = número + unidad. Con 1 se lee en singular («cada día»); con más, en plural («cada 3 días»)
-const optsUnidad = (sel, n) => `<option value="no" ${sel === "no" ? "selected" : ""}>No se repite</option>` + Object.entries(UNIDAD_REP).map(([k, [uno, varios]]) =>
-  `<option value="${k}" ${k === sel ? "selected" : ""}>${+n > 1 ? varios : uno}${k === "habil" ? " (lun a vie)" : ""}</option>`).join("");
+// «Cada cuánto» = número + unidad. Con 1 se lee en singular («cada día»); con más, en plural («cada 3 días»).
+// Los días hábiles ya no son una unidad aparte: se eligen con «Días que cuentan» (L M M J V S D)
+const UNIDADES_UI = ["diaria", "semanal", "mensual", "anual"];
+const optsUnidad = (sel, n) => `<option value="no" ${sel === "no" ? "selected" : ""}>No se repite</option>` + UNIDADES_UI.map((k) =>
+  `<option value="${k}" ${k === sel ? "selected" : ""}>${UNIDAD_REP[k][+n > 1 ? 1 : 0]}</option>`).join("");
+// Días de la semana: 1 = lunes … 7 = domingo (como en la base de datos)
+const LETRAS_DIA = ["L", "M", "M", "J", "V", "S", "D"], NOMBRES_DIA = ["lun", "mar", "mié", "jue", "vie", "sáb", "dom"];
+const diaSemana = (iso) => ((fecha(iso).getDay() + 6) % 7) + 1;
+const normDias = (d) => { const s = [...new Set(String(d || "").replace(/[^1-7]/g, ""))].sort().join(""); return s && s !== "1234567" ? s : null; };
+const textoDias = (d) => { d = normDias(d); return !d ? "" : d === "12345" ? "lun a vie" : d === "123456" ? "lun a sáb" : [...d].map((x) => NOMBRES_DIA[x - 1]).join(", "); };
+// Feriados del equipo (los carga cargarTodo)
+let feriadosSet = new Set();
+const indexarFeriados = () => (feriadosSet = new Set((E.feriados || []).map((f) => f.fecha)));
+const diaCuenta = (iso, dias, sinFeriados) => (!dias || dias.includes(String(diaSemana(iso)))) && !(sinFeriados && feriadosSet.has(iso));
+// Siguiente vez (igual que la base de datos): en días cuenta solo los días que cuentan; en semanas, meses
+// y años usa la fecha normal y, si cae en un día que no cuenta o en feriado, pasa al siguiente que sí.
+function siguienteRep(actual, nominal, rep, cada = 1, dias = null, sinFeriados = true) {
+  const { repetir, cada: n } = normRep(rep, cada);
+  const dd = repetir === "habil" ? normDias(dias) || "12345" : normDias(dias);
+  if (repetir === "diaria" || repetir === "habil") {
+    let d = actual, i = 0, g = 0;
+    while (i < n && g++ < 3700) { d = sumarDias(d, 1); if (diaCuenta(d, dd, sinFeriados)) i++; }
+    return { proxima: d, nominal: null };
+  }
+  const nom = siguienteFecha(nominal || actual, repetir, n);
+  let d = nom, g = 0;
+  while (!diaCuenta(d, dd, sinFeriados) && g++ < 400) d = sumarDias(d, 1);
+  return { proxima: d, nominal: d === nom ? null : nom };
+}
 // Cuántas veces cae la repetición entre «desde» y «hasta» (ambas incluidas) y cuál es la última fecha
-function serieRep(desde, rep, cada, hasta) {
-  let n = 1, d = desde, ultima = desde;
-  while (n < 1000) { d = siguienteFecha(d, rep, cada); if (d > hasta) break; ultima = d; n++; }
+function serieRep(desde, rep, cada, hasta, dias = null, sinFeriados = true) {
+  let n = 1, d = desde, nom = null, ultima = desde;
+  while (n < 1000) { const s = siguienteRep(d, nom, rep, cada, dias, sinFeriados); d = s.proxima; nom = s.nominal; if (d > hasta) break; ultima = d; n++; }
   return { n, ultima };
 }
 function textoRepeticion(t, conFin = true) {
   if (!t?.repetir || t.repetir === "no") return "No se repite";
   const { repetir, cada } = normRep(t.repetir, t.repetir_cada);
-  let x = cada === 1 ? REPETIR[repetir] : `Cada ${cada} ${UNIDAD_REP[repetir]?.[1] || ""}`;
+  let x = repetir === "habil" ? (cada === 1 ? "De lunes a viernes" : `Cada ${cada} días hábiles`)
+    : cada === 1 ? REPETIR[repetir] : `Cada ${cada} ${UNIDAD_REP[repetir]?.[1] || ""}`;
+  if (repetir !== "habil" && textoDias(t.repetir_dias)) x += ` (${textoDias(t.repetir_dias)})`;
   if (conFin && t.repetir_hasta) x += ` hasta el ${fechaCompleta(t.repetir_hasta)}`;
   if (conFin && t.repetir_veces) x += t.repetir_veces === 1 ? " · última vez" : ` · quedan ${t.repetir_veces} veces`;
   return x;
@@ -146,6 +174,7 @@ aplicarApariencia();
 const E = {
   yo: null, perfiles: [], proyectos: [], tareas: [], miembros: [], secciones: [],
   etiquetas: [], tareaEtiquetas: [], coasig: [], filtros: [], plantillas: [], recordatorios: [],
+  feriados: [], conteos: [], enLinea: new Map(),
   vista: "hoy", proyectoId: null, pestañaProy: "lista", verTerminados: false,
   persona: "yo", personaProy: "todos",
   calModo: "mes", personaCal: "todos", calRangos: true, calMes: hoy().slice(0, 7), calDia: hoy(), calSemana: lunesDe(hoy()),
@@ -272,6 +301,7 @@ async function entrar(sesion) {
   $("#app").classList.remove("oculto");
   leerRuta();
   suscribirCambios();
+  iniciarPresencia();
   revisarAvisos();
   vaciarCola();
   enviarBorradosPend();
@@ -284,7 +314,7 @@ const dispositivoCorto = () => { const u = navigator.userAgent;
     + (matchMedia("(display-mode: standalone)").matches || navigator.standalone === true ? " · app instalada" : " · navegador"); };
 let usoRegistrado = 0;
 async function registrarUso() {
-  if (!E.yo || Date.now() - usoRegistrado < 30 * 60000) return;
+  if (!E.yo || Date.now() - usoRegistrado < 110000) return;  // como mucho cada ~2 minutos
   usoRegistrado = Date.now();
   try { await sb.rpc("registrar_uso", { version_: VERSION_APP, dispositivo_: dispositivoCorto() }); } catch { /* base sin v3.11 */ }
 }
@@ -306,17 +336,26 @@ async function cargarTodo() {
     sb.from("recordatorios").select("*").limit(5000),
     sb.from("tarea_asignados").select("tarea_id,usuario_id").limit(10000),
   ];
+  // Feriados y conteo de comentarios/adjuntos: si la base aún no los tiene, la app sigue igual
+  const extras = Promise.all([
+    sb.from("feriados").select("fecha,nombre").order("fecha"),
+    sb.from("conteo_comentarios").select("tarea_id,comentarios,adjuntos").limit(20000),
+  ]).catch(() => [{}, {}]);
   const r = await Promise.all(consultas);
   const err = r.find((x) => x.error)?.error;
   if (err && esErrorRed(err)) {
     const c = leerCacheDatos();
-    if (c) { CLAVES_DATOS.forEach((k) => (E[k] = c[k] || [])); }
+    if (c) { CLAVES_DATOS.forEach((k) => (E[k] = c[k] || [])); indexarFeriados(); indexarConteos(); }
     marcarOffline(true);
     document.body.classList.toggle("es-admin", esAdmin()); document.body.classList.toggle("es-invitado", esInvitado());
     return;
   }
   if (err) aviso("Error al cargar: " + errorTexto(err), true);
   [E.perfiles, E.proyectos, E.tareas, E.miembros, E.secciones, E.etiquetas, E.tareaEtiquetas, E.filtros, E.plantillas, E.recordatorios, E.coasig] = r.map((x) => x.data || []);
+  const [fe, co] = await extras;
+  if (fe?.data && !fe.error) E.feriados = fe.data;
+  if (co?.data && !co.error) E.conteos = co.data;
+  indexarFeriados(); indexarConteos();
   // Cambios hechos sin conexión que aún no se envían: se ven aplicados
   leerCola().forEach((op) => { if (op.tabla !== "tareas") return;
     if (op.tipo === "update") op.ids.forEach((id) => { const t = E.tareas.find((x) => x.id === id); if (t) Object.assign(t, op.datos); });
@@ -331,6 +370,7 @@ async function cargarTodo() {
 // Recargas sin amontonarse: si llega otra mientras una está en curso, se hace una sola más al terminar
 let cargaEnCurso = null, cargaOtraVez = false;
 const recargar = async () => {
+  if (!E.yo) return;  // sesión cerrada o vencida: no hay nada que recargar
   if (cargaEnCurso) { cargaOtraVez = true; return cargaEnCurso; }
   cargaEnCurso = (async () => { try { await cargarTodo(); render(); } finally { cargaEnCurso = null; } })();
   await cargaEnCurso;
@@ -338,7 +378,14 @@ const recargar = async () => {
 };
 
 // ---------- Modo sin conexión: datos guardados + cola de cambios ----------
-const CLAVES_DATOS = ["perfiles", "proyectos", "tareas", "miembros", "secciones", "etiquetas", "tareaEtiquetas", "filtros", "plantillas", "recordatorios", "coasig"];
+const CLAVES_DATOS = ["perfiles", "proyectos", "tareas", "miembros", "secciones", "etiquetas", "tareaEtiquetas", "filtros", "plantillas", "recordatorios", "coasig", "feriados", "conteos"];
+// Comentarios y adjuntos por tarea (para marcarlos en las listas)
+let conteosMap = new Map();
+const indexarConteos = () => (conteosMap = new Map((E.conteos || []).map((x) => [x.tarea_id, x])));
+let recargaConteos;
+const refrescarConteos = () => { clearTimeout(recargaConteos); recargaConteos = setTimeout(async () => {
+  const { data, error } = await sb.from("conteo_comentarios").select("tarea_id,comentarios,adjuntos").limit(20000);
+  if (!error && data) { E.conteos = data; indexarConteos(); render(); } }, 800); };
 const esErrorRed = (err) => !navigator.onLine || /Failed to fetch|NetworkError|Load failed|network|fetch/i.test(err?.message || String(err || ""));
 function guardarCacheDatos() {
   try { const d = { yo: E.yo, t: Date.now() }; CLAVES_DATOS.forEach((k) => (d[k] = E[k])); localStorage.setItem("cache-datos", JSON.stringify(d)); } catch {}
@@ -385,8 +432,12 @@ function suscribirCambios() {
   for (const tabla of ["sugerencias", "integraciones"])
     canal.on("postgres_changes", { event: "*", schema: "public", table: tabla }, () => {
       clearTimeout(recargaPosibles); recargaPosibles = setTimeout(() => cargarIntegraciones().then(render), 600); });
-  // Comentario nuevo o borrado: se actualizan las cajas abiertas de ese hilo (página y ventana)
+  // Feriados (cambian las repeticiones) y lecturas (página de seguimiento del admin)
+  canal.on("postgres_changes", { event: "*", schema: "public", table: "feriados" }, () => recargarFeriados().then(() => render()));
+  canal.on("postgres_changes", { event: "*", schema: "public", table: "lecturas" }, () => E.recargarLecturas?.());
+  // Comentario nuevo o borrado: se actualizan las cajas abiertas de ese hilo (página y ventana) y los conteos 💬 📎
   canal.on("postgres_changes", { event: "*", schema: "public", table: "comentarios" }, (p) => {
+    refrescarConteos();
     const c = p.new?.id ? p.new : p.old; if (!c) return;
     for (const l of $$(".lista-comentarios")) {
       const r = l.hilo; if (!r) continue;
@@ -424,7 +475,7 @@ function avanceProyecto(pid) {
 // =====================================================================
 //  NAVEGACIÓN (#hash)
 // =====================================================================
-const VISTAS = ["inicio", "calendario", "completadas", "proyectos", "equipo", "actividad", "buscar", "posibles"];
+const VISTAS = ["inicio", "calendario", "completadas", "proyectos", "equipo", "actividad", "buscar", "posibles", "seguimiento"];
 // Rutas antiguas → Inicio con su lista
 const ALIAS = { panel: "hoy", hoy: "hoy", proximo: "semana", todas: "todas", programadas: "todas", filtros: "hoy" };
 function leerRuta() {
@@ -504,7 +555,7 @@ function modalMantenimiento() {
   // Cada actividad: «Cada [n] [días/semanas/meses/años]» (en mantenimiento siempre se repite)
   const unidades = (rep, n) => optsUnidad(rep, n).replace(/<option value="no"[^>]*>[^<]*<\/option>/, "");
   const st = { resp: E.yo.id, filas: [] };
-  const resFechas = () => `Comienza ${f.inicio.value ? (f.inicio.value === hoy() ? "hoy" : "el " + fechaCorta(f.inicio.value)) : "hoy"} · ${f.hasta.value ? "termina el " + fechaCorta(f.hasta.value) : "sin fecha de fin"}`;
+  const resFechas = () => `Comienza ${f.inicio.value ? (f.inicio.value === hoy() ? "hoy" : "el " + fechaCorta(f.inicio.value)) : "hoy"}${textoDias(f.dias.value) ? " · " + textoDias(f.dias.value) : ""} · ${f.hasta.value ? "termina el " + fechaCorta(f.hasta.value) : "sin fecha de fin"}`;
   const resQuien = () => `${esc(st.resp === E.yo.id ? "Yo" : perfil(st.resp)?.nombre.split(" ")[0] || "—")} · ${esc(proyecto(f.proyecto_id.value)?.nombre || "Sin proyecto")}`;
   abrirModal(cabezaModal("🛠 Plan de mantenimiento", "Crea actividades que se repiten solas") + `
     <form id="form-mtto" class="modal-cuerpo" autocomplete="off" novalidate>
@@ -518,6 +569,11 @@ function modalMantenimiento() {
         <p class="ayuda">Cada actividad se repite sola: al marcarla como hecha, aparece la siguiente.</p>`, { abierta: true, resumen: "Ninguna" })}
       ${seccionD("fechas", "📅 Comienza y termina", `<div class="props">
           ${propF("Comienza", `<input type="date" name="inicio" class="fecha-chica" value="${hoy()}" aria-label="Cuándo comienza" /><small class="ayuda">La primera vez de todas las actividades.</small>`)}
+          ${propF("Días que cuentan", `<div class="dias-sem" role="group" aria-label="Días que cuentan">${LETRAS_DIA.map((l, i) => `<button type="button" class="dia-chip activo" data-dia="${i + 1}" title="${NOMBRES_DIA[i]}">${l}</button>`).join("")}</div>
+            <div class="dias-atajos"><button type="button" class="pill chico" data-dias="1234567">Todos</button><button type="button" class="pill chico" data-dias="12345">Lun a vie</button><button type="button" class="pill chico" data-dias="123456">Lun a sáb</button></div>
+            <input type="hidden" name="dias" value="1234567" />
+            <label class="check-inline"><input type="checkbox" name="feriados" checked /> Saltar feriados del equipo</label>
+            <small class="ayuda">Si una actividad cae en un día sin marcar o en feriado, pasa al siguiente día marcado.</small>`)}
           ${propF("Termina", `<div class="campo-limpiar"><input type="date" name="hasta" class="fecha-chica" aria-label="Cuándo termina" />${btnLimpiar("hasta", "Sin fecha de finalización")}</div>
             <small class="ayuda">En blanco = sin fecha de finalización. Si pones una fecha, el plan termina ese día.</small>`)}
         </div>`, { resumen: "Comienza hoy · sin fecha de fin" })}
@@ -566,6 +622,13 @@ function modalMantenimiento() {
   f.lugar.addEventListener("input", resLugar);
   f.inicio.addEventListener("change", () => resumenSec("fechas", resFechas()));
   f.hasta.addEventListener("change", () => resumenSec("fechas", resFechas()));
+  f.addEventListener("click", (e) => {  // días que cuentan
+    const b = e.target.closest(".dia-chip"), a = e.target.closest("[data-dias]"); if (!b && !a) return;
+    let v = a ? a.dataset.dias : f.dias.value.includes(b.dataset.dia) ? f.dias.value.replace(b.dataset.dia, "") : [...f.dias.value + b.dataset.dia].sort().join("");
+    f.dias.value = v;
+    $$(".dia-chip", f).forEach((x) => x.classList.toggle("activo", v.includes(x.dataset.dia)));
+    resumenSec("fechas", resFechas());
+  });
   f.addEventListener("submit", async (e) => {
     e.preventDefault();
     const lugar = f.lugar.value.trim().replace(/[·\s]+$/, ""), filas = st.filas.filter((r) => r[0].trim());
@@ -574,11 +637,13 @@ function modalMantenimiento() {
     if (!filas.length) { abrirSeccion("actividades"); return aviso("Agrega al menos una actividad", true); }
     const inicio = f.inicio.value || hoy(), hasta = f.hasta.value || null;
     if (hasta && hasta < inicio) { f.hasta.classList.add("campo-error"); abrirSeccion("fechas", f.hasta); return aviso("«Termina» no puede ser antes de «Comienza».", true); }
+    if (!f.dias.value) { abrirSeccion("fechas"); return aviso("Marca al menos un día en «Días que cuentan».", true); }
     if (!confirmarFechaLejana(f, inicio)) return;
     const btn = f.querySelector(".primario"); btn.disabled = true; btn.textContent = "Programando…";
     try {
       const filasIns = filas.map(([t, r]) => { const [rep, n] = clave(r).split(":");
         return { titulo: `${t.trim()} — ${lugar}`, descripcion: `Plan de mantenimiento: ${lugar}`, fecha_limite: inicio, repetir_hasta: hasta,
+          repetir_dias: normDias(f.dias.value), repetir_feriados: f.feriados.checked,
           repetir: rep, repetir_cada: +n || 1, prioridad: 3, proyecto_id: f.proyecto_id.value || null, creado_por: E.yo.id, asignado_a: st.resp }; });
       const { error } = await sb.from("tareas").insert(filasIns);
       if (error) throw error;
@@ -736,7 +801,7 @@ function render() {
     personas.filter((p) => p.id !== E.yo.id).map((p) => `<option value="${p.id}">${esc(p.nombre)}</option>`).join("");
   fp.value = filtro();
   if (!fp.value) fp.value = "todos";
-  fp.classList.toggle("oculto", ["equipo", "proyectos", "actividad", "buscar", "completadas", "posibles"].includes(E.vista) || (!esAdmin() && !enProy && E.vista !== "calendario"));
+  fp.classList.toggle("oculto", ["equipo", "proyectos", "actividad", "buscar", "completadas", "posibles", "seguimiento"].includes(E.vista) || (!esAdmin() && !enProy && E.vista !== "calendario"));
   document.body.classList.toggle("ancho", ["calendario", "proyecto", "proyectos"].includes(E.vista));
   $("#rapida").classList.remove("oculto");
   if (E.vista !== "buscar" && $("#rapida-texto").value && document.activeElement !== $("#rapida-texto")) { $("#rapida-texto").value = ""; E.busqueda = ""; $("#rapida-limpiar").classList.add("oculto"); }
@@ -754,7 +819,7 @@ function render() {
   $("#c-posibles").textContent = posiblesNuevas().length || "";
 
   const vistas = { inicio: vistaInicio, calendario: vistaCalendario, completadas: vistaCompletadas, proyectos: vistaProyectos,
-    proyecto: vistaProyecto, equipo: vistaEquipo, actividad: vistaActividad, buscar: vistaBuscar, posibles: vistaPosibles };
+    proyecto: vistaProyecto, equipo: vistaEquipo, actividad: vistaActividad, buscar: vistaBuscar, posibles: vistaPosibles, seguimiento: vistaSeguimiento };
   (vistas[E.vista] || vistaInicio)();
 }
 
@@ -764,6 +829,12 @@ const vacio = (emoji, texto) => `<div class="vacio"><div class="grande">${emoji}
 const barra = (pct, color = "var(--g2)") => `<div class="progreso"><div style="width:${pct}%;background:${esc(color)}"></div></div>`;
 const chipEtq = (x) => `<span class="etq" style="--c:${esc(x.color)}">@${esc(x.nombre)}</span>`;
 
+// Color de la tarea según cómo va: en proceso (azul), atrasada (rojo), terminada (verde)
+const claseEstado = (t) => hecha(t) ? "est-hecha" : t.fecha_limite && t.fecha_limite < hoy() ? "est-atrasada" : t.estado === "en_progreso" ? "est-proceso" : "";
+// Comentarios y adjuntos de la tarea, bien visibles
+const marcasCom = (t) => { const c = conteosMap.get(t.id); if (!c) return [];
+  return [c.comentarios && `<span class="m-com" title="${c.comentarios} ${c.comentarios === 1 ? "comentario" : "comentarios"}">💬 ${c.comentarios}</span>`,
+    c.adjuntos && `<span class="m-adj" title="${c.adjuntos} ${c.adjuntos === 1 ? "archivo o foto" : "archivos o fotos"}">📎 ${c.adjuntos}</span>`].filter(Boolean); };
 // Fila de tarea simplificada: fecha, proyecto, avance de subtareas y etiquetas. Las personas se ven en las fotos/avatares.
 function metaTarea(t, { sinProyecto = false, padre = true } = {}) {
   const p = proyecto(t.proyecto_id), h = hoy();
@@ -775,7 +846,9 @@ function metaTarea(t, { sinProyecto = false, padre = true } = {}) {
   if (t.fecha_inicio && t.fecha_inicio > h && !hecha(t)) meta.push(`<span>desde ${fechaCorta(t.fecha_inicio)}</span>`);
   const subs = subtareasDe(t.id);
   if (subs.length) meta.push(`<span>☑ ${subs.filter(hecha).length}/${subs.length}</span>`);
-  if (t.estado === "en_progreso") meta.push(`<span class="etiqueta-estado">En progreso</span>`);
+  if (!hecha(t) && t.fecha_limite && t.fecha_limite < h) { const n = difDias(t.fecha_limite, h); meta.push(`<span class="etiqueta-estado atrasada">Atrasada ${n} ${n === 1 ? "día" : "días"}</span>`); }
+  if (t.estado === "en_progreso" && !hecha(t)) meta.push(`<span class="etiqueta-estado en-proceso">En proceso</span>`);
+  meta.push(...marcasCom(t));
   if (padre && t.parent_id && tarea(t.parent_id)) meta.push(`<span>↳ ${esc(tarea(t.parent_id).titulo)}</span>`);
   if (p && !sinProyecto) meta.push(`<span class="m-proy"><span class="punto" style="background:${esc(p.color)};margin-left:0"></span>${esc(p.nombre)}</span>`);
   return meta;
@@ -783,7 +856,7 @@ function metaTarea(t, { sinProyecto = false, padre = true } = {}) {
 function filaTarea(t, opc = {}) {
   const meta = metaTarea(t, opc);
   const puedeMarcar = puedeEditar(t);
-  return `<div class="tarea ${hecha(t) ? "completa" : ""} ${opc.sub ? "sub" : ""}" data-id="${t.id}">
+  return `<div class="tarea ${hecha(t) ? "completa" : ""} ${opc.sub ? "sub" : ""} ${claseEstado(t)}" data-id="${t.id}">
     <button class="check p${t.prioridad} ${hecha(t) ? "hecho" : ""}" ${puedeMarcar ? `data-check="${t.id}"` : "disabled"} title="${hecha(t) ? "Reabrir" : "Completar"}">✓</button>
     <div class="tarea-cuerpo"><div class="tarea-titulo">${esc(t.titulo)}</div>${meta.length ? `<div class="tarea-meta">${meta.join("")}</div>` : ""}</div>
     ${avatares(t)}
@@ -1176,16 +1249,17 @@ function repeticiones(lista, desde, hasta) {
   const out = [];
   for (const t of lista) {
     if (hecha(t) || !t.repetir || t.repetir === "no" || !t.fecha_limite) continue;
-    let d = t.fecha_limite, quedan = t.repetir_veces ? t.repetir_veces - 1 : 400;
+    let d = t.fecha_limite, nom = t.repetir_base || null, quedan = t.repetir_veces ? t.repetir_veces - 1 : 400;
     for (let k = 0; k < 400 && quedan > 0; k++, quedan--) {
-      d = siguienteFecha(d, t.repetir, t.repetir_cada);
-      if (d > hasta || (t.repetir_hasta && d > t.repetir_hasta)) break;
+      const s = siguienteRep(d, nom, t.repetir, t.repetir_cada, t.repetir_dias, t.repetir_feriados !== false);
+      d = s.proxima; nom = s.nominal;
+      if (!d || d > hasta || (t.repetir_hasta && d > t.repetir_hasta)) break;
       if (d >= desde) out.push({ ...t, fecha_limite: d, fecha_inicio: null, _rep: true });
     }
   }
   return out;
 }
-const chipCal = (t, color, conHora = true) => `<span class="chip ${hecha(t) ? "hecha" : ""} ${t._rep ? "proyectada" : ""}" data-id="${t.id}" style="--c:${color(t)}"
+const chipCal = (t, color, conHora = true) => `<span class="chip ${hecha(t) ? "hecha" : ""} ${t._rep ? "proyectada" : claseEstado(t)}" data-id="${t.id}" style="--c:${color(t)}"
   title="${t._rep ? "Repetición programada" : ""}">${t._rep ? "🔁 " : ""}${conHora && t.hora ? horaCorta(t.hora) + " " : ""}${!t.fecha_limite ? "⏳ " : ""}${esc(t.titulo)}</span>`;
 // Proyectos y fases como franjas de varios días, filtradas por persona
 function rangosCal() {
@@ -1550,9 +1624,9 @@ function tarjetaTablero(t) {
   const h = hoy(), subs = subtareasDe(t.id);
   const puedeMarcar = puedeEditar(t);
   const fechaTxt = t.fecha_limite ? `<span class="${t.fecha_limite < h ? "rojo-t" : t.fecha_limite === h ? "hoy" : ""}">📅 ${formatoFecha(t.fecha_limite)}${t.hora ? " " + horaCorta(t.hora) : ""}</span>` : "";
-  return `<div class="tarjeta-t" draggable="${esAdmin() || t.creado_por === E.yo.id || esEncargado(t.proyecto_id)}" data-id="${t.id}">
+  return `<div class="tarjeta-t ${claseEstado(t)}" draggable="${esAdmin() || t.creado_por === E.yo.id || esEncargado(t.proyecto_id)}" data-id="${t.id}">
     <div class="tt-cab"><button class="check p${t.prioridad}" ${puedeMarcar ? `data-check="${t.id}"` : "disabled"}>✓</button><div class="tarea-titulo">${esc(t.titulo)}</div></div>
-    <div class="tarea-meta">${etiquetasDe(t.id).map(chipEtq).join("")}${t.estado === "en_progreso" ? `<span class="etiqueta-estado">En progreso</span>` : ""}</div>
+    <div class="tarea-meta">${etiquetasDe(t.id).map(chipEtq).join("")}${t.estado === "en_progreso" && !hecha(t) ? `<span class="etiqueta-estado en-proceso">En proceso</span>` : ""}${marcasCom(t).join("")}</div>
     <div class="tt-pie"><span class="tarea-meta" style="margin:0">${fechaTxt}${subs.length ? `<span>☑ ${subs.filter(hecha).length}/${subs.length}</span>` : ""}</span>${avatares(t, 2)}</div>
   </div>`;
 }
@@ -1865,9 +1939,10 @@ async function vistaEquipo() {
   const est = E.estadoEquipo || {};
   // Avisos activos y versión de la app de cada persona (el admin ve a todos; cada uno, lo suyo)
   const lineaEstado = (p) => {
-    const x = est[p.id]; if (!x) return "";
+    const x = est[p.id], vivo = E.enLinea.has(p.id);
+    if (!x) return vivo ? `<small class="estado-app"><span class="ok-t">🟢 En línea ahora</span></small>` : "";
     const vieja = x.version && x.version.localeCompare(VERSION_APP, undefined, { numeric: true }) < 0;
-    return `<small class="estado-app">${x.avisos ? `<span class="ok-t">🔔 Avisos activos${x.avisos > 1 ? ` en ${x.avisos} dispositivos` : ""}</span>` : `<span class="rojo-t">🔕 Sin avisos</span>`}
+    return `<small class="estado-app">${vivo ? `<span class="ok-t">🟢 En línea</span> · ` : ""}${x.avisos ? `<span class="ok-t">🔔 Avisos activos${x.avisos > 1 ? ` en ${x.avisos} dispositivos` : ""}</span>` : `<span class="rojo-t">🔕 Sin avisos</span>`}
       · ${x.version ? `<span class="${vieja ? "rojo-t" : ""}">📱 v${esc(x.version)}${vieja ? " (desactualizada)" : ""}</span>${x.dispositivo ? ` · ${esc(x.dispositivo)}` : ""} · ${fechaHora(x.visto)}`
         : `<span class="suave">no ha abierto la versión nueva</span>`}</small>`;
   };
@@ -1895,12 +1970,16 @@ async function vistaEquipo() {
     }).join("");
     $("#lista-equipo").innerHTML = filas;
   };
-  contenido(`<a class="btn actividad-link" href="#actividad">🕑 Ver actividad reciente del equipo ›</a>
+  contenido(`<div class="acciones-equipo"><a class="btn actividad-link" href="#actividad">🕑 Ver actividad reciente del equipo ›</a>
+      ${adm ? `<a class="btn actividad-link" href="#seguimiento">👁 Conexiones y lectura de tareas ›</a>` : ""}
+      <button type="button" class="btn actividad-link" id="btn-feriados">📅 Feriados y días no laborables ›</button></div>
     <div id="resumen-equipo"></div>
     ${adm ? `<p class="ayuda">Toca a una persona para cambiar su rol, sus proyectos, su foto o su contraseña.</p>` : ""}
     <section class="grupo" id="lista-equipo"></section>
     ${adm ? `<details class="grupo"><summary><strong>💾 Respaldos automáticos</strong> <span class="subt">uno por día, se guardan 30</span></summary><div id="lista-respaldos"><div class="spinner chico"></div></div></details>` : ""}`);
   pintar(); pintarResumen();
+  $("#btn-feriados").onclick = modalFeriados;
+  E.repintarEquipo = () => { if (E.vista === "equipo" && $("#lista-equipo")) pintar(); };
   sb.rpc("estado_equipo").then(({ data, error }) => {
     if (error || !data) return;  // base sin v3.11
     data.forEach((x) => (est[x.usuario_id] = x)); E.estadoEquipo = est;
@@ -1916,6 +1995,171 @@ async function vistaEquipo() {
     `<div class="fila-filtro"><span>💾</span><a data-respaldo="${esc(f.name)}">${esc(f.name)}</a><small class="suave">${fmtTam(f.metadata?.size)}</small></div>`).join("") ||
     `<p class="suave">El primer respaldo se crea esta madrugada (3:00 a. m.).</p>`;
 }
+// ---------- Feriados del equipo: las repeticiones con «Saltar feriados» pasan al siguiente día que cuenta ----------
+// Domingo de Pascua (cálculo gregoriano) para ubicar la Semana Santa de cualquier año
+function pascua(y) {
+  const a = y % 19, b = Math.floor(y / 100), c = y % 100, d = Math.floor(b / 4), e = b % 4, f = Math.floor((b + 8) / 25), g = Math.floor((b - f + 1) / 3);
+  const h = (19 * a + b - d - g + 15) % 30, i = Math.floor(c / 4), k = c % 4, l = (32 + 2 * e + 2 * i - h - k) % 7, m = Math.floor((a + 11 * h + 22 * l) / 451);
+  const mes = Math.floor((h + l - 7 * m + 114) / 31), dia = ((h + l - 7 * m + 114) % 31) + 1;
+  return `${y}-${pad(mes)}-${pad(dia)}`;
+}
+// Asuetos del Código de Trabajo de El Salvador (art. 190). El 3 y 5 de agosto aplican solo en San Salvador.
+function feriadosSV(y, agostoCapital = false) {
+  const p = pascua(y);
+  const f = [[`${y}-01-01`, "Año Nuevo"], [sumarDias(p, -3), "Jueves Santo"], [sumarDias(p, -2), "Viernes Santo"], [sumarDias(p, -1), "Sábado Santo"],
+    [`${y}-05-01`, "Día del Trabajo"], [`${y}-05-10`, "Día de la Madre"], [`${y}-06-17`, "Día del Padre"], [`${y}-08-06`, "Fiestas agostinas"],
+    [`${y}-09-15`, "Día de la Independencia"], [`${y}-11-02`, "Día de los Difuntos"], [`${y}-12-25`, "Navidad"]];
+  if (agostoCapital) f.push([`${y}-08-03`, "Fiestas agostinas (San Salvador)"], [`${y}-08-05`, "Fiestas agostinas (San Salvador)"]);
+  return f.sort((a, b) => a[0].localeCompare(b[0]));
+}
+async function recargarFeriados() {
+  const { data, error } = await sb.from("feriados").select("fecha,nombre").order("fecha");
+  if (!error && data) { E.feriados = data; indexarFeriados(); }
+  return !error;
+}
+function modalFeriados() {
+  const adm = esAdmin(), anio = new Date().getFullYear();
+  const proximos = () => (E.feriados || []).filter((x) => x.fecha >= hoy());
+  const lista = () => {
+    const h = hoy(), ls = (E.feriados || []).filter((x) => x.fecha >= sumarDias(h, -31));
+    return ls.map((x) => `<div class="fila-feriado ${x.fecha < h ? "pasado" : ""}"><span class="ff-fecha">${esc(mayus(fecha(x.fecha).toLocaleDateString("es", { weekday: "short", day: "numeric", month: "short", year: "numeric" })))}</span>
+      <span class="ff-nombre">${esc(x.nombre || "Día no laborable")}</span>${adm ? `<button type="button" class="btn-icono" data-quitar-feriado="${x.fecha}" title="Quitar" aria-label="Quitar">🗑</button>` : ""}</div>`).join("")
+      || `<p class="ayuda">Aún no hay feriados registrados.${adm ? " Agrégalos abajo." : " Los registra el administrador."}</p>`;
+  };
+  const resLista = () => { const n = proximos().length; return n ? `${n} ${n === 1 ? "próximo" : "próximos"}` : "Ninguno"; };
+  abrirModal(cabezaModal("📅 Feriados y días no laborables", "Las repeticiones con «Saltar feriados» pasan al siguiente día que cuenta") + `
+    <div class="modal-cuerpo"><div class="submenus">
+      ${seccionD("lista", "📅 Feriados registrados", `<div id="lista-feriados">${lista()}</div>`, { abierta: true, resumen: resLista() })}
+      ${adm ? seccionD("agregar", "➕ Agregar un día", `<form id="form-feriado" class="form-col" autocomplete="off" novalidate>
+          <div class="fila"><label>Fecha<input type="date" name="fecha" /></label><label>Nombre<input name="nombre" placeholder="Ej.: Inventario anual" /></label></div>
+          <button class="btn primario">Agregar</button></form>`, { resumen: "Un día de la empresa" }) : ""}
+      ${adm ? seccionD("sv", "🇸🇻 Feriados de El Salvador", `<p class="ayuda">Código de Trabajo, art. 190: 1 de enero; Jueves, Viernes y Sábado Santo; 1 y 10 de mayo; 17 de junio; 6 de agosto; 15 de septiembre; 2 de noviembre y 25 de diciembre.</p>
+          <div class="fila-agregar"><select id="sv-anio" aria-label="Año">${[anio, anio + 1].map((y) => `<option value="${y}" ${y === anio + (new Date().getMonth() >= 10 ? 1 : 0) ? "selected" : ""}>${y}</option>`).join("")}</select>
+            <button type="button" class="btn primario chico" id="sv-cargar">Agregar los del año</button></div>
+          <label class="check-inline"><input type="checkbox" id="sv-agosto" /> Incluir 3 y 5 de agosto (solo aplican en San Salvador)</label>
+          <p class="ayuda" id="sv-vista"></p>`, { resumen: "Agregar los oficiales" }) : ""}
+    </div></div>`);
+  const repintar = () => { $("#lista-feriados").innerHTML = lista(); resumenSec("lista", resLista()); };
+  const vistaSV = () => { const y = +$("#sv-anio").value; const p = pascua(y); $("#sv-vista").textContent = `Semana Santa ${y}: ${fechaCorta(sumarDias(p, -3))} al ${fechaCorta(sumarDias(p, -1))}.`; };
+  if (adm) { vistaSV(); $("#sv-anio").onchange = vistaSV; }
+  $("#lista-feriados").onclick = async (e) => {
+    const b = e.target.closest("[data-quitar-feriado]"); if (!b) return;
+    const { error } = await sb.from("feriados").delete().eq("fecha", b.dataset.quitarFeriado);
+    if (error) return aviso(errorTexto(error), true);
+    await recargarFeriados(); repintar(); aviso("Feriado quitado");
+  };
+  $("#form-feriado")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const f = e.target;
+    if (!f.fecha.value) { f.fecha.classList.add("campo-error"); return aviso("Elige la fecha.", true); }
+    if (!confirmarFechaLejana(f, f.fecha.value)) return;
+    const { error } = await sb.from("feriados").upsert({ fecha: f.fecha.value, nombre: f.nombre.value.trim() });
+    if (error) return aviso(errorTexto(error), true);
+    f.reset(); await recargarFeriados(); repintar(); aviso("📅 Día agregado");
+  });
+  $("#sv-cargar")?.addEventListener("click", async (e) => {
+    const y = +$("#sv-anio").value, filas = feriadosSV(y, $("#sv-agosto").checked).map(([fecha, nombre]) => ({ fecha, nombre }));
+    e.target.disabled = true;
+    const { error } = await sb.from("feriados").upsert(filas, { onConflict: "fecha", ignoreDuplicates: true });
+    e.target.disabled = false;
+    if (error) return aviso(errorTexto(error), true);
+    await recargarFeriados(); repintar(); aviso(`🇸🇻 Feriados de ${y} agregados`);
+  });
+}
+
+// ---------- En línea ahora (Realtime Presence) y última conexión ----------
+let canalPresencia = null;
+function iniciarPresencia() {
+  if (canalPresencia || !E.yo || !sb.channel) return;
+  const yo = () => ({ dispositivo: dispositivoCorto(), version: VERSION_APP, desde: new Date().toISOString() });
+  canalPresencia = sb.channel("presencia-equipo", { config: { presence: { key: E.yo.id } } });
+  canalPresencia.on?.("presence", { event: "sync" }, () => {
+    const st = canalPresencia.presenceState?.() || {};
+    E.enLinea = new Map(Object.entries(st).filter(([, v]) => v?.length).map(([k, v]) => [k, v[0]]));
+    E.repintarEquipo?.(); E.repintarSeguimiento?.();
+  });
+  canalPresencia.subscribe?.((s) => { if (s === "SUBSCRIBED" && !document.hidden) canalPresencia.track?.(yo()); });
+  // Con la app en segundo plano deja de contar como «en línea»
+  document.addEventListener("visibilitychange", () => { if (!canalPresencia) return; document.hidden ? canalPresencia.untrack?.() : canalPresencia.track?.(yo()); });
+  // Última conexión: se anota cada 2 minutos mientras la app está a la vista
+  setInterval(() => { if (!document.hidden) registrarUso(); }, 120000);
+}
+const haceCuanto = (ts) => { if (!ts) return ""; const m = Math.round((Date.now() - new Date(ts)) / 60000);
+  return m < 1 ? "hace un momento" : m < 60 ? `hace ${m} min` : m < 1440 ? `hace ${Math.round(m / 60)} h` : `hace ${Math.round(m / 1440)} ${Math.round(m / 1440) === 1 ? "día" : "días"}`; };
+
+// ---------- Seguimiento (admin): conexión del equipo y lectura de tareas ----------
+// Estado de lectura de una persona en una tarea: leída, vio una versión anterior o sin leer
+function estadoLectura(t, uid, lecturas) {
+  const l = lecturas.get(`${t.id}:${uid}`), cambio = t.cambiado || t.creado;
+  if (!l) return { clase: "sin-leer", txt: "Sin leer", orden: 0 };
+  if (cambio && l.visto < cambio && t.cambiado_por !== uid) return { clase: "cambio", txt: `Vio antes del cambio de ${fechaHora(cambio)}`, orden: 1, visto: l.visto };
+  return { clase: "leida", txt: `Leída ${fechaHora(l.visto)}`, orden: 2, visto: l.visto };
+}
+async function vistaSeguimiento() {
+  if (!esAdmin()) { location.hash = "inicio"; return; }
+  titulo("👁 Seguimiento del equipo");
+  const st = E.seg || (E.seg = { filtro: "pendientes", persona: "todos", mias: false });
+  contenido(`<section class="grupo"><h3>🟢 Conexión del equipo</h3><div class="lista-seg" id="seg-personas"><div class="spinner chico"></div></div>
+      <p class="ayuda">«En línea» = tiene la app abierta en este momento. La última conexión se anota cada 2 minutos mientras la usan (desde la versión 3.26).</p></section>
+    <section class="grupo"><h3>📬 Lectura de tareas <span class="cant" id="seg-cant"></span></h3>
+      <div class="seg-filtros">
+        <div class="seg-estado" id="seg-filtro">${[["pendientes", "Sin leer o con cambios"], ["sin-leer", "Sin leer"], ["cambio", "Con cambios sin ver"], ["leida", "Leídas"], ["todas", "Todas"]]
+          .map(([k, v]) => `<button type="button" class="pill ${st.filtro === k ? "activo" : ""}" data-f="${k}">${v}</button>`).join("")}</div>
+        <div class="fila"><select id="seg-persona" aria-label="Persona"><option value="todos">Todo el equipo</option>${E.perfiles.filter((p) => p.id !== E.yo.id).map((p) => `<option value="${p.id}" ${st.persona === p.id ? "selected" : ""}>${esc(p.nombre)}</option>`).join("")}</select>
+          <label class="check-inline"><input type="checkbox" id="seg-mias" ${st.mias ? "checked" : ""} /> Solo las que yo creé o asigné</label></div>
+      </div>
+      <div id="seg-lista"><div class="spinner chico"></div></div>
+      <p class="ayuda">Una tarea cuenta como leída cuando la persona la abre. Si alguien la cambia después (fecha, responsable, descripción, estado…), vuelve a quedar pendiente de ver. Se registra desde la versión 3.26 (8 dic 2026).</p></section>`);
+  let est = {}, lecturas = new Map();
+  const pintarPersonas = () => {
+    const c = $("#seg-personas"); if (!c) return;
+    c.innerHTML = E.perfiles.map((p) => {
+      const x = est[p.id], vivo = E.enLinea.get(p.id) || (p.id === E.yo.id ? { dispositivo: dispositivoCorto() } : null);
+      const linea = vivo ? `<span class="ok-t">🟢 En línea ahora</span>${vivo.dispositivo ? ` · ${esc(vivo.dispositivo)}` : ""}`
+        : x?.visto ? `⚪ Desconectado · última conexión ${haceCuanto(x.visto)} <span class="suave">(${fechaHora(x.visto)})</span>${x.dispositivo ? ` · ${esc(x.dispositivo)}` : ""}`
+        : `<span class="suave">⚪ Sin registro de conexión todavía</span>`;
+      return `<div class="fila-seg">${avatar(p)}<div class="info"><strong>${esc(p.nombre)}${p.id === E.yo.id ? " (tú)" : ""}</strong>
+        <small>${linea}${x?.version ? ` · v${esc(x.version)}` : ""}${x ? ` · ${x.avisos ? "🔔 avisos activos" : `<span class="rojo-t">🔕 sin avisos</span>`}` : ""}</small></div></div>`;
+    }).join("");
+  };
+  const pintarLista = () => {
+    const c = $("#seg-lista"); if (!c) return;
+    const filas = [];
+    for (const t of E.tareas) {
+      if (hecha(t) || t.archivada) continue;
+      if (st.mias && t.creado_por !== E.yo.id) continue;
+      const personas = asignadosDe(t).filter((u) => u !== E.yo.id && (st.persona === "todos" || u === st.persona));
+      if (!personas.length) continue;
+      const estados = personas.map((u) => ({ u, ...estadoLectura(t, u, lecturas) }));
+      const pasa = st.filtro === "todas" || estados.some((x) => st.filtro === "pendientes" ? x.clase !== "leida" : x.clase === st.filtro);
+      if (pasa) filas.push({ t, estados, orden: Math.min(...estados.map((x) => x.orden)) });
+    }
+    filas.sort((a, b) => a.orden - b.orden || (a.t.fecha_limite || "9999").localeCompare(b.t.fecha_limite || "9999"));
+    $("#seg-cant").textContent = filas.length || "";
+    c.innerHTML = filas.slice(0, 300).map(({ t, estados }) => `<div class="fila-lectura ${claseEstado(t)}" data-abrir-tarea="${t.id}">
+        <div class="fl-titulo"><strong>${esc(t.titulo)}</strong><small>${[t.fecha_limite && `📅 ${formatoFecha(t.fecha_limite)}`, proyecto(t.proyecto_id)?.nombre && esc(proyecto(t.proyecto_id).nombre),
+          perfil(t.creado_por) && `creada por ${esc(perfil(t.creado_por).nombre.split(" ")[0])}`].filter(Boolean).join(" · ")}</small></div>
+        <div class="fl-personas">${estados.map((x) => `<span class="lectura ${x.clase}" title="${esc(x.txt)}">${avatar(perfil(x.u))}<span>${esc(perfil(x.u)?.nombre.split(" ")[0] || "")}
+          <em>${x.clase === "leida" ? "✓✓ " + esc(fechaHora(x.visto)) : x.clase === "cambio" ? "✓ vio antes del cambio" : "sin leer"}</em></span></span>`).join("")}</div></div>`).join("")
+      || vacio("📬", st.filtro === "pendientes" ? "Todo leído: nadie tiene tareas sin ver." : "No hay tareas con ese filtro.");
+  };
+  const cargar = async () => {
+    const [r1, r2] = await Promise.all([sb.rpc("estado_equipo"), sb.from("lecturas").select("tarea_id,usuario_id,visto").limit(20000)]);
+    if (E.vista !== "seguimiento") return;
+    (r1.data || []).forEach((x) => (est[x.usuario_id] = x));
+    if (r2.error) { $("#seg-lista").innerHTML = `<p class="msg">${esc(errorTexto(r2.error))} · ¿Ya se aplicó la migración v3-14?</p>`; }
+    else { lecturas = new Map(r2.data.map((x) => [`${x.tarea_id}:${x.usuario_id}`, x])); pintarLista(); }
+    pintarPersonas();
+  };
+  E.repintarSeguimiento = () => { if (E.vista === "seguimiento") pintarPersonas(); };
+  E.recargarLecturas = () => { if (E.vista === "seguimiento") { clearTimeout(E.recargarLecturas.t); E.recargarLecturas.t = setTimeout(cargar, 700); } };
+  $("#seg-filtro").onclick = (e) => { const b = e.target.closest("[data-f]"); if (!b) return; st.filtro = b.dataset.f; $$("#seg-filtro .pill").forEach((x) => x.classList.toggle("activo", x === b)); pintarLista(); };
+  $("#seg-persona").onchange = (e) => { st.persona = e.target.value; pintarLista(); };
+  $("#seg-mias").onchange = (e) => { st.mias = e.target.checked; pintarLista(); };
+  pintarPersonas();
+  cargar();
+}
+
 const DESC_ROL = { admin: "Todo: usuarios, proyectos y tareas", miembro: "Sus tareas y proyectos; crea y asigna", invitado: "Solo ve, comenta y marca lo suyo" };
 const pillsRol = (sel = "miembro", bloqueado = false) => `<div class="seg-rol-app">${Object.entries(ROLES).map(([k, v]) =>
   `<label class="opcion-card"><input type="radio" name="rol" value="${k}" ${k === sel ? "checked" : ""} ${bloqueado ? "disabled" : ""}/><span><strong>${v}</strong><small>${DESC_ROL[k]}</small></span></label>`).join("")}</div>`;
@@ -2044,7 +2288,7 @@ function parsear(texto) {
   m = s.match(/\s(?:todos los|cada)\s+(lunes|martes|mi[eé]rcoles|jueves|viernes|s[aá]bados?|domingos?)(?=\s)/i);
   if (m) { r.repetir = "semanal"; r.fecha = proximoDia(m[1]); quitar(m[0]); }
   m = s.match(/\s(?:de lunes a viernes|d[ií]as h[aá]biles|entre semana)(?=\s)/i);
-  if (m) { r.repetir = "habil"; quitar(m[0]); }
+  if (m) { r.repetir = "diaria"; r.repetir_dias = "12345"; quitar(m[0]); }
   m = s.match(/\scada\s+(\d{1,3})\s+(d[ií]as?|semanas?|mes(?:es)?|a[ñn]os?)(?=\s)/i);
   if (m && +m[1] > 0) { r.repetir = { d: "diaria", s: "semanal", m: "mensual", a: "anual" }[norm(m[2])[0]]; r.repetir_cada = Math.min(366, +m[1]); quitar(m[0]); }
   if (!r.repetir) for (const [re, v] of [[/\s(cada d[ií]a|diario|diariamente|todos los d[ií]as)(?=\s)/i, "diaria"], [/\s(cada semana|semanal|semanalmente)(?=\s)/i, "semanal"],
@@ -2085,7 +2329,7 @@ function previaRapida() {
   if (r.prioridad) chips.push(PRIORIDADES[r.prioridad]);
   if (r.proyecto) chips.push(`📁 ${r.proyecto}`);
   if (r.personas.length) chips.push(`👤 ${r.personas.join(", ")}`);
-  if (r.repetir) chips.push(`🔁 ${textoRepeticion({ repetir: r.repetir, repetir_cada: r.repetir_cada })}`);
+  if (r.repetir) chips.push(`🔁 ${textoRepeticion({ repetir: r.repetir, repetir_cada: r.repetir_cada, repetir_dias: r.repetir_dias })}`);
   r.etiquetas.forEach((e) => chips.push(`@${e}`));
   $("#rapida-previa").innerHTML = chips.map((c) => `<span class="chip-p">${esc(c)}</span>`).join("");
 }
@@ -2124,7 +2368,7 @@ async function crearRapida() {
   const pid = r.proyecto_id || (E.vista === "proyecto" ? E.proyectoId : null);
   const datos = {
     titulo: r.titulo, prioridad: r.prioridad || 4, proyecto_id: pid, fecha_limite: r.fecha || (E.vista === "hoy" ? hoy() : E.vista === "calendario" ? E.calDia : null),
-    hora: r.hora || null, duracion_min: r.duracion_min || null, repetir: r.repetir || "no", repetir_cada: r.repetir_cada || 1, creado_por: E.yo.id,
+    hora: r.hora || null, duracion_min: r.duracion_min || null, repetir: r.repetir || "no", repetir_cada: r.repetir_cada || 1, ...(r.repetir_dias ? { repetir_dias: r.repetir_dias } : {}), creado_por: E.yo.id,
     asignado_a: r.asignados[0] || (!["yo", "todos"].includes(filtro()) && perfil(filtro()) ? filtro() : E.yo.id),
   };
   if (!navigator.onLine) {
@@ -2495,12 +2739,19 @@ function modalTarea(t = null, valores = {}) {
     personas: nueva ? [def.asignado_a, ...(valores.extras || [])].filter(Boolean) : asignadosDe(t) };
 
   const rd = normRep(def.repetir, def.repetir_cada);
+  // «De lunes a viernes» (antes una unidad aparte) = días con L M M J V marcados
+  let diasRep = normDias(def.repetir_dias);
+  if (rd.repetir === "habil") { rd.repetir = "diaria"; diasRep = diasRep || "12345"; }
+  const feriadosRep = def.repetir_feriados !== false;
   // Hasta v3.24 existía «después de N veces»: aquí se muestra como la fecha de la última vez
   let finRep = def.repetir_hasta || "";
   if (!finRep && def.repetir_veces && rd.repetir !== "no" && def.fecha_limite) {
-    finRep = def.fecha_limite;
-    for (let i = 1; i < Math.min(def.repetir_veces, 999); i++) finRep = siguienteFecha(finRep, rd.repetir, rd.cada);
+    finRep = def.fecha_limite; let nom = def.repetir_base || null;
+    for (let i = 1; i < Math.min(def.repetir_veces, 999); i++) { const s = siguienteRep(finRep, nom, rd.repetir, rd.cada, diasRep, feriadosRep); finRep = s.proxima; nom = s.nominal; }
   }
+  const chipsDias = `<div class="dias-sem" role="group" aria-label="Días que cuentan">${LETRAS_DIA.map((l, i) =>
+    `<button type="button" class="dia-chip ${!diasRep || diasRep.includes(String(i + 1)) ? "activo" : ""}" data-dia="${i + 1}" title="${NOMBRES_DIA[i]}" aria-pressed="${!diasRep || diasRep.includes(String(i + 1))}">${l}</button>`).join("")}</div>
+    <div class="dias-atajos"><button type="button" class="pill chico" data-dias="1234567">Todos</button><button type="button" class="pill chico" data-dias="12345">Lun a vie</button><button type="button" class="pill chico" data-dias="123456">Lun a sáb</button></div>`;
   const optsProyecto = `<option value="">Sin proyecto</option>` + E.proyectos.filter((p) => !p.archivado || p.id === def.proyecto_id)
     .map((p) => `<option value="${p.id}" ${p.id === def.proyecto_id ? "selected" : ""}>${esc(p.nombre)}</option>`).join("");
   const optsSeccion = (pid, sel) => !pid ? `<option value="">Primero elige el proyecto</option>`
@@ -2510,7 +2761,7 @@ function modalTarea(t = null, valores = {}) {
   // Lo que se lee a la derecha de cada submenú, aunque esté cerrado
   const resProy = (pid, sid) => pid && proyecto(pid) ? esc(proyecto(pid).nombre) + (sid && seccion(sid) ? ` › ${esc(seccion(sid).nombre)}` : "") : "Sin proyecto";
   const resHora = (h, d) => h ? horaCorta(h) + (+d ? ` · ${fmtDur(+d)}` : "") : +d ? `Dura ${fmtDur(+d)}` : "Sin hora";
-  const resRep = (rep, cada, hasta) => rep === "no" ? "No se repite" : esc(textoRepeticion({ repetir: rep, repetir_cada: cada }, false)) + (hasta ? ` · hasta el ${fechaCorta(hasta)}` : "");
+  const resRep = (rep, cada, hasta, dias) => rep === "no" ? "No se repite" : esc(textoRepeticion({ repetir: rep, repetir_cada: cada, repetir_dias: dias }, false)) + (hasta ? ` · hasta el ${fechaCorta(hasta)}` : "");
   const resDesde = (d) => d ? `Desde el ${fechaCompleta(d)}` : "Siempre visible";
   const resEtq = () => esc([...pend.etiquetas].map((id) => etiqueta(id)?.nombre).filter(Boolean).map((n) => "@" + n).join(", ")) || "Ninguna";
   const cuenta = (n, uno, varios, cero) => n ? `${n} ${n === 1 ? uno : varios}` : cero;
@@ -2525,7 +2776,7 @@ function modalTarea(t = null, valores = {}) {
             .map(([v, d]) => `<button type="button" class="pill" data-fecha-rapida="${d}">${v}</button>`).join("")}
             <input type="date" name="fecha_limite" class="fecha-chica" value="${def.fecha_limite || ""}" aria-label="Otra fecha" /></div>`)}
         ${propF("Responsables", `<div class="selector-chips personas" id="sel-personas"></div>
-          <small class="ayuda">Toca para agregar o quitar. La primera que elijas (★) es la responsable principal.</small>${nueva ? `<div id="sugerencia"></div>` : ""}`)}
+          <small class="ayuda">Toca para agregar o quitar. La primera que elijas (★) es la responsable principal.</small>${nueva ? `<div id="sugerencia"></div>` : `<div id="lecturas-tarea" class="lecturas-tarea"></div>`}`)}
         ${propF("Prioridad", `<div class="seg-prioridad">${Object.entries(PRIORIDADES).map(([k, v]) =>
           `<label class="opcion-seg p${k}" title="${v}"><input type="radio" name="prioridad" value="${k}" ${String(k) === String(def.prioridad) ? "checked" : ""}/><span>${v.split(" · ")[1]}</span></label>`).join("")}</div>`)}
       </div>
@@ -2544,10 +2795,14 @@ function modalTarea(t = null, valores = {}) {
           ${propF("Cada cuánto", `<div class="rep-cada"><input type="number" name="repetir_cada" min="1" max="366" inputmode="numeric" class="num-chico" value="${rd.repetir === "no" ? "" : rd.cada}" placeholder="—" aria-label="Cada cuántos" />
             <select name="repetir" aria-label="Días, semanas, meses o años" data-plural="${rd.cada > 1 ? 1 : 0}">${optsUnidad(rd.repetir, rd.cada)}</select></div>
             <small class="ayuda">Ej.: 1 día (diariamente) · 2 días · 3 días · 2 semanas · 1 mes · 1 año.</small>`)}
+          ${propF("Días que cuentan", `${chipsDias}<input type="hidden" name="repetir_dias" value="${diasRep || "1234567"}" />
+            <label class="check-inline"><input type="checkbox" name="repetir_feriados" ${feriadosRep ? "checked" : ""} /> Saltar feriados del equipo
+              <span class="ayuda" id="rep-feriados-info"></span></label>
+            <small class="ayuda" id="rep-dias-ayuda"></small>`)}
           ${propF("Termina", `<div class="campo-limpiar"><input type="date" name="repetir_hasta" class="fecha-chica" value="${finRep}" aria-label="Cuándo termina" />${btnLimpiar("repetir_hasta", "Sin fecha de finalización")}</div>
             <small class="ayuda">En blanco = sin fecha de finalización. Si pones una fecha, la serie termina ese día.</small>`)}
         </div>
-        <p class="rep-resumen" id="rep-resumen"></p>`, { resumen: resRep(rd.repetir, rd.cada, finRep) })}
+        <p class="rep-resumen" id="rep-resumen"></p>`, { resumen: resRep(rd.repetir, rd.cada, finRep, diasRep) })}
         ${seccionD("recordatorios", "⏰ Recordatorios", cuerpoRecordatorios(), { resumen: cuenta(nRecs(), "recordatorio", "recordatorios", "Ninguno") })}
         ${seccionD("etiquetas", "🏷️ Etiquetas", cuerpoEtiquetas(), { resumen: resEtq() })}
         ${seccionD("desde", "👁 Mostrar desde", `<div class="props">
@@ -2609,7 +2864,7 @@ function modalTarea(t = null, valores = {}) {
   });
   $("#duplicar-tarea")?.addEventListener("click", () => modalTarea(null, {
     titulo: t.titulo + " (copia)", descripcion: t.descripcion, prioridad: t.prioridad, proyecto_id: t.proyecto_id, seccion_id: t.seccion_id,
-    fecha_limite: t.fecha_limite, hora: t.hora, duracion_min: t.duracion_min, repetir: t.repetir, repetir_cada: t.repetir_cada, repetir_hasta: t.repetir_hasta, repetir_veces: t.repetir_veces, asignado_a: asignadosDe(t)[0] || E.yo.id,
+    fecha_limite: t.fecha_limite, hora: t.hora, duracion_min: t.duracion_min, repetir: t.repetir, repetir_cada: t.repetir_cada, repetir_hasta: t.repetir_hasta, repetir_veces: t.repetir_veces, repetir_dias: t.repetir_dias, repetir_feriados: t.repetir_feriados, asignado_a: asignadosDe(t)[0] || E.yo.id,
     extras: asignadosDe(t).slice(1), etiquetas: etiquetasDe(t.id).map((x) => x.id) }));
   if (nueva) setTimeout(() => $("#form-tarea [name=titulo]")?.focus(), 50);
 
@@ -2751,19 +3006,43 @@ function modalTarea(t = null, valores = {}) {
     if (!ft?.repetir_cada) return;
     const rep = ft.repetir.value, n = Math.min(366, Math.max(1, +ft.repetir_cada.value || 1));
     const desde = ft.fecha_limite.value, hasta = ft.repetir_hasta.value;
+    const diasTxt = ft.repetir_dias.value, dias = normDias(diasTxt), sinFer = ft.repetir_feriados.checked;
     const plural = n > 1 ? "1" : "0";  // «día» o «días» según el número
     if (ft.repetir.dataset.plural !== plural) { ft.repetir.innerHTML = optsUnidad(rep, n); ft.repetir.dataset.plural = plural; }
-    resumenSec("repeticion", resRep(rep, n, hasta));
+    $$(".dia-chip", ft).forEach((b) => { const on = diasTxt.includes(b.dataset.dia); b.classList.toggle("activo", on); b.setAttribute("aria-pressed", on); });
+    $$("[data-dias]", ft).forEach((b) => b.classList.toggle("activo", (normDias(b.dataset.dias) || "") === (dias || "") && diasTxt !== ""));
+    const proximosFer = (E.feriados || []).filter((x) => x.fecha >= hoy()).length;
+    $("#rep-feriados-info").textContent = proximosFer ? `(${proximosFer} ${proximosFer === 1 ? "feriado registrado" : "feriados registrados"})` : "(aún no hay feriados registrados)";
+    $("#rep-dias-ayuda").textContent = rep === "diaria" ? "Solo cuentan los días marcados. Ej.: «cada 2 días» de lunes a viernes: del viernes pasa al martes."
+      : "Si una fecha cae en un día sin marcar o en feriado, pasa al siguiente día marcado.";
+    resumenSec("repeticion", resRep(rep, n, hasta, dias));
     const r = $("#rep-resumen");
     if (rep === "no") { r.innerHTML = `No se repite. Para repetirla, llena <b>Cada cuánto</b> (ej.: 2 días).`; return; }
+    if (!diasTxt) { r.innerHTML = `⚠️ Marca al menos un día en <b>Días que cuentan</b>.`; return; }
     if (!desde) { r.innerHTML = `⚠️ Elige <b>cuándo comienza</b> (la primera vez).`; return; }
     if (hasta && hasta < desde) { r.innerHTML = `⚠️ <b>Termina</b> es antes de <b>Comienza</b>. Corrige una de las dos fechas.`; return; }
-    const s = hasta ? serieRep(desde, rep, n, hasta) : null;
-    r.innerHTML = `🔁 <b>${esc(textoRepeticion({ repetir: rep, repetir_cada: n }, false))}</b>, desde el ${esc(fechaCompleta(desde))}`
+    const s = hasta ? serieRep(desde, rep, n, hasta, dias, sinFer) : null;
+    const prox = siguienteRep(desde, null, rep, n, dias, sinFer).proxima;
+    const primeraNo = !diaCuenta(desde, dias, sinFer);
+    r.innerHTML = `🔁 <b>${esc(textoRepeticion({ repetir: rep, repetir_cada: n, repetir_dias: dias }, false))}</b>, desde el ${esc(fechaCompleta(desde))}`
       + (s ? ` hasta el ${esc(fechaCompleta(hasta))}: <b>${s.n >= 1000 ? "más de 999 veces" : s.n === 1 ? "solo 1 vez" : s.n + " veces"}</b>${s.n > 1 && s.ultima !== hasta ? ` (la última, el ${esc(fechaCompleta(s.ultima))})` : ""}.`
            : `, <b>sin fecha de finalización</b>.`)
+      + (!s || s.n > 1 ? `<br>La siguiente sería: <b>${esc(fecha(prox).toLocaleDateString("es", { weekday: "long", day: "numeric", month: "short" }))}</b>.` : "")
+      + (primeraNo ? `<br>⚠️ La primera vez (${esc(formatoFecha(desde))}) cae en ${feriadosSet.has(desde) && sinFer ? "un feriado" : "un día sin marcar"}; si así está bien, déjala.` : "")
       + `<br><small>Cada vez que la marques como hecha, aparece la siguiente.</small>`;
   };
+  // Días que cuentan: tocar un día lo prende o lo apaga; los atajos marcan varios a la vez
+  ft?.addEventListener("click", (e) => {
+    const b = e.target.closest(".dia-chip"), a = e.target.closest("[data-dias]");
+    if (!b && !a) return;
+    let v = ft.repetir_dias.value;
+    if (a) v = a.dataset.dias;
+    else v = v.includes(b.dataset.dia) ? v.replace(b.dataset.dia, "") : [...v + b.dataset.dia].sort().join("");
+    ft.repetir_dias.value = v;
+    if (ft.repetir.value === "no") { ft.repetir.value = "diaria"; ft.repetir_cada.value = ft.repetir_cada.value || 1; arrancarRep(); }
+    pintarRep();
+  });
+  ft?.repetir_feriados.addEventListener("change", pintarRep);
   // Si eligen «cada cuánto» y aún no hay fecha, comienza hoy (se ve en el resumen y se puede cambiar)
   const arrancarRep = () => { if (!ft.fecha_limite.value) { ft.fecha_limite.value = hoy(); avisar(ft.fecha_limite); } };
   ft?.repetir_cada.addEventListener("input", () => {
@@ -2794,6 +3073,8 @@ function modalTarea(t = null, valores = {}) {
       repetir_cada: rep === "no" ? 1 : Math.min(366, Math.max(1, Math.round(+f.repetir_cada.value) || 1)),
       repetir_hasta: rep !== "no" ? f.repetir_hasta.value || null : null,  // en blanco = sin fecha de finalización
       repetir_veces: null,  // «después de N veces» ya no se usa: el fin es una fecha
+      repetir_dias: rep === "no" ? null : normDias(f.repetir_dias.value),
+      repetir_feriados: f.repetir_feriados.checked,
       ...(nueva && valores.parent_id ? { parent_id: valores.parent_id } : {}),
     };
     // Señala el campo con problema y abre su submenú
@@ -2805,6 +3086,9 @@ function modalTarea(t = null, valores = {}) {
     };
     if (!datos.titulo) return fallo("Escribe qué hay que hacer.", f.titulo);
     if (rep !== "no" && !datos.fecha_limite) return fallo("Para que se repita, elige cuándo comienza (la primera vez).", f.rep_comienza, "repeticion");
+    if (rep !== "no" && !f.repetir_dias.value) return fallo("Marca al menos un día en «Días que cuentan».", $(".dias-sem", f), "repeticion");
+    // Si cambió la fecha o la repetición, la próxima se calcula desde la fecha nueva
+    if (!nueva && (datos.fecha_limite !== t.fecha_limite || rep !== t.repetir || datos.repetir_cada !== (t.repetir_cada || 1) || datos.repetir_dias !== (t.repetir_dias || null))) datos.repetir_base = null;
     if (datos.repetir_hasta && datos.fecha_limite && datos.repetir_hasta < datos.fecha_limite) return fallo("«Termina» no puede ser antes de «Comienza». Revisa las fechas de la repetición.", f.repetir_hasta, "repeticion");
     if (datos.fecha_inicio && datos.fecha_limite && datos.fecha_inicio > datos.fecha_limite) return fallo("«Mostrar desde» no puede ser después de la fecha límite.", f.fecha_inicio, "desde");
     if (!confirmarFechaLejana(f, datos.fecha_limite, datos.fecha_inicio)) return;
@@ -2882,6 +3166,9 @@ function modalTarea(t = null, valores = {}) {
     });
     // Comentarios
     activarHilo({ tarea_id: t.id });
+    // Lectura: abrir la tarea la marca como leída; el admin y quien la creó ven quién ya la vio
+    sb.rpc("marcar_leida", { tarea: t.id }).then(() => {}, () => {});
+    if (esAdmin() || t.creado_por === E.yo.id) pintarLecturasTarea(t);
     // Historial
     $('#modal-cuerpo details.sd[data-sec="historial"]').addEventListener("toggle", async (e) => {
       if (!e.target.open) return;
@@ -2891,6 +3178,16 @@ function modalTarea(t = null, valores = {}) {
   }
 }
 
+// Quién ya vio esta tarea (para el admin y para quien la creó)
+async function pintarLecturasTarea(t) {
+  const cont = $("#lecturas-tarea"); if (!cont) return;
+  const personas = asignadosDe(t).filter((u) => u !== E.yo.id); if (!personas.length) return;
+  const { data, error } = await sb.from("lecturas").select("usuario_id,visto").eq("tarea_id", t.id);
+  if (error || !data || !document.contains(cont)) return;
+  const m = new Map(data.map((x) => [`${t.id}:${x.usuario_id}`, x]));
+  cont.innerHTML = `<span class="lt-titulo">👁 Lectura:</span> ` + personas.map((u) => { const e = estadoLectura(t, u, m);
+    return `<span class="lectura ${e.clase}" title="${esc(e.txt)}">${esc(perfil(u)?.nombre.split(" ")[0] || "")} <em>${e.clase === "leida" ? "✓✓ " + esc(fechaHora(e.visto)) : e.clase === "cambio" ? "✓ vio antes del cambio" : "sin leer"}</em></span>`; }).join("");
+}
 // Enlaces firmados de fotos: se reutilizan mientras sirvan, así el navegador no vuelve a bajar la misma imagen
 const urlsFirmadas = new Map();  // ruta → { url, vence }
 async function firmarFotos(rutas) {
@@ -3122,10 +3419,10 @@ function hojaEtapa(sid, tabIni = "actividades") {
     const a = avanceEtapa(sid);
     $("#et-avance").innerHTML = l.length ? `${barra(a.pct, p.color)}<small>${a.hechas} de ${a.total} actividades hechas (${a.pct}%)</small>` : "";
     resumenSec("actividades", l.length ? `${a.hechas} de ${a.total} hechas` : "Ninguna");
-    $("#et-lista").innerHTML = l.map((t) => `<div class="act-fila ${hecha(t) ? "hecha" : ""}">
+    $("#et-lista").innerHTML = l.map((t) => `<div class="act-fila ${hecha(t) ? "hecha" : ""} ${claseEstado(t)}">
         <button type="button" class="check p${t.prioridad} ${hecha(t) ? "hecho" : ""}" ${puedeEditar(t) ? `data-act-check="${t.id}"` : "disabled"} aria-label="Marcar">✓</button>
         <button type="button" class="act-txt" data-act-abrir="${t.id}"><span>${esc(t.titulo)}</span>
-          <small>${[t.fecha_limite && `📅 ${formatoFecha(t.fecha_limite)}`, subtareasDe(t.id).length && `☑ ${subtareasDe(t.id).filter(hecha).length}/${subtareasDe(t.id).length}`, !asignadosDe(t).length && "Sin asignar"].filter(Boolean).join(" · ")}</small></button>
+          <small>${[t.fecha_limite && `📅 ${formatoFecha(t.fecha_limite)}`, subtareasDe(t.id).length && `☑ ${subtareasDe(t.id).filter(hecha).length}/${subtareasDe(t.id).length}`, !asignadosDe(t).length && "Sin asignar", ...marcasCom(t)].filter(Boolean).join(" · ")}</small></button>
         ${avatares(t, 2)}</div>`).join("") || `<p class="suave" style="text-align:center;padding:1rem 0">Aún no hay actividades en esta etapa.</p>`;
   };
   pintar();
@@ -3338,6 +3635,7 @@ function crearPlantilla(p) {
     fases: fases.map((s) => ({ nombre: s.nombre, ini: off(s.fecha_inicio), fin: off(s.fecha_fin) })),
     tareas: raiz(ts).map((t) => ({ titulo: t.titulo, descripcion: t.descripcion || "", prioridad: t.prioridad, fase: idx(t.seccion_id),
       ini: off(t.fecha_inicio), lim: off(t.fecha_limite), hora: t.hora, duracion_min: t.duracion_min, repetir: t.repetir, repetir_cada: t.repetir_cada || 1,
+      repetir_dias: t.repetir_dias || null, repetir_feriados: t.repetir_feriados !== false,
       etiquetas: etiquetasDe(t.id).map((x) => x.id), subs: subtareasDe(t.id).map((s) => ({ titulo: s.titulo, prioridad: s.prioridad })) })),
   };
 }
@@ -3346,7 +3644,8 @@ async function aplicarPlantilla(pl, pid, base, idsFase) {
     const { data, error } = await sb.from("tareas").insert({
       proyecto_id: pid, seccion_id: x.fase != null ? idsFase[x.fase] || null : null, titulo: x.titulo, descripcion: x.descripcion, prioridad: x.prioridad || 4,
       fecha_inicio: x.ini != null ? sumarDias(base, x.ini) : null, fecha_limite: x.lim != null ? sumarDias(base, x.lim) : null,
-      hora: x.hora || null, duracion_min: x.duracion_min || null, repetir: x.lim != null ? x.repetir || "no" : "no", repetir_cada: x.repetir_cada || 1, creado_por: E.yo.id, asignado_a: null,
+      hora: x.hora || null, duracion_min: x.duracion_min || null, repetir: x.lim != null ? x.repetir || "no" : "no", repetir_cada: x.repetir_cada || 1,
+      repetir_dias: x.repetir_dias || null, repetir_feriados: x.repetir_feriados !== false, creado_por: E.yo.id, asignado_a: null,
     }).select().single();
     if (error) throw error;
     const etqs = (x.etiquetas || []).filter((id) => etiqueta(id));
@@ -3508,7 +3807,7 @@ function modalNuevaClave() {
 // =====================================================================
 //  ARRANQUE
 // =====================================================================
-const VERSION_APP = "3.25";
+const VERSION_APP = "3.26";
 // Versión nueva instalada: se borran los datos guardados de la anterior.
 // La sesión, el tema y los cambios sin enviar se conservan (nadie tiene que volver a entrar).
 try {
