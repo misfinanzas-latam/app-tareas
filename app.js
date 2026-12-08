@@ -17,13 +17,21 @@ const PRIORIDADES = { 1: "P1 · Urgente", 2: "P2 · Alta", 3: "P3 · Media", 4: 
 const ESTADOS = { pendiente: "Pendiente", en_progreso: "En progreso", completada: "Completada" };
 const REPETIR = { no: "No se repite", diaria: "Diariamente", habil: "De lunes a viernes", semanal: "Semanalmente", quincenal: "Cada 15 días", mensual: "Mensualmente", trimestral: "Cada 3 meses", semestral: "Cada 6 meses", anual: "Anualmente" };
 // Repetición: frecuencia + «cada N» + fin (fecha o número de veces)
-const FRECUENCIAS = [["no", "No se repite"], ["diaria", "Diariamente"], ["habil", "De lunes a viernes"], ["semanal", "Semanalmente"], ["mensual", "Mensualmente"], ["anual", "Anualmente"]];
 const UNIDAD_REP = { diaria: ["día", "días"], habil: ["día hábil", "días hábiles"], semanal: ["semana", "semanas"], mensual: ["mes", "meses"], anual: ["año", "años"] };
 // Las repeticiones antiguas (cada 15 días, 3 y 6 meses) se leen como «semanal cada 2», «mensual cada 3/6»
 const REP_ANTIGUA = { quincenal: ["semanal", 2], trimestral: ["mensual", 3], semestral: ["mensual", 6] };
 const normRep = (rep, cada = 1) => REP_ANTIGUA[rep] ? { repetir: REP_ANTIGUA[rep][0], cada: REP_ANTIGUA[rep][1] * (Math.max(1, +cada || 1)) }
   : { repetir: rep || "no", cada: Math.max(1, +cada || 1) };
 const fechaCompleta = (iso) => fecha(iso).toLocaleDateString("es", { day: "numeric", month: "short", year: "numeric" });
+// «Cada cuánto» = número + unidad. Con 1 se lee en singular («cada día»); con más, en plural («cada 3 días»)
+const optsUnidad = (sel, n) => `<option value="no" ${sel === "no" ? "selected" : ""}>No se repite</option>` + Object.entries(UNIDAD_REP).map(([k, [uno, varios]]) =>
+  `<option value="${k}" ${k === sel ? "selected" : ""}>${+n > 1 ? varios : uno}${k === "habil" ? " (lun a vie)" : ""}</option>`).join("");
+// Cuántas veces cae la repetición entre «desde» y «hasta» (ambas incluidas) y cuál es la última fecha
+function serieRep(desde, rep, cada, hasta) {
+  let n = 1, d = desde, ultima = desde;
+  while (n < 1000) { d = siguienteFecha(d, rep, cada); if (d > hasta) break; ultima = d; n++; }
+  return { n, ultima };
+}
 function textoRepeticion(t, conFin = true) {
   if (!t?.repetir || t.repetir === "no") return "No se repite";
   const { repetir, cada } = normRep(t.repetir, t.repetir_cada);
@@ -320,7 +328,14 @@ async function cargarTodo() {
   document.body.classList.toggle("es-admin", esAdmin());
   document.body.classList.toggle("es-invitado", esInvitado());
 }
-const recargar = async () => { await cargarTodo(); render(); };
+// Recargas sin amontonarse: si llega otra mientras una está en curso, se hace una sola más al terminar
+let cargaEnCurso = null, cargaOtraVez = false;
+const recargar = async () => {
+  if (cargaEnCurso) { cargaOtraVez = true; return cargaEnCurso; }
+  cargaEnCurso = (async () => { try { await cargarTodo(); render(); } finally { cargaEnCurso = null; } })();
+  await cargaEnCurso;
+  if (cargaOtraVez) { cargaOtraVez = false; await recargar(); }
+};
 
 // ---------- Modo sin conexión: datos guardados + cola de cambios ----------
 const CLAVES_DATOS = ["perfiles", "proyectos", "tareas", "miembros", "secciones", "etiquetas", "tareaEtiquetas", "filtros", "plantillas", "recordatorios", "coasig"];
@@ -370,10 +385,13 @@ function suscribirCambios() {
   for (const tabla of ["sugerencias", "integraciones"])
     canal.on("postgres_changes", { event: "*", schema: "public", table: tabla }, () => {
       clearTimeout(recargaPosibles); recargaPosibles = setTimeout(() => cargarIntegraciones().then(render), 600); });
+  // Comentario nuevo o borrado: se actualizan las cajas abiertas de ese hilo (página y ventana)
   canal.on("postgres_changes", { event: "*", schema: "public", table: "comentarios" }, (p) => {
-    const c = p.new?.id ? p.new : p.old;
-    if (!hiloActual || !c) return;
-    if (hiloActual.tarea_id ? c.tarea_id === hiloActual.tarea_id : c.proyecto_id === hiloActual.proyecto_id || !c.tarea_id) cargarHilo(hiloActual);
+    const c = p.new?.id ? p.new : p.old; if (!c) return;
+    for (const l of $$(".lista-comentarios")) {
+      const r = l.hilo; if (!r) continue;
+      if (r.tarea_id ? c.tarea_id === r.tarea_id || (!c.tarea_id && !c.proyecto_id) : !c.tarea_id && (!c.proyecto_id || c.proyecto_id === r.proyecto_id)) cargarHilo(r, l);
+    }
   }).subscribe();
   document.addEventListener("visibilitychange", () => { if (!document.hidden) { programar(); revisarAvisos(); registrarUso(); } });
 }
@@ -481,57 +499,86 @@ const PRESETS_MTTO = {
 };
 function modalMantenimiento() {
   const guardadas = E.plantillas.filter((x) => x.datos?.tipo === "mantenimiento");
-  const freqs = [["semanal:1", "Semanalmente"], ["semanal:2", "Cada 15 días"], ["mensual:1", "Mensualmente"], ["mensual:2", "Cada 2 meses"], ["mensual:3", "Cada 3 meses"],
-    ["mensual:4", "Cada 4 meses"], ["mensual:6", "Cada 6 meses"], ["anual:1", "Anualmente"], ["anual:2", "Cada 2 años"]];
   // «trimestral», «mensual:3»… → «mensual:3» (sirve para listas guardadas antes)
   const clave = (r) => { const [rep, n] = String(r || "mensual").split(":"); const x = normRep(rep, n); return x.repetir + ":" + x.cada; };
-  const optsFrec = (r) => { const c = clave(r), [rep, n] = c.split(":");
-    return [...freqs, ...(freqs.some(([k]) => k === c) ? [] : [[c, textoRepeticion({ repetir: rep, repetir_cada: +n })]])]
-      .map(([k, v]) => `<option value="${k}" ${k === c ? "selected" : ""}>${v}</option>`).join(""); };
+  // Cada actividad: «Cada [n] [días/semanas/meses/años]» (en mantenimiento siempre se repite)
+  const unidades = (rep, n) => optsUnidad(rep, n).replace(/<option value="no"[^>]*>[^<]*<\/option>/, "");
   const st = { resp: E.yo.id, filas: [] };
+  const resFechas = () => `Comienza ${f.inicio.value ? (f.inicio.value === hoy() ? "hoy" : "el " + fechaCorta(f.inicio.value)) : "hoy"} · ${f.hasta.value ? "termina el " + fechaCorta(f.hasta.value) : "sin fecha de fin"}`;
+  const resQuien = () => `${esc(st.resp === E.yo.id ? "Yo" : perfil(st.resp)?.nombre.split(" ")[0] || "—")} · ${esc(proyecto(f.proyecto_id.value)?.nombre || "Sin proyecto")}`;
   abrirModal(cabezaModal("🛠 Plan de mantenimiento", "Crea actividades que se repiten solas") + `
-    <form id="form-mtto" class="modal-cuerpo" autocomplete="off">
-      <label>Equipo o lugar<input name="lugar" required placeholder="Ej.: Aire acondicionado · Local 27" /></label>
-      <label>Tipo de equipo</label>
-      <div class="seg-estado" id="mtto-tipos">${[...Object.keys(PRESETS_MTTO).map((k) => [k, k]), ...guardadas.map((g) => ["g:" + g.id, "⭐ " + g.nombre]), ["", "Personalizado"]]
-        .map(([k, v]) => `<button type="button" class="pill" data-tipo="${esc(k)}">${esc(v)}</button>`).join("")}</div>
-      <div class="lista-mtto" id="mtto-filas"></div>
-      <button type="button" class="btn agregar-linea" id="mtto-mas">＋ Agregar actividad</button>
-      <div class="fila"><label>Primera vez el<input type="date" name="inicio" value="${hoy()}" /></label>
-        <label>Proyecto (opcional)<select name="proyecto_id"><option value="">Sin proyecto</option>${E.proyectos.filter((p) => !p.archivado).map((p) => `<option value="${p.id}">${esc(p.nombre)}</option>`).join("")}</select></label></div>
-      <p class="ayuda">Cada actividad se repite sola con la frecuencia que elegiste: al marcarla como hecha, aparece la siguiente.</p>
-      <label>¿Quién las hace?</label><div class="r-personas" id="mtto-resp"></div>
+    <form id="form-mtto" class="modal-cuerpo" autocomplete="off" novalidate>
+      <div class="submenus">
+      ${seccionD("equipo", "🛠 Equipo o lugar", `<label>Equipo o lugar<input name="lugar" required placeholder="Ej.: Aire acondicionado · Local 27" /></label>
+        <label>Tipo de equipo</label>
+        <div class="seg-estado" id="mtto-tipos">${[...Object.keys(PRESETS_MTTO).map((k) => [k, k]), ...guardadas.map((g) => ["g:" + g.id, "⭐ " + g.nombre]), ["", "Personalizado"]]
+          .map(([k, v]) => `<button type="button" class="pill" data-tipo="${esc(k)}">${esc(v)}</button>`).join("")}</div>`, { abierta: true, resumen: "Falta escribirlo" })}
+      ${seccionD("actividades", "☑ Actividades y cada cuánto", `<div class="lista-mtto" id="mtto-filas"></div>
+        <button type="button" class="btn agregar-linea" id="mtto-mas">＋ Agregar actividad</button>
+        <p class="ayuda">Cada actividad se repite sola: al marcarla como hecha, aparece la siguiente.</p>`, { abierta: true, resumen: "Ninguna" })}
+      ${seccionD("fechas", "📅 Comienza y termina", `<div class="props">
+          ${propF("Comienza", `<input type="date" name="inicio" class="fecha-chica" value="${hoy()}" aria-label="Cuándo comienza" /><small class="ayuda">La primera vez de todas las actividades.</small>`)}
+          ${propF("Termina", `<div class="campo-limpiar"><input type="date" name="hasta" class="fecha-chica" aria-label="Cuándo termina" />${btnLimpiar("hasta", "Sin fecha de finalización")}</div>
+            <small class="ayuda">En blanco = sin fecha de finalización. Si pones una fecha, el plan termina ese día.</small>`)}
+        </div>`, { resumen: "Comienza hoy · sin fecha de fin" })}
+      ${seccionD("quien", "👤 Quién y proyecto", `<label>¿Quién las hace?</label><div class="r-personas" id="mtto-resp"></div>
+        <label>Proyecto (opcional)<select name="proyecto_id"><option value="">Sin proyecto</option>${E.proyectos.filter((p) => !p.archivado).map((p) => `<option value="${p.id}">${esc(p.nombre)}</option>`).join("")}</select></label>`, { resumen: "Yo · Sin proyecto" })}
+      </div>
       ${esAdmin() ? `<label class="interruptor"><input type="checkbox" name="guardar" /><span class="sw"></span><span><strong>Guardar como plantilla</strong><small>Para usar la misma lista en otros equipos o locales.</small></span></label>` : ""}
       <div class="modal-pie"><div class="der"><button type="button" class="btn" data-cerrar>Cancelar</button><button class="btn primario">Programar</button></div></div>
     </form>`);
   const f = $("#form-mtto");
   const pintarFilas = () => {
-    $("#mtto-filas").innerHTML = st.filas.map((r, i) => `<div class="fila-mtto" data-i="${i}"><input value="${esc(r[0])}" data-campo="0" placeholder="Actividad" />
-      <select data-campo="1" aria-label="Cada cuánto">${optsFrec(r[1])}</select>
-      <button type="button" class="btn-icono" data-quitar aria-label="Quitar">🗑</button></div>`).join("") || `<p class="ayuda">Elige un tipo de equipo o agrega actividades.</p>`;
+    $("#mtto-filas").innerHTML = st.filas.map((r, i) => { const [rep, n] = clave(r[1]).split(":");
+      return `<div class="fila-mtto" data-i="${i}"><input value="${esc(r[0])}" data-campo="0" placeholder="Actividad" aria-label="Actividad" />
+      <div class="rep-cada"><span class="suave">Cada</span><input type="number" min="1" max="366" inputmode="numeric" class="num-chico" data-campo="n" value="${n}" aria-label="Cada cuántos" />
+        <select data-campo="u" aria-label="Días, semanas, meses o años">${unidades(rep, +n)}</select></div>
+      <button type="button" class="btn-icono" data-quitar aria-label="Quitar">🗑</button></div>`; }).join("") || `<p class="ayuda">Elige un tipo de equipo o agrega actividades.</p>`;
+    const n = st.filas.filter((r) => r[0].trim()).length;
+    resumenSec("actividades", n ? `${n} ${n === 1 ? "actividad" : "actividades"}` : "Ninguna");
   };
-  const pintarResp = () => { $("#mtto-resp").innerHTML = E.perfiles.filter((p) => p.rol !== "invitado").map((p) => `<button type="button" data-p="${p.id}" class="${st.resp === p.id ? "activo" : ""}">${avatar(p)}<span>${esc(p.id === E.yo.id ? "Yo" : p.nombre.split(" ")[0])}</span></button>`).join(""); };
+  const pintarResp = () => { $("#mtto-resp").innerHTML = E.perfiles.filter((p) => p.rol !== "invitado").map((p) => `<button type="button" data-p="${p.id}" class="${st.resp === p.id ? "activo" : ""}">${avatar(p)}<span>${esc(p.id === E.yo.id ? "Yo" : p.nombre.split(" ")[0])}</span></button>`).join(""); resumenSec("quien", resQuien()); };
   pintarFilas(); pintarResp();
   $("#mtto-tipos").onclick = (e) => { const b = e.target.closest("[data-tipo]"); if (!b) return;
     $$("#mtto-tipos .pill").forEach((x) => x.classList.toggle("activo", x === b));
     const k = b.dataset.tipo;
     st.filas = k.startsWith("g:") ? (E.plantillas.find((x) => x.id === k.slice(2))?.datos.actividades || []).map((r) => [...r]) : (PRESETS_MTTO[k] || [["", "mensual"]]).map((r) => [...r]);
     if (k && !k.startsWith("g:") && !f.lugar.value) f.lugar.value = k + " · ";
-    pintarFilas(); };
-  $("#mtto-filas").addEventListener("input", (e) => { const fila = e.target.closest(".fila-mtto"); if (fila) st.filas[+fila.dataset.i][+e.target.dataset.campo] = e.target.value; });
-  $("#mtto-filas").addEventListener("change", (e) => { const fila = e.target.closest(".fila-mtto"); if (fila) st.filas[+fila.dataset.i][+e.target.dataset.campo] = e.target.value; });
+    pintarFilas(); resLugar(); };
+  // Guarda lo escrito en cada fila: el título tal cual y la frecuencia como «unidad:número»
+  const leerFila = (e) => {
+    const fila = e.target.closest(".fila-mtto"); if (!fila) return;
+    const r = st.filas[+fila.dataset.i], campo = e.target.dataset.campo;
+    if (campo === "0") { r[0] = e.target.value; return; }
+    const n = Math.min(366, Math.max(1, Math.round(+fila.querySelector("[data-campo=n]").value) || 1)), u = fila.querySelector("[data-campo=u]").value;
+    r[1] = `${u}:${n}`;
+    const sel = fila.querySelector("[data-campo=u]");  // «mes» o «meses» según el número
+    if (sel.dataset.plural !== String(n > 1)) { sel.innerHTML = unidades(u, n); sel.dataset.plural = String(n > 1); }
+  };
+  $("#mtto-filas").addEventListener("input", leerFila);
+  $("#mtto-filas").addEventListener("change", (e) => { leerFila(e); if (e.target.dataset.campo === "n") e.target.value = clave(st.filas[+e.target.closest(".fila-mtto").dataset.i][1]).split(":")[1];
+    const n = st.filas.filter((r) => r[0].trim()).length; resumenSec("actividades", n ? `${n} ${n === 1 ? "actividad" : "actividades"}` : "Ninguna"); });
   $("#mtto-filas").addEventListener("click", (e) => { const b = e.target.closest("[data-quitar]"); if (b) { st.filas.splice(+b.closest(".fila-mtto").dataset.i, 1); pintarFilas(); } });
-  $("#mtto-mas").onclick = () => { st.filas.push(["", "mensual"]); pintarFilas(); $("#mtto-filas .fila-mtto:last-child input")?.focus(); };
+  $("#mtto-mas").onclick = () => { st.filas.push(["", "mensual:1"]); pintarFilas(); $("#mtto-filas .fila-mtto:last-child input")?.focus(); };
   $("#mtto-resp").onclick = (e) => { const b = e.target.closest("[data-p]"); if (b) { st.resp = b.dataset.p; pintarResp(); } };
+  f.proyecto_id.addEventListener("change", () => resumenSec("quien", resQuien()));
+  const resLugar = () => resumenSec("equipo", esc(f.lugar.value.trim().replace(/[·\s]+$/, "")) || "Falta escribirlo");
+  f.lugar.addEventListener("input", resLugar);
+  f.inicio.addEventListener("change", () => resumenSec("fechas", resFechas()));
+  f.hasta.addEventListener("change", () => resumenSec("fechas", resFechas()));
   f.addEventListener("submit", async (e) => {
     e.preventDefault();
     const lugar = f.lugar.value.trim().replace(/[·\s]+$/, ""), filas = st.filas.filter((r) => r[0].trim());
-    if (!lugar) return aviso("Escribe el equipo o lugar", true);
-    if (!filas.length) return aviso("Agrega al menos una actividad", true);
+    $$(".campo-error", f).forEach((x) => x.classList.remove("campo-error"));
+    if (!lugar) { f.lugar.classList.add("campo-error"); abrirSeccion("equipo", f.lugar); return aviso("Escribe el equipo o lugar", true); }
+    if (!filas.length) { abrirSeccion("actividades"); return aviso("Agrega al menos una actividad", true); }
+    const inicio = f.inicio.value || hoy(), hasta = f.hasta.value || null;
+    if (hasta && hasta < inicio) { f.hasta.classList.add("campo-error"); abrirSeccion("fechas", f.hasta); return aviso("«Termina» no puede ser antes de «Comienza».", true); }
+    if (!confirmarFechaLejana(f, inicio)) return;
     const btn = f.querySelector(".primario"); btn.disabled = true; btn.textContent = "Programando…";
     try {
       const filasIns = filas.map(([t, r]) => { const [rep, n] = clave(r).split(":");
-        return { titulo: `${t.trim()} — ${lugar}`, descripcion: `Plan de mantenimiento: ${lugar}`, fecha_limite: f.inicio.value || hoy(),
+        return { titulo: `${t.trim()} — ${lugar}`, descripcion: `Plan de mantenimiento: ${lugar}`, fecha_limite: inicio, repetir_hasta: hasta,
           repetir: rep, repetir_cada: +n || 1, prioridad: 3, proyecto_id: f.proyecto_id.value || null, creado_por: E.yo.id, asignado_a: st.resp }; });
       const { error } = await sb.from("tareas").insert(filasIns);
       if (error) throw error;
@@ -1405,7 +1452,8 @@ function vistaProyecto() {
   const p = proyecto(E.proyectoId);
   if (!p) { location.hash = "proyectos"; return; }
   const ed = esEncargado(p.id);
-  const borradorCom = !modal.open ? $("#contenido #form-comentario textarea")?.value : "";
+  // La caja de comentarios del proyecto se conserva tal cual al redibujar (texto, adjunto y subida en curso)
+  const hiloViejo = $(`#contenido .hilo-proyecto[data-pid="${p.id}"]`);
   const abiertasAntes = new Set($$("#contenido details.etapa-det[open]").map((d) => d.dataset.sid));
   const habiaDetalles = !!$("#contenido details.etapa-det");
   const ganttAbierto = $("#contenido details.gantt-det")?.open;
@@ -1471,12 +1519,13 @@ function vistaProyecto() {
     ${ed && !fases.length ? `<p class="ayuda" style="text-align:center">¿Trabajas por etapas? <button class="btn texto" data-editar-proy="${p.id}" data-tab="fases">＋ Crear etapas</button></p>` : ""}
     ${bloqueSueltas}
     <details class="gantt-det grupo" ${ganttAbierto ? "open" : ""}><summary><strong>📊 Cronograma</strong></summary>${gantt(items)}</details>
-    <section class="grupo"><h3>💬 Comentarios del proyecto</h3>
+    <section class="grupo hilo-proyecto" data-pid="${p.id}"><h3>💬 Comentarios del proyecto</h3>
       ${formComentarioHTML("Avance, acuerdo, problema o foto de la obra…")}
-      <div id="lista-comentarios" style="margin-top:.8rem"><div class="spinner chico"></div></div></section>`);
-  if (borradorCom) { const ta = $("#form-comentario textarea"); if (ta) ta.value = borradorCom; }
+      ${listaComentariosHTML('style="margin-top:.8rem"')}</section>`);
   $("#editar-proyecto")?.addEventListener("click", () => modalProyecto(p));
-  activarHilo({ proyecto_id: p.id, seccion_id: null, todos: true });
+  const hueco = $("#contenido .hilo-proyecto");
+  if (hiloViejo) hueco.replaceWith(hiloViejo);
+  else activarHilo({ proyecto_id: p.id, seccion_id: null, todos: true }, hueco);
 }
 // Cerrar o reabrir una etapa (desde el proyecto o desde su hoja)
 async function alternarCierreEtapa(sid) {
@@ -1755,26 +1804,30 @@ async function marcarSugerencia(id, estado) {
 function modalFreedcamp() {
   const fc = conexion("freedcamp");
   abrirModal(cabezaModal("Conectar Freedcamp") + `
-    <form id="form-fc" class="modal-cuerpo" autocomplete="off">
-      <ol class="pasos-fc">
+    <form id="form-fc" class="modal-cuerpo" autocomplete="off" novalidate>
+      <div class="submenus">
+      ${seccionD("pasos", "📋 Cómo sacar la llave en Freedcamp", `<ol class="pasos-fc">
         <li>En Freedcamp toca tu nombre (arriba a la derecha) → <b>My Account</b> → <b>Integrations</b> (o <b>API</b>).</li>
         <li>Crea una llave <b>Secured</b> (segura). Te pedirá tu contraseña para mostrar el <b>API secret</b>.</li>
-        <li>Copia la <b>API key</b> y el <b>API secret</b> y pégalos aquí.</li>
-      </ol>
-      <label>API key<input name="llave" type="password" ${fc ? `placeholder="Guardada · déjala vacía para no cambiarla"` : "required"} autocomplete="off" spellcheck="false" /></label>
-      <label>API secret <span class="ayuda">(recomendado: las llaves sin secret vencen a los 30 días)</span><input name="secreto" type="password" autocomplete="off" spellcheck="false" /></label>
-      <label>¿Qué tareas traer?</label>
-      <div class="seg-rol-app">
+        <li>Copia la <b>API key</b> y el <b>API secret</b> y pégalos abajo.</li>
+      </ol>`, { abierta: !fc, resumen: "3 pasos" })}
+      ${seccionD("llave", "🔑 Llave", `<label>API key<input name="llave" type="password" ${fc ? `placeholder="Guardada · déjala vacía para no cambiarla"` : ""} autocomplete="off" spellcheck="false" /></label>
+        <label>API secret <span class="ayuda">(recomendado: las llaves sin secret vencen a los 30 días)</span><input name="secreto" type="password" autocomplete="off" spellcheck="false" /></label>`,
+        { abierta: !fc, resumen: fc ? `<span class="ok-t">Guardada</span>` : "Falta" })}
+      ${seccionD("alcance", "📥 Qué tareas traer", `<div class="seg-rol-app">
         <label class="opcion-card"><input type="radio" name="alcance" value="mias" ${fc?.alcance !== "todas" ? "checked" : ""}/><span><strong>Las mías</strong><small>Solo las tareas asignadas a ti</small></span></label>
         <label class="opcion-card"><input type="radio" name="alcance" value="todas" ${fc?.alcance === "todas" ? "checked" : ""}/><span><strong>Todas</strong><small>Todas las tareas abiertas de tus proyectos</small></span></label>
+      </div>`, { abierta: !!fc, resumen: fc?.alcance === "todas" ? "Todas" : "Las mías" })}
       </div>
       <p class="ayuda">🔒 La llave se guarda cifrada en el servidor. Ni la app ni nadie del equipo la puede volver a ver; solo se usa para leer tus tareas de Freedcamp. No compartas la llave por chat ni por correo.</p>
       <div class="modal-pie">${fc ? `<button type="button" class="btn texto rojo-t" id="fc-desconectar">Desconectar</button>` : ""}
         <div class="der"><button type="button" class="btn" data-cerrar>Cancelar</button><button class="btn primario">${fc ? "Guardar" : "Conectar y revisar"}</button></div></div>
     </form>`);
   const f = $("#form-fc");
+  f.addEventListener("change", (e) => { if (e.target.name === "alcance") resumenSec("alcance", e.target.value === "todas" ? "Todas" : "Las mías"); });
   f.addEventListener("submit", async (e) => {
     e.preventDefault();
+    if (!fc && !f.llave.value.trim()) { f.llave.classList.add("campo-error"); abrirSeccion("llave", f.llave); return aviso("Pega la API key de Freedcamp.", true); }
     const btn = f.querySelector(".primario"); btn.disabled = true;
     const { error } = await sb.rpc("conectar_servicio", { servicio_: "freedcamp", llave_: f.llave.value.trim(), secreto_: f.secreto.value.trim() || null, alcance_: f.alcance.value });
     if (error) { btn.disabled = false; return aviso(errorTexto(error), true); }
@@ -1877,10 +1930,12 @@ function modalUsuario() {
       <label>Correo<input name="email" type="email" required placeholder="correo@empresa.com" autocomplete="off" /></label>
       <label>Contraseña temporal <span class="ayuda">(mínimo 6; compártela con la persona y pídele que la cambie en su perfil)</span>
         <input name="clave" type="text" required minlength="6" autocomplete="off" /></label>
-      <div class="bloque-campo"><span class="bc-titulo">🏗️ Agregar a proyectos <span class="ayuda">opcional</span></span><div class="lista-check">${listaProyectosCheck()}</div></div>
+      ${seccionD("proyectos", "🏗️ Agregar a proyectos", `<p class="ayuda">Opcional. Entra como miembro en los que marques.</p><div class="lista-check">${listaProyectosCheck()}</div>`, { resumen: "Ninguno" })}
       <div class="modal-pie"><div class="der"><button type="button" class="btn" data-cerrar>Cancelar</button><button class="btn primario">Crear usuario</button></div></div>
     </form>`);
   setTimeout(() => $("#form-usuario [name=nombre]")?.focus(), 50);
+  $("#form-usuario").addEventListener("change", (e) => { if (e.target.name !== "proy") return;
+    const n = $$("[name=proy]:checked", e.target.form).length; resumenSec("proyectos", n ? `${n} ${n === 1 ? "proyecto" : "proyectos"}` : "Ninguno"); });
   $("#form-usuario").addEventListener("submit", async (e) => {
     e.preventDefault();
     const f = e.target, btn = f.querySelector(".primario");
@@ -1903,39 +1958,35 @@ function modalGestionar(id) {
     return `<div class="eq-fila ${r}" data-pid="${x.id}"><div class="eq-persona"><span class="punto grande" style="background:${esc(x.color)}"></span><div><strong>${esc(x.nombre)}</strong><small>${x.responsable_id === id ? "★ Responsable principal" : "&nbsp;"}</small></div></div>
       <div class="seg-rol">${Object.entries(ROL_EQ).map(([k, v]) => `<button type="button" data-rol-eq="${k}" class="${r === k ? "activo" : ""}" ${k === "encargado" && p.rol === "invitado" ? "disabled" : ""}>${v}</button>`).join("")}</div></div>`;
   }).join("") || `<p class="ayuda">No hay proyectos activos.</p>`;
+  const resProys = () => {
+    const ms = E.miembros.filter((m) => m.usuario_id === id && proyecto(m.proyecto_id) && !proyecto(m.proyecto_id).archivado), enc = ms.filter((m) => m.encargado).length;
+    return ms.length ? `En ${ms.length} ${ms.length === 1 ? "proyecto" : "proyectos"}${enc ? ` · encargado en ${enc}` : ""}` : "En ninguno";
+  };
   abrirModal(cabezaModal("👤 Usuario", `${p.nombre} · ${p.email}`) + `
-    <div class="modal-cuerpo">
-      <div class="tabs-modal">${[["datos", "📝 Datos"], ["proyectos", "🏗️ Proyectos"], ["seguridad", "🔑 Acceso"]].map(([k, v]) => `<button type="button" data-tab-m="${k}">${v}</button>`).join("")}</div>
-      <form id="form-gestion" class="tab-m" data-panel="datos">
+    <div class="modal-cuerpo"><div class="submenus">
+      ${seccionD("datos", "📝 Datos", `<form id="form-gestion" class="form-col">
         ${bloqueFoto(p)}
         <label>Nombre<input name="nombre" required value="${esc(p.nombre)}" /></label>
         <label>Rol ${yo ? `<span class="ayuda">(no puedes cambiar tu propio rol)</span>` : ""}</label>${pillsRol(p.rol, yo)}
         <label>Correo<input value="${esc(p.email)}" disabled /></label>
         <div class="modal-pie"><div class="der"><button type="button" class="btn" data-cerrar>Cancelar</button><button class="btn primario">Guardar</button></div></div>
-      </form>
-      <section class="tab-m" data-panel="proyectos">
-        <p class="ayuda">Toca para cambiar su papel en cada proyecto. <strong>Se guarda al instante.</strong></p>
-        <div class="lista-eq" id="g-proys">${filasProy()}</div>
-      </section>
-      <section class="tab-m" data-panel="seguridad">
-        <div class="bloque-campo"><span class="bc-titulo">🔑 Nueva contraseña temporal</span>
+      </form>`, { abierta: true, resumen: ROLES[p.rol] })}
+      ${seccionD("proyectos", "🏗️ Proyectos", `<p class="ayuda">Toca para cambiar su papel en cada proyecto. <strong>Se guarda al instante.</strong></p>
+        <div class="lista-eq" id="g-proys">${filasProy()}</div>`, { resumen: resProys() })}
+      ${seccionD("seguridad", "🔑 Acceso", `<div class="bloque-campo"><span class="bc-titulo">🔑 Nueva contraseña temporal</span>
           <div class="fila-agregar"><input id="g-clave" type="text" minlength="6" placeholder="Mínimo 6 caracteres" autocomplete="off" /><button type="button" class="btn primario chico" id="g-cambiar-clave">Cambiar</button></div>
           <p class="ayuda">Compártela con la persona y pídele que la cambie en su perfil.</p></div>
         <div class="lista-acciones">
           ${c && !c.confirmado ? `<button type="button" class="accion-fila" id="g-confirmar"><span>✉️</span><span><strong>Confirmar cuenta</strong><small>Su correo no está confirmado; esto le permite entrar ya.</small></span></button>` : ""}
           ${yo ? "" : `<button type="button" class="accion-fila peligro" id="g-eliminar"><span>🗑</span><span><strong>Eliminar a ${esc(p.nombre)}</strong><small>Sus tareas quedan sin asignar y sus comentarios se conservan sin autor.</small></span></button>`}
-        </div>
-      </section>
-    </div>`);
-  const verTab = (k) => { $$("#modal-cuerpo [data-tab-m]").forEach((b) => b.classList.toggle("activo", b.dataset.tabM === k)); $$("#modal-cuerpo .tab-m").forEach((x) => (x.hidden = x.dataset.panel !== k)); };
-  verTab("datos");
+        </div>`, { resumen: c && !c.confirmado ? `<span class="rojo-t">Correo sin confirmar</span>` : "Contraseña y cuenta" })}
+    </div></div>`);
   activarBloqueFoto($("#form-gestion"));
-  $("#modal-cuerpo .tabs-modal").onclick = (e) => { const b = e.target.closest("[data-tab-m]"); if (b) verTab(b.dataset.tabM); };
   $("#g-proys").onclick = async (e) => {
     const b = e.target.closest("[data-rol-eq]"); if (!b || b.disabled || b.classList.contains("activo")) return;
     const fila = b.closest(".eq-fila"); fila.classList.add("guardando");
     const ok = await ponerRolEquipo(fila.dataset.pid, id, b.dataset.rolEq);
-    $("#g-proys").innerHTML = filasProy(); if (ok) render();
+    $("#g-proys").innerHTML = filasProy(); resumenSec("proyectos", resProys()); if (ok) render();
   };
   $("#form-gestion").addEventListener("submit", async (e) => {
     e.preventDefault();
@@ -2362,30 +2413,35 @@ async function activarAvisos() {
 // =====================================================================
 const modal = $("#modal");
 let modalTareaId = null;
-// Hilo de comentarios abierto: { tarea_id } o { proyecto_id, seccion_id } (seccion_id null = proyecto general)
-let hiloActual = null;
-const claveHilo = (r) => r ? (r.tarea_id ? "t:" + r.tarea_id : `p:${r.proyecto_id}:${r.seccion_id || ""}`) : "";
-const formComentarioHTML = (ph = "Escribe un comentario o avance…") => `<form class="nuevo-comentario" id="form-comentario">
-      <textarea name="texto" placeholder="${ph}" style="min-height:60px"></textarea>
-      <div id="previa" class="oculto"></div>
+// Hilos de comentarios: { tarea_id } o { proyecto_id, seccion_id } (seccion_id null = proyecto general).
+// Puede haber dos a la vez (la página del proyecto y una ventana encima): cada caja trabaja solo con lo suyo.
+const claveHilo = (r) => r ? (r.tarea_id ? "t:" + r.tarea_id : `p:${r.proyecto_id}:${r.seccion_id || ""}${r.todos ? ":todos" : ""}`) : "";
+const formComentarioHTML = (ph = "Escribe un comentario o avance…") => `<form class="nuevo-comentario" autocomplete="off">
+      <textarea name="texto" placeholder="${ph}" style="min-height:60px" aria-label="Comentario"></textarea>
+      <div class="previa oculto"></div>
       <div class="acciones"><label class="adjuntar">📎 Adjuntar foto o archivo<input type="file" name="archivo" /></label><button class="btn primario chico" type="submit">Enviar</button></div>
     </form>`;
-function activarHilo(ref) {
-  hiloActual = ref;
-  cargarHilo(ref);
-  const fc = $("#form-comentario"); if (!fc) return;
-  fc.archivo.addEventListener("change", () => {
-    const file = fc.archivo.files[0], pv = $("#previa");
-    if (!file) return pv.classList.add("oculto");
-    pv.classList.remove("oculto");
-    pv.innerHTML = file.type.startsWith("image/") ? `<img class="vista-previa" src="${URL.createObjectURL(file)}" alt="" />` : `<span class="archivo">📄 ${esc(file.name)} <small>${fmtTam(file.size)}</small></span>`;
-  });
-  fc.addEventListener("submit", (e) => { e.preventDefault(); enviarComentario(ref, fc); });
+const listaComentariosHTML = (estilo = "") => `<div class="lista-comentarios" ${estilo}><div class="spinner chico"></div></div>`;
+// Conecta la caja de comentarios que está dentro de «raiz» (por defecto, la ventana abierta)
+function activarHilo(ref, raiz = $("#modal-cuerpo")) {
+  const lista = $(".lista-comentarios", raiz), fc = $("form.nuevo-comentario", raiz);
+  if (lista) { lista.dataset.hilo = claveHilo(ref); lista.hilo = ref; cargarHilo(ref, lista); }
+  if (!fc || fc.hilo) return;
+  fc.hilo = ref;
+  fc.archivo.addEventListener("change", () => mostrarPrevia(fc));
+  fc.addEventListener("submit", (e) => { e.preventDefault(); enviarComentario(ref, fc, lista); });
+}
+function mostrarPrevia(fc) {
+  const file = fc.archivo.files[0], pv = $(".previa", fc); if (!pv) return;
+  if (!file) { pv.classList.add("oculto"); pv.innerHTML = ""; return; }
+  pv.classList.remove("oculto");
+  pv.innerHTML = (file.type.startsWith("image/") ? `<img class="vista-previa" src="${URL.createObjectURL(file)}" alt="" />` : `<span class="archivo">📄 ${esc(file.name)} <small>${fmtTam(file.size)}</small></span>`)
+    + `<button type="button" class="btn-icono quitar-adjunto" title="Quitar el adjunto" aria-label="Quitar el adjunto">✕</button>`;
 }
 function abrirModal(html) { $("#modal-cuerpo").innerHTML = html; if (!modal.open) modal.showModal(); }
 function cerrarModal() { modal.close(); }
 // El evento "close" llega después; si ya se abrió otro modal, no se borra
-modal.addEventListener("close", () => { if (!modal.open) { modalTareaId = null; hiloActual = null; $("#modal-cuerpo").innerHTML = ""; } });
+modal.addEventListener("close", () => { if (!modal.open) { modalTareaId = null; $("#modal-cuerpo").innerHTML = ""; } });
 modal.addEventListener("click", (e) => { if (e.target === modal) cerrarModal(); });
 const PALETA = ["#ffb300", "#f97316", "#ef4444", "#ec4899", "#8b5cf6", "#3b82f6", "#06b6d4", "#10b981", "#84cc16", "#64748b"];
 const selectorColor = (valor = "#ffb300") => `<div class="colores">${PALETA.map((c) => `<label class="color-op" style="--c:${c}"><input type="radio" name="color_op" value="${c}" ${valor.toLowerCase() === c ? "checked" : ""}/><span></span></label>`).join("")}
@@ -2398,6 +2454,25 @@ document.addEventListener("change", (e) => {
   if (e.target.name === "color" && e.target.type === "color") $$("[name=color_op]", f).forEach((x) => (x.checked = false));
 });
 const cabezaModal = (t, sub = "") => `<div class="modal-cabeza"><div class="mc-titulos"><h3>${t}</h3>${sub ? `<small>${esc(sub)}</small>` : ""}</div><button class="btn-icono" type="button" data-cerrar aria-label="Cerrar">✕</button></div>`;
+// Submenús de las ventanas: un encabezado (con lo elegido a la derecha) que se despliega al tocarlo
+const seccionD = (clave, titulo, cuerpo, { abierta = false, resumen = "" } = {}) =>
+  `<details class="sd" data-sec="${clave}" ${abierta ? "open" : ""}><summary><span class="sd-t">${titulo}</span><span class="sd-r" data-resumen="${clave}">${resumen}</span></summary><div class="sd-c">${cuerpo}</div></details>`;
+const resumenSec = (clave, html) => { const x = $(`#modal-cuerpo [data-resumen="${clave}"]`); if (x) x.innerHTML = html; };
+// Abre un submenú y lo muestra (para abrir una ventana en una parte concreta o señalar un error)
+function abrirSeccion(clave, el = null) {
+  const d = $(`#modal-cuerpo details.sd[data-sec="${clave}"]`); if (!d) return;
+  d.open = true;
+  setTimeout(() => (el || d).scrollIntoView({ behavior: "smooth", block: el ? "center" : "start" }), 60);
+}
+const abrirPadre = (el) => { const d = el?.closest("details"); if (d) d.open = true; };
+const propF = (etq, campo) => `<div class="prop"><span class="prop-l">${etq}</span><div class="prop-c">${campo}</div></div>`;
+const btnLimpiar = (campo, txt) => `<button type="button" class="btn-icono limpiar-campo" data-limpiar="${campo}" title="${txt}" aria-label="${txt}">✕</button>`;
+// Botones ✕ que vacían un campo (hora, fechas opcionales) en cualquier ventana
+$("#modal-cuerpo").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-limpiar]"); if (!b) return;
+  const campo = b.closest("form")?.elements[b.dataset.limpiar]; if (!campo) return;
+  campo.value = ""; campo.dispatchEvent(new Event("change", { bubbles: true }));
+});
 $("#modal-cuerpo").addEventListener("click", (e) => { if (e.target.closest("[data-cerrar]")) cerrarModal(); });
 
 // ---------- Tarea ----------
@@ -2420,53 +2495,66 @@ function modalTarea(t = null, valores = {}) {
     personas: nueva ? [def.asignado_a, ...(valores.extras || [])].filter(Boolean) : asignadosDe(t) };
 
   const rd = normRep(def.repetir, def.repetir_cada);
-  const finRep = def.repetir_hasta ? "fecha" : def.repetir_veces ? "veces" : "nunca";
+  // Hasta v3.24 existía «después de N veces»: aquí se muestra como la fecha de la última vez
+  let finRep = def.repetir_hasta || "";
+  if (!finRep && def.repetir_veces && rd.repetir !== "no" && def.fecha_limite) {
+    finRep = def.fecha_limite;
+    for (let i = 1; i < Math.min(def.repetir_veces, 999); i++) finRep = siguienteFecha(finRep, rd.repetir, rd.cada);
+  }
   const optsProyecto = `<option value="">Sin proyecto</option>` + E.proyectos.filter((p) => !p.archivado || p.id === def.proyecto_id)
     .map((p) => `<option value="${p.id}" ${p.id === def.proyecto_id ? "selected" : ""}>${esc(p.nombre)}</option>`).join("");
-  const optsSeccion = (pid, sel) => `<option value="">Sin etapa</option>` + seccionesDe(pid).map((s) => `<option value="${s.id}" ${s.id === sel ? "selected" : ""}>${esc(s.nombre)}</option>`).join("");
-  const opts = (obj, sel) => Object.entries(obj).map(([k, v]) => `<option value="${k}" ${String(k) === String(sel) ? "selected" : ""}>${v}</option>`).join("");
-  const optsDur = `<option value="">—</option>` + DURACIONES.map((m) => `<option value="${m}" ${m === def.duracion_min ? "selected" : ""}>${fmtDur(m)}</option>`).join("");
+  const optsSeccion = (pid, sel) => !pid ? `<option value="">Primero elige el proyecto</option>`
+    : !seccionesDe(pid).length ? `<option value="">Este proyecto no tiene etapas</option>`
+    : `<option value="">Sin etapa</option>` + seccionesDe(pid).map((s) => `<option value="${s.id}" ${s.id === sel ? "selected" : ""}>${esc(s.nombre)}</option>`).join("");
+  const optsDur = `<option value="">Sin duración</option>` + DURACIONES.map((m) => `<option value="${m}" ${m === def.duracion_min ? "selected" : ""}>${fmtDur(m)}</option>`).join("");
+  // Lo que se lee a la derecha de cada submenú, aunque esté cerrado
+  const resProy = (pid, sid) => pid && proyecto(pid) ? esc(proyecto(pid).nombre) + (sid && seccion(sid) ? ` › ${esc(seccion(sid).nombre)}` : "") : "Sin proyecto";
+  const resHora = (h, d) => h ? horaCorta(h) + (+d ? ` · ${fmtDur(+d)}` : "") : +d ? `Dura ${fmtDur(+d)}` : "Sin hora";
+  const resRep = (rep, cada, hasta) => rep === "no" ? "No se repite" : esc(textoRepeticion({ repetir: rep, repetir_cada: cada }, false)) + (hasta ? ` · hasta el ${fechaCorta(hasta)}` : "");
+  const resDesde = (d) => d ? `Desde el ${fechaCompleta(d)}` : "Siempre visible";
+  const resEtq = () => esc([...pend.etiquetas].map((id) => etiqueta(id)?.nombre).filter(Boolean).map((n) => "@" + n).join(", ")) || "Ninguna";
+  const cuenta = (n, uno, varios, cero) => n ? `${n} ${n === 1 ? uno : varios}` : cero;
+  const nRecs = () => (nueva ? pend.recs.length : recordatoriosDe(t.id).length);
 
   const formulario = editaTodo ? `
-    <form id="form-tarea" class="modal-cuerpo" style="padding:0">
+    <form id="form-tarea" class="modal-cuerpo" style="padding:0" novalidate>
       <input name="titulo" class="titulo-grande" required value="${esc(def.titulo)}" placeholder="¿Qué hay que hacer?" aria-label="Título" />
       <textarea name="descripcion" class="desc-suave" placeholder="Agrega detalles (opcional)" aria-label="Descripción">${esc(def.descripcion)}</textarea>
       <div class="props">
-        <div class="prop"><span class="prop-l">Fecha límite</span><div class="prop-c">
-          <div class="atajos-fecha">${[["Hoy", hoy()], ["Mañana", sumarDias(hoy(), 1)], ["Próx. lunes", sumarDias(hoy(), ((8 - new Date().getDay()) % 7) || 7)], ["Sin fecha", ""]]
+        ${propF("Fecha límite", `<div class="atajos-fecha">${[["Hoy", hoy()], ["Mañana", sumarDias(hoy(), 1)], ["Próx. lunes", sumarDias(hoy(), ((8 - new Date().getDay()) % 7) || 7)], ["Sin fecha", ""]]
             .map(([v, d]) => `<button type="button" class="pill" data-fecha-rapida="${d}">${v}</button>`).join("")}
-            <input type="date" name="fecha_limite" class="fecha-chica" value="${def.fecha_limite || ""}" aria-label="Otra fecha" /></div></div></div>
-        <div class="prop"><span class="prop-l">Responsables</span><div class="prop-c"><div class="selector-chips personas" id="sel-personas"></div>
-          <small class="ayuda">Toca para agregar o quitar. La primera que elijas (★) es la responsable principal.</small>${nueva ? `<div id="sugerencia"></div>` : ""}</div></div>
-        <div class="prop"><span class="prop-l">Prioridad</span><div class="prop-c"><div class="seg-prioridad">${Object.entries(PRIORIDADES).map(([k, v]) =>
-          `<label class="opcion-seg p${k}" title="${v}"><input type="radio" name="prioridad" value="${k}" ${String(k) === String(def.prioridad) ? "checked" : ""}/><span>${v.split(" · ")[1]}</span></label>`).join("")}</div></div></div>
-        <div class="prop"><span class="prop-l">Proyecto</span><div class="prop-c prop-2">
-          <select name="proyecto_id" aria-label="Proyecto">${optsProyecto}</select>
-          <select name="seccion_id" id="campo-fase" aria-label="Etapa" class="${def.proyecto_id && seccionesDe(def.proyecto_id).length ? "" : "oculto"}">${optsSeccion(def.proyecto_id, def.seccion_id)}</select></div></div>
+            <input type="date" name="fecha_limite" class="fecha-chica" value="${def.fecha_limite || ""}" aria-label="Otra fecha" /></div>`)}
+        ${propF("Responsables", `<div class="selector-chips personas" id="sel-personas"></div>
+          <small class="ayuda">Toca para agregar o quitar. La primera que elijas (★) es la responsable principal.</small>${nueva ? `<div id="sugerencia"></div>` : ""}`)}
+        ${propF("Prioridad", `<div class="seg-prioridad">${Object.entries(PRIORIDADES).map(([k, v]) =>
+          `<label class="opcion-seg p${k}" title="${v}"><input type="radio" name="prioridad" value="${k}" ${String(k) === String(def.prioridad) ? "checked" : ""}/><span>${v.split(" · ")[1]}</span></label>`).join("")}</div>`)}
       </div>
-      <details class="mas-opciones" ${def.repetir !== "no" || def.fecha_inicio || def.hora || (t && recordatoriosDe(t.id).length) ? "open" : ""}>
-        <summary>Más opciones <span class="ayuda">hora, repetición, fecha de inicio y recordatorios</span></summary>
-        <div class="props">
-          <div class="prop"><span class="prop-l">Hora</span><div class="prop-c prop-2"><input type="time" name="hora" value="${horaCorta(def.hora)}" aria-label="Hora" />
-            <select name="duracion_min" aria-label="Cuánto dura">${optsDur.replace('<option value="">—</option>', '<option value="">Sin duración</option>').replace(/(<option value="\d+"[^>]*>)/g, "$1Dura ")}</select></div></div>
-          <div class="prop prop-rep"><span class="prop-l">Repetir</span><div class="prop-c">
-            <div class="seg-estado rep-frecuencias">${FRECUENCIAS.map(([k, v]) => `<label class="opcion-seg"><input type="radio" name="repetir" value="${k}" ${k === rd.repetir ? "checked" : ""}/><span>${k === "no" ? "No se repite" : v}</span></label>`).join("")}</div>
-            <div class="rep-detalle ${rd.repetir === "no" ? "oculto" : ""}" id="rep-detalle">
-              <div class="rep-fila"><span class="rep-l">Cada</span><input type="number" name="repetir_cada" min="1" max="366" inputmode="numeric" value="${rd.cada}" class="num-chico" aria-label="Cada cuántos" />
-                <span id="rep-unidad"></span><small class="ayuda">Pon 2 para «cada 2», 3 para «cada 3»…</small></div>
-              <div class="rep-fila"><span class="rep-l">Termina</span><div class="seg-estado rep-fin">
-                <label class="opcion-seg"><input type="radio" name="rep_fin" value="nunca" ${finRep === "nunca" ? "checked" : ""}/><span>Nunca</span></label>
-                <label class="opcion-seg"><input type="radio" name="rep_fin" value="fecha" ${finRep === "fecha" ? "checked" : ""}/><span>En una fecha</span></label>
-                <label class="opcion-seg"><input type="radio" name="rep_fin" value="veces" ${finRep === "veces" ? "checked" : ""}/><span>Después de varias veces</span></label></div></div>
-              <div class="rep-fila ${finRep === "fecha" ? "" : "oculto"}" id="rep-fin-fecha"><span class="rep-l">Último día</span><input type="date" name="repetir_hasta" class="fecha-chica" value="${def.repetir_hasta || ""}" aria-label="Último día de la repetición" /></div>
-              <div class="rep-fila ${finRep === "veces" ? "" : "oculto"}" id="rep-fin-veces"><span class="rep-l">En total</span><input type="number" name="repetir_veces" min="1" max="999" inputmode="numeric" value="${def.repetir_veces || ""}" placeholder="10" class="num-chico" aria-label="Cuántas veces en total" /><span>veces</span></div>
-              <p class="rep-resumen" id="rep-resumen"></p>
-            </div></div></div>
-          <div class="prop"><span class="prop-l">Empieza el</span><div class="prop-c"><input type="date" name="fecha_inicio" class="fecha-chica" value="${def.fecha_inicio || ""}" aria-label="Fecha de inicio" />
-            <small class="ayuda">Opcional. Antes de ese día la tarea no aparece en Hoy; queda en «Empiezan más adelante».</small></div></div>
+      <div class="submenus">
+        ${seccionD("proyecto", "📁 Proyecto", `<div class="props">
+          ${propF("Proyecto", `<select name="proyecto_id" aria-label="Proyecto">${optsProyecto}</select>`)}
+          ${propF("Etapa", `<select name="seccion_id" id="campo-fase" aria-label="Etapa" ${def.proyecto_id && seccionesDe(def.proyecto_id).length ? "" : "disabled"}>${optsSeccion(def.proyecto_id, def.seccion_id)}</select>`)}
+        </div>`, { resumen: resProy(def.proyecto_id, def.seccion_id) })}
+        ${seccionD("hora", "🕒 Hora y duración", `<div class="props">
+          ${propF("Hora", `<div class="campo-limpiar"><input type="time" name="hora" value="${horaCorta(def.hora)}" aria-label="Hora" />${btnLimpiar("hora", "Quitar la hora")}</div>`)}
+          ${propF("Duración", `<select name="duracion_min" aria-label="Cuánto dura">${optsDur}</select>`)}
+        </div>`, { resumen: resHora(def.hora, def.duracion_min) })}
+        ${seccionD("repeticion", "🔁 Repetición", `<div class="props">
+          ${propF("Comienza", `<input type="date" name="rep_comienza" class="fecha-chica" value="${def.fecha_limite || ""}" aria-label="Cuándo comienza" />
+            <small class="ayuda">La primera vez. Es la misma «Fecha límite» de arriba.</small>`)}
+          ${propF("Cada cuánto", `<div class="rep-cada"><input type="number" name="repetir_cada" min="1" max="366" inputmode="numeric" class="num-chico" value="${rd.repetir === "no" ? "" : rd.cada}" placeholder="—" aria-label="Cada cuántos" />
+            <select name="repetir" aria-label="Días, semanas, meses o años" data-plural="${rd.cada > 1 ? 1 : 0}">${optsUnidad(rd.repetir, rd.cada)}</select></div>
+            <small class="ayuda">Ej.: 1 día (diariamente) · 2 días · 3 días · 2 semanas · 1 mes · 1 año.</small>`)}
+          ${propF("Termina", `<div class="campo-limpiar"><input type="date" name="repetir_hasta" class="fecha-chica" value="${finRep}" aria-label="Cuándo termina" />${btnLimpiar("repetir_hasta", "Sin fecha de finalización")}</div>
+            <small class="ayuda">En blanco = sin fecha de finalización. Si pones una fecha, la serie termina ese día.</small>`)}
         </div>
-        ${seccionRecordatorios()}
-      </details>
+        <p class="rep-resumen" id="rep-resumen"></p>`, { resumen: resRep(rd.repetir, rd.cada, finRep) })}
+        ${seccionD("recordatorios", "⏰ Recordatorios", cuerpoRecordatorios(), { resumen: cuenta(nRecs(), "recordatorio", "recordatorios", "Ninguno") })}
+        ${seccionD("etiquetas", "🏷️ Etiquetas", cuerpoEtiquetas(), { resumen: resEtq() })}
+        ${seccionD("desde", "👁 Mostrar desde", `<div class="props">
+          ${propF("Desde el", `<div class="campo-limpiar"><input type="date" name="fecha_inicio" class="fecha-chica" value="${def.fecha_inicio || ""}" aria-label="Mostrar desde" />${btnLimpiar("fecha_inicio", "Quitar")}</div>
+            <small class="ayuda">Opcional. Antes de ese día la tarea no aparece en «Hoy»; queda en «Empiezan más adelante». En blanco = se ve desde ya.</small>`)}
+        </div>`, { resumen: resDesde(def.fecha_inicio) })}
+      </div>
       <div class="modal-pie">
         ${puedeBorrar ? `<button type="button" class="btn peligro" id="borrar-tarea">Eliminar</button>` : ""}
         <div class="der"><button type="button" class="btn" data-cerrar>Cancelar</button>
@@ -2478,23 +2566,25 @@ function modalTarea(t = null, valores = {}) {
       ${t.descripcion ? `<p style="white-space:pre-wrap;margin:.2rem 0 .4rem">${esc(t.descripcion)}</p>` : ""}
       <div>📁 <strong>${esc(proyecto(t.proyecto_id)?.nombre || "Bandeja")}</strong>${seccion(t.seccion_id) ? " › " + esc(seccion(t.seccion_id).nombre) : ""} · ${PRIORIDADES[t.prioridad]}</div>
       <div>📅 <strong>${t.fecha_limite ? formatoFecha(t.fecha_limite) : "Sin fecha"}${t.hora ? " " + horaCorta(t.hora) : ""}</strong>${t.duracion_min ? ` · ⏱ ${fmtDur(t.duracion_min)}` : ""}</div>
-      ${t.fecha_inicio ? `<div>⏳ Inicia: <strong>${formatoFecha(t.fecha_inicio)}</strong></div>` : ""}
+      ${t.fecha_inicio ? `<div>👁 Se muestra desde: <strong>${formatoFecha(t.fecha_inicio)}</strong></div>` : ""}
       ${t.repetir !== "no" ? `<div>🔁 ${esc(textoRepeticion(t))}</div>` : ""}
       ${t.parent_id && tarea(t.parent_id) ? `<div>↳ Subtarea de <a data-abrir-padre="${t.parent_id}">${esc(tarea(t.parent_id).titulo)}</a></div>` : ""}
       <div>Asignada a <strong>${esc(asignadosDe(t).map((id) => perfil(id)?.nombre).filter(Boolean).join(", ") || "—")}</strong> por <strong>${esc(perfil(t.creado_por)?.nombre || "—")}</strong></div>
     </div>
-    ${editaExtras ? seccionEtiquetas() + seccionRecordatorios() : `<div class="tarea-meta">${etiquetasDe(t.id).map(chipEtq).join("")}</div>`}`;
+    ${editaExtras ? `<div class="submenus">${seccionD("etiquetas", "🏷️ Etiquetas", cuerpoEtiquetas(), { resumen: resEtq() })}
+      ${seccionD("recordatorios", "⏰ Recordatorios", cuerpoRecordatorios(), { resumen: cuenta(nRecs(), "recordatorio", "recordatorios", "Ninguno") })}</div>`
+      : `<div class="tarea-meta">${etiquetasDe(t.id).map(chipEtq).join("")}</div>`}`;
 
-  function seccionEtiquetas() {
-    return `<div class="seccion-modal"><h4>🏷️ Etiquetas</h4><div class="selector-chips" id="sel-etq">
-      ${E.etiquetas.map((x) => `<button type="button" data-etq="${x.id}" class="${pend.etiquetas.has(x.id) ? "activo" : ""}"><span class="punto" style="background:${esc(x.color)}"></span>${esc(x.nombre)}</button>`).join("")}</div>
-      ${esInvitado() ? "" : `<div class="fila-agregar" style="margin-top:.5rem"><input id="nueva-etq" placeholder="Nueva etiqueta…" /><button type="button" class="btn chico" id="crear-etq">＋</button></div>`}</div>`;
+  function cuerpoEtiquetas() {
+    return `<div class="selector-chips" id="sel-etq">
+      ${E.etiquetas.map((x) => `<button type="button" data-etq="${x.id}" class="${pend.etiquetas.has(x.id) ? "activo" : ""}"><span class="punto" style="background:${esc(x.color)}"></span>${esc(x.nombre)}</button>`).join("") || `<span class="ayuda" id="sin-etq">Aún no hay etiquetas.</span>`}</div>
+      ${esInvitado() ? "" : `<div class="fila-agregar"><input id="nueva-etq" placeholder="Nueva etiqueta…" aria-label="Nueva etiqueta" /><button type="button" class="btn chico" id="crear-etq">＋ Crear</button></div>`}`;
   }
-  function seccionRecordatorios() {
-    return `<div class="seccion-modal"><h4>⏰ Recordatorios <span class="ayuda">(llegan a la persona asignada)</span></h4>
+  function cuerpoRecordatorios() {
+    return `<small class="ayuda">Llegan como aviso al teléfono de las personas asignadas.</small>
       <div class="recs" id="lista-recs"></div>
-      <div class="fila-agregar"><input type="datetime-local" id="rec-en" /><button type="button" class="btn chico" id="rec-agregar">＋ Agregar</button></div>
-      <div class="selector-chips" style="margin-top:.4rem" id="rec-atajos"></div></div>`;
+      <div class="fila-agregar"><input type="datetime-local" id="rec-en" aria-label="Fecha y hora del recordatorio" /><button type="button" class="btn chico" id="rec-agregar">＋ Agregar</button></div>
+      <div class="selector-chips" id="rec-atajos"></div>`;
   }
 
   const accionesRapidas = nueva ? "" : `<div class="acciones-tarea">
@@ -2504,13 +2594,13 @@ function modalTarea(t = null, valores = {}) {
   const estado = puedeEstado ? `<div><label style="margin-bottom:.35rem">Estado</label><div class="estados">
       ${Object.entries(ESTADOS).map(([k, v]) => `<button type="button" data-estado="${k}" class="${t.estado === k ? "activo" : ""}">${v}</button>`).join("")}
     </div></div>` : (!nueva ? `<div class="suave">Estado: <strong>${ESTADOS[t.estado]}</strong></div>` : "");
-  const subtareas = nueva || t.parent_id ? "" : `<div class="seccion-modal"><h4>☑ Subtareas <span class="cant suave" id="subs-cant"></span></h4><div id="lista-subs"></div>
-    ${esInvitado() ? "" : `<form class="fila-agregar" id="form-sub" style="margin-top:.4rem"><input name="titulo" placeholder="Agregar subtarea…" /><button class="btn chico">＋</button></form>`}</div>`;
-  const comentarios = nueva ? "" : `<div class="comentarios"><h4>💬 Comentarios y archivos</h4><div id="lista-comentarios"><div class="spinner chico"></div></div>
-    ${formComentarioHTML()}</div>`;
-  const historial = nueva ? "" : `<details id="historial"><summary><strong>🕘 Historial</strong></summary><div id="lista-hist"><div class="spinner chico"></div></div></details>`;
+  const subtareas = nueva || t.parent_id ? "" : seccionD("subtareas", "☑ Subtareas", `<div id="lista-subs"></div>
+    ${esInvitado() ? "" : `<form class="fila-agregar" id="form-sub"><input name="titulo" placeholder="Agregar subtarea…" aria-label="Nueva subtarea" /><button class="btn chico">＋</button></form>`}`,
+    { abierta: subtareasDe(t.id).length > 0 });
+  const comentarios = nueva ? "" : seccionD("comentarios", "💬 Comentarios y archivos", `${listaComentariosHTML()}${formComentarioHTML()}`, { abierta: true });
+  const historial = nueva ? "" : seccionD("historial", "🕘 Historial", `<div id="lista-hist"><div class="spinner chico"></div></div>`, { resumen: "Quién cambió qué" });
 
-  abrirModal(cabezaModal(nueva ? "Nueva tarea" : t.parent_id ? "Subtarea" : "Tarea", nueva ? "" : (proyecto(t.proyecto_id)?.nombre || "📥 Bandeja")) + `<div class="modal-cuerpo">${accionesRapidas}${estado}${formulario}${subtareas}${comentarios}${historial}</div>`);
+  abrirModal(cabezaModal(nueva ? "Nueva tarea" : t.parent_id ? "Subtarea" : "Tarea", nueva ? "" : (proyecto(t.proyecto_id)?.nombre || "📥 Bandeja")) + `<div class="modal-cuerpo">${accionesRapidas}${estado}${formulario}${!nueva ? `<div class="submenus">${subtareas}${comentarios}${historial}</div>` : ""}</div>`);
   $("#foto-avance")?.addEventListener("change", async (e) => {
     const f = e.target.files[0]; if (!f) return;
     aviso("Subiendo foto…");
@@ -2524,7 +2614,7 @@ function modalTarea(t = null, valores = {}) {
   if (nueva) setTimeout(() => $("#form-tarea [name=titulo]")?.focus(), 50);
 
   // --- Etiquetas ---
-  const pintarEtq = () => $$("#sel-etq [data-etq]").forEach((b) => b.classList.toggle("activo", pend.etiquetas.has(b.dataset.etq)));
+  const pintarEtq = () => { $$("#sel-etq [data-etq]").forEach((b) => b.classList.toggle("activo", pend.etiquetas.has(b.dataset.etq))); resumenSec("etiquetas", resEtq()); };
   $("#sel-etq")?.addEventListener("click", async (e) => {
     const b = e.target.closest("[data-etq]"); if (!b) return;
     const id = b.dataset.etq, puesto = pend.etiquetas.has(id);
@@ -2539,6 +2629,7 @@ function modalTarea(t = null, valores = {}) {
     const { data, error } = await sb.from("etiquetas").insert({ nombre: n.toLowerCase(), color: colorDe(n) }).select().single();
     if (error) return aviso(errorTexto(error).replace(/duplicate key.*/, "Esa etiqueta ya existe"), true);
     E.etiquetas.push(data);
+    $("#sin-etq")?.remove();
     $("#sel-etq").insertAdjacentHTML("beforeend", `<button type="button" data-etq="${data.id}"><span class="punto" style="background:${esc(data.color)}"></span>${esc(data.nombre)}</button>`);
     $("#nueva-etq").value = "";
     $(`#sel-etq [data-etq="${data.id}"]`).click();
@@ -2550,6 +2641,7 @@ function modalTarea(t = null, valores = {}) {
   const pintarRecs = () => {
     const l = $("#lista-recs"); if (!l) return;
     const rs = recsActuales().sort((a, b) => a.en.localeCompare(b.en));
+    resumenSec("recordatorios", cuenta(rs.length, "recordatorio", "recordatorios", "Ninguno"));
     l.innerHTML = rs.map((r, i) => `<span class="rec-chip" style="${new Date(r.en) < new Date() ? "opacity:.5" : ""}">⏰ ${fechaHora(r.en)}<button type="button" data-quitar-rec="${r.id || i}" title="Quitar">✕</button></span>`).join("") || `<span class="suave">Sin recordatorios.</span>`;
     // atajos según la fecha/hora del formulario o de la tarea
     const f = $("#form-tarea"), fl = f ? f.fecha_limite.value : t?.fecha_limite, hr = f ? f.hora.value : horaCorta(t?.hora);
@@ -2625,69 +2717,115 @@ function modalTarea(t = null, valores = {}) {
 
   // --- Formulario principal ---
   const ft = $("#form-tarea");
+  const avisar = (el) => el?.dispatchEvent(new Event("change", { bubbles: true }));
+  // 📁 Proyecto: la etapa siempre está a la vista; sin proyecto o sin etapas queda desactivada
+  const pintarProy = () => ft && resumenSec("proyecto", resProy(ft.proyecto_id.value, ft.seccion_id.value));
   ft?.proyecto_id.addEventListener("change", () => {
     const pid = ft.proyecto_id.value;
     ft.seccion_id.innerHTML = optsSeccion(pid, null);
-    $("#campo-fase").classList.toggle("oculto", !pid || !seccionesDe(pid).length);
+    ft.seccion_id.disabled = !pid || !seccionesDe(pid).length;
+    pintarProy();
   });
-  ft?.fecha_limite.addEventListener("change", pintarRecs);
+  ft?.seccion_id.addEventListener("change", pintarProy);
+  // 🕒 Hora y duración
+  const pintarHora = () => ft && resumenSec("hora", resHora(ft.hora.value, ft.duracion_min.value));
+  ft?.hora.addEventListener("change", () => { pintarHora(); pintarRecs(); });
+  ft?.duracion_min.addEventListener("change", pintarHora);
+  // 👁 Mostrar desde
+  ft?.fecha_inicio.addEventListener("change", () => resumenSec("desde", resDesde(ft.fecha_inicio.value)));
+  // Fecha límite (con atajos). «Comienza» de la repetición es la misma fecha
   const pintarAtajos = () => $$("[data-fecha-rapida]").forEach((b) => b.classList.toggle("activo", ft && b.dataset.fechaRapida === ft.fecha_limite.value));
   ft?.addEventListener("click", (e) => { const b = e.target.closest("[data-fecha-rapida]"); if (!b) return;
-    ft.fecha_limite.value = b.dataset.fechaRapida; if (!b.dataset.fechaRapida) ft.hora.value = "";
-    ft.fecha_limite.dispatchEvent(new Event("change", { bubbles: true })); });
-  ft?.fecha_limite.addEventListener("change", pintarAtajos); pintarAtajos();
-  ft?.hora.addEventListener("change", pintarRecs);
+    ft.fecha_limite.value = b.dataset.fechaRapida; if (!b.dataset.fechaRapida) { ft.hora.value = ""; pintarHora(); }
+    avisar(ft.fecha_limite); });
+  ft?.fecha_limite.addEventListener("change", () => {
+    if (ft.rep_comienza.value !== ft.fecha_limite.value) ft.rep_comienza.value = ft.fecha_limite.value;
+    pintarAtajos(); pintarRecs(); pintarRep();
+  });
+  ft?.rep_comienza.addEventListener("change", () => {
+    if (ft.fecha_limite.value !== ft.rep_comienza.value) { ft.fecha_limite.value = ft.rep_comienza.value; avisar(ft.fecha_limite); }
+  });
+  pintarAtajos();
+  // 🔁 Repetición: Comienza · Cada cuánto · Termina (los tres siempre a la vista)
   const pintarRep = () => {
     if (!ft?.repetir_cada) return;
-    const rep = ft.repetir.value, cada = Math.max(1, +ft.repetir_cada.value || 1), fin = ft.rep_fin.value;
-    $("#rep-detalle").classList.toggle("oculto", rep === "no");
-    if (rep === "no") return;
-    $("#rep-unidad").textContent = UNIDAD_REP[rep][cada === 1 ? 0 : 1];
-    $("#rep-fin-fecha").classList.toggle("oculto", fin !== "fecha");
-    $("#rep-fin-veces").classList.toggle("oculto", fin !== "veces");
-    const veces = Math.max(0, +ft.repetir_veces.value || 0), desde = ft.fecha_limite.value;
-    const tx = textoRepeticion({ repetir: rep, repetir_cada: cada }) + (fin === "fecha" && ft.repetir_hasta.value ? ` hasta el ${fechaCompleta(ft.repetir_hasta.value)}` : "")
-      + (fin === "veces" && veces ? `, ${veces} ${veces === 1 ? "vez" : "veces"} en total` : "");
-    $("#rep-resumen").innerHTML = desde
-      ? `🔁 <b>${esc(tx)}</b>, a partir del ${esc(fechaCompleta(desde))}.<br><small>La siguiente aparece cuando marques la anterior como hecha.</small>`
-      : `⚠️ Elige arriba la <b>fecha límite</b> de la primera vez para que se pueda repetir.`;
+    const rep = ft.repetir.value, n = Math.min(366, Math.max(1, +ft.repetir_cada.value || 1));
+    const desde = ft.fecha_limite.value, hasta = ft.repetir_hasta.value;
+    const plural = n > 1 ? "1" : "0";  // «día» o «días» según el número
+    if (ft.repetir.dataset.plural !== plural) { ft.repetir.innerHTML = optsUnidad(rep, n); ft.repetir.dataset.plural = plural; }
+    resumenSec("repeticion", resRep(rep, n, hasta));
+    const r = $("#rep-resumen");
+    if (rep === "no") { r.innerHTML = `No se repite. Para repetirla, llena <b>Cada cuánto</b> (ej.: 2 días).`; return; }
+    if (!desde) { r.innerHTML = `⚠️ Elige <b>cuándo comienza</b> (la primera vez).`; return; }
+    if (hasta && hasta < desde) { r.innerHTML = `⚠️ <b>Termina</b> es antes de <b>Comienza</b>. Corrige una de las dos fechas.`; return; }
+    const s = hasta ? serieRep(desde, rep, n, hasta) : null;
+    r.innerHTML = `🔁 <b>${esc(textoRepeticion({ repetir: rep, repetir_cada: n }, false))}</b>, desde el ${esc(fechaCompleta(desde))}`
+      + (s ? ` hasta el ${esc(fechaCompleta(hasta))}: <b>${s.n >= 1000 ? "más de 999 veces" : s.n === 1 ? "solo 1 vez" : s.n + " veces"}</b>${s.n > 1 && s.ultima !== hasta ? ` (la última, el ${esc(fechaCompleta(s.ultima))})` : ""}.`
+           : `, <b>sin fecha de finalización</b>.`)
+      + `<br><small>Cada vez que la marques como hecha, aparece la siguiente.</small>`;
   };
-  ft?.addEventListener("change", (e) => { if (/^(repetir|rep_fin|repetir_hasta|fecha_limite)$/.test(e.target.name)) pintarRep(); });
-  ft?.addEventListener("input", (e) => { if (/^(repetir_cada|repetir_veces)$/.test(e.target.name)) pintarRep(); });
+  // Si eligen «cada cuánto» y aún no hay fecha, comienza hoy (se ve en el resumen y se puede cambiar)
+  const arrancarRep = () => { if (!ft.fecha_limite.value) { ft.fecha_limite.value = hoy(); avisar(ft.fecha_limite); } };
+  ft?.repetir_cada.addEventListener("input", () => {
+    if (ft.repetir_cada.value && ft.repetir.value === "no") { ft.repetir.value = "diaria"; arrancarRep(); }
+    pintarRep();
+  });
+  ft?.repetir_cada.addEventListener("change", () => {  // al salir del campo: número válido (1 a 366)
+    if (ft.repetir.value !== "no") ft.repetir_cada.value = Math.min(366, Math.max(1, Math.round(+ft.repetir_cada.value) || 1));
+    pintarRep();
+  });
+  ft?.repetir.addEventListener("change", () => {
+    if (ft.repetir.value === "no") ft.repetir_cada.value = "";
+    else { if (!ft.repetir_cada.value) ft.repetir_cada.value = 1; arrancarRep(); }
+    pintarRep();
+  });
+  ft?.repetir_hasta.addEventListener("change", pintarRep);
   pintarRep();
   ft?.addEventListener("submit", async (e) => {
     e.preventDefault();
     const f = e.target, btn = f.querySelector("[type=submit]");
+    const rep = f.repetir.value;
     const datos = {
       titulo: f.titulo.value.trim(), descripcion: f.descripcion.value.trim(),
       proyecto_id: f.proyecto_id.value || null, seccion_id: f.proyecto_id.value ? f.seccion_id.value || null : null,
       asignado_a: pend.personas[0] || null,
       fecha_limite: f.fecha_limite.value || null, hora: f.hora.value || null, duracion_min: +f.duracion_min.value || null,
-      fecha_inicio: f.fecha_inicio.value || null, repetir: f.repetir.value, prioridad: +f.prioridad.value,
-      repetir_cada: f.repetir.value === "no" ? 1 : Math.min(366, Math.max(1, +f.repetir_cada.value || 1)),
-      repetir_hasta: f.repetir.value !== "no" && f.rep_fin.value === "fecha" ? f.repetir_hasta.value || null : null,
-      repetir_veces: f.repetir.value !== "no" && f.rep_fin.value === "veces" ? Math.min(999, Math.max(1, +f.repetir_veces.value || 0)) || null : null,
+      fecha_inicio: f.fecha_inicio.value || null, repetir: rep, prioridad: +f.prioridad.value,
+      repetir_cada: rep === "no" ? 1 : Math.min(366, Math.max(1, Math.round(+f.repetir_cada.value) || 1)),
+      repetir_hasta: rep !== "no" ? f.repetir_hasta.value || null : null,  // en blanco = sin fecha de finalización
+      repetir_veces: null,  // «después de N veces» ya no se usa: el fin es una fecha
       ...(nueva && valores.parent_id ? { parent_id: valores.parent_id } : {}),
     };
-    if (!datos.titulo) return;
-    if (datos.repetir !== "no" && !datos.fecha_limite) return aviso("Para que se repita, elige la fecha límite de la primera vez.", true);
-    if (datos.repetir !== "no" && f.rep_fin.value === "fecha" && !datos.repetir_hasta) return aviso("Elige el último día en que se repite (o marca «Nunca»).", true);
-    if (datos.repetir_hasta && datos.fecha_limite && datos.repetir_hasta < datos.fecha_limite) return aviso("El último día de la repetición no puede ser antes de la primera fecha.", true);
-    if (datos.repetir !== "no" && f.rep_fin.value === "veces" && !datos.repetir_veces) return aviso("Escribe cuántas veces se repite en total (o marca «Nunca»).", true);
-    if (datos.fecha_inicio && datos.fecha_limite && datos.fecha_inicio > datos.fecha_limite) return aviso("La fecha de inicio no puede ser posterior a la fecha límite.", true);
+    // Señala el campo con problema y abre su submenú
+    $$(".campo-error", f).forEach((x) => x.classList.remove("campo-error"));
+    const fallo = (msg, campo, sec = null) => {
+      campo.classList.add("campo-error");
+      if (sec) abrirSeccion(sec, campo); else campo.scrollIntoView({ behavior: "smooth", block: "center" });
+      aviso(msg, true);
+    };
+    if (!datos.titulo) return fallo("Escribe qué hay que hacer.", f.titulo);
+    if (rep !== "no" && !datos.fecha_limite) return fallo("Para que se repita, elige cuándo comienza (la primera vez).", f.rep_comienza, "repeticion");
+    if (datos.repetir_hasta && datos.fecha_limite && datos.repetir_hasta < datos.fecha_limite) return fallo("«Termina» no puede ser antes de «Comienza». Revisa las fechas de la repetición.", f.repetir_hasta, "repeticion");
+    if (datos.fecha_inicio && datos.fecha_limite && datos.fecha_inicio > datos.fecha_limite) return fallo("«Mostrar desde» no puede ser después de la fecha límite.", f.fecha_inicio, "desde");
     if (!confirmarFechaLejana(f, datos.fecha_limite, datos.fecha_inicio)) return;
-    btn.disabled = true;
+    btn.disabled = true; btn.textContent = "Guardando…";
     const r = nueva ? await sb.from("tareas").insert({ ...datos, creado_por: E.yo.id }).select().single() : await sb.from("tareas").update(datos).eq("id", t.id).select().single();
-    if (r.error) { btn.disabled = false; return aviso(errorTexto(r.error), true); }
-    try { await guardarPersonas(r.data.id); } catch (err) { aviso("La tarea se guardó, pero no se pudieron asignar todas las personas: " + errorTexto(err), true); }
+    if (r.error) { btn.disabled = false; btn.textContent = nueva ? "Crear tarea" : "Guardar"; return aviso(errorTexto(r.error), true); }
+    // Lo principal ya quedó guardado: la ventana se cierra y lo demás (personas, etiquetas, recordatorios) termina por detrás
+    const i = E.tareas.findIndex((x) => x.id === r.data.id);
+    if (i >= 0) E.tareas[i] = r.data; else E.tareas.push(r.data);
+    cerrarModal(); render();
+    aviso(nueva ? "✓ Tarea creada" : "✓ Cambios guardados");
+    const fallo2 = (que) => ({ error }) => error && aviso(`La tarea se guardó, pero no ${que}: ${errorTexto(error)}`, true);
+    const resto = [guardarPersonas(r.data.id).catch((error) => fallo2("se pudieron asignar todas las personas")({ error }))];
     if (nueva) {
-      if (pend.etiquetas.size) await sb.from("tarea_etiquetas").insert([...pend.etiquetas].map((id) => ({ tarea_id: r.data.id, etiqueta_id: id })));
-      if (pend.recs.length) await sb.from("recordatorios").insert(pend.recs.map((x) => ({ tarea_id: r.data.id, en: x.en })));
+      if (pend.etiquetas.size) resto.push(sb.from("tarea_etiquetas").insert([...pend.etiquetas].map((id) => ({ tarea_id: r.data.id, etiqueta_id: id }))).then(fallo2("se guardaron las etiquetas")));
+      if (pend.recs.length) resto.push(sb.from("recordatorios").insert(pend.recs.map((x) => ({ tarea_id: r.data.id, en: x.en }))).then(fallo2("se guardaron los recordatorios")));
       // Venía de «Posibles tareas»: queda marcada como creada
-      if (valores.sugerencia_id) { await sb.from("sugerencias").update({ estado: "creada", tarea_id: r.data.id }).eq("id", valores.sugerencia_id); await cargarIntegraciones(); }
+      if (valores.sugerencia_id) resto.push(sb.from("sugerencias").update({ estado: "creada", tarea_id: r.data.id }).eq("id", valores.sugerencia_id).then(() => cargarIntegraciones()));
     }
-    aviso(nueva ? "Tarea creada" : "Cambios guardados");
-    cerrarModal(); recargar();
+    await Promise.all(resto);
+    recargar();
   });
 
   $("#borrar-tarea")?.addEventListener("click", async () => {
@@ -2715,7 +2853,7 @@ function modalTarea(t = null, valores = {}) {
     const pintarSubs = () => {
       const l = $("#lista-subs"); if (!l) return;
       const subs = subtareasDe(t.id);
-      $("#subs-cant").textContent = subs.length ? `${subs.filter(hecha).length}/${subs.length}` : "";
+      resumenSec("subtareas", subs.length ? `${subs.filter(hecha).length} de ${subs.length} hechas` : "Ninguna");
       l.innerHTML = subs.map((s) => {
         const puede = puedeEditar(s);
         return `<div class="subtarea ${hecha(s) ? "completa" : ""}"><button type="button" class="check p${s.prioridad} ${hecha(s) ? "hecho" : ""}" ${puede ? `data-sub-check="${s.id}"` : "disabled"}>✓</button>
@@ -2745,7 +2883,7 @@ function modalTarea(t = null, valores = {}) {
     // Comentarios
     activarHilo({ tarea_id: t.id });
     // Historial
-    $("#historial").addEventListener("toggle", async (e) => {
+    $('#modal-cuerpo details.sd[data-sec="historial"]').addEventListener("toggle", async (e) => {
       if (!e.target.open) return;
       const { data, error } = await sb.from("actividad").select("*").eq("tarea_id", t.id).order("creado", { ascending: false }).limit(40);
       $("#lista-hist").innerHTML = error ? esc(errorTexto(error)) : (data.map((a) => filaActividad(a, false).replace("<small>", `<small>${fechaCorta(isoLocal(new Date(a.creado)))} · `)).join("") || `<p class="suave">Sin movimientos.</p>`);
@@ -2753,23 +2891,31 @@ function modalTarea(t = null, valores = {}) {
   }
 }
 
-const cargarComentarios = (tareaId) => cargarHilo({ tarea_id: tareaId });
-async function cargarHilo(ref) {
-  const cont = $("#lista-comentarios");
-  if (!cont || !ref) return;
+// Enlaces firmados de fotos: se reutilizan mientras sirvan, así el navegador no vuelve a bajar la misma imagen
+const urlsFirmadas = new Map();  // ruta → { url, vence }
+async function firmarFotos(rutas) {
+  const ahora = Date.now(), faltan = [...new Set(rutas)].filter((r) => !(urlsFirmadas.get(r)?.vence > ahora + 300000));
+  if (faltan.length) {
+    const { data } = await sb.storage.from("fotos").createSignedUrls(faltan, 3600);
+    (data || []).forEach((f) => { if (f.signedUrl) urlsFirmadas.set(f.path, { url: f.signedUrl, vence: ahora + 3500000 }); });
+  }
+  return Object.fromEntries(rutas.map((r) => [r, urlsFirmadas.get(r)?.url]));
+}
+let pedidosHilo = 0;
+// Pinta los comentarios de «ref» en su caja (o en todas las cajas abiertas de ese hilo)
+async function cargarHilo(ref, lista = null) {
+  if (!ref) return;
+  const listas = lista ? [lista] : $$(`.lista-comentarios[data-hilo="${claveHilo(ref)}"]`);
+  if (!listas.length) return;
+  const n = ++pedidosHilo; listas.forEach((l) => (l.pedido = n));
   let q = sb.from("comentarios").select("*");
   if (ref.tarea_id) q = q.eq("tarea_id", ref.tarea_id);
   else { q = q.eq("proyecto_id", ref.proyecto_id).is("tarea_id", null); q = ref.seccion_id ? q.eq("seccion_id", ref.seccion_id) : ref.todos ? q : q.is("seccion_id", null); }
   const { data, error } = await q.order("creado", { ascending: !!ref.tarea_id });
-  if (error) { cont.innerHTML = `<p class="msg">${esc(errorTexto(error))}</p>`; return; }
-  const rutas = data.filter((c) => c.foto_path).map((c) => c.foto_path);
-  const urls = {};
-  if (rutas.length) {
-    const { data: firmadas } = await sb.storage.from("fotos").createSignedUrls(rutas, 3600);
-    (firmadas || []).forEach((f) => { if (f.signedUrl) urls[f.path] = f.signedUrl; });
-  }
-  if (claveHilo(hiloActual) !== claveHilo(ref) || !document.contains(cont)) return;
-  cont.innerHTML = data.length ? data.map((c) => {
+  const vivas = () => listas.filter((l) => l.pedido === n && document.contains(l));
+  if (error) { vivas().forEach((l) => (l.innerHTML = `<p class="msg">${esc(errorTexto(error))}</p>`)); return; }
+  const urls = await firmarFotos(data.filter((c) => c.foto_path).map((c) => c.foto_path));
+  const html = data.length ? data.map((c) => {
     const a = perfil(c.autor_id), u = urls[c.foto_path];
     const esImg = c.foto_path && (!c.archivo_tipo || c.archivo_tipo.startsWith("image/"));
     const borrar = c.autor_id === E.yo.id || esAdmin() ? `<a data-borrar-com="${c.id}" data-ruta="${esc(c.foto_path || "")}" style="margin-left:auto;color:var(--texto-2)">Eliminar</a>` : "";
@@ -2780,52 +2926,103 @@ async function cargarHilo(ref) {
       ${u && !esImg ? `<a class="archivo" href="${u}" target="_blank" rel="noopener">📄 ${esc(c.archivo_nombre || "archivo")} <small>${fmtTam(c.archivo_tamano)}</small></a>` : ""}
     </div></div>`;
   }).join("") : `<p class="suave">${ref.tarea_id ? "Sin comentarios todavía." : "Aún no hay comentarios. Escribe avances, acuerdos o problemas y adjunta fotos."}</p>`;
+  for (const l of vivas()) {
+    l.innerHTML = html;
+    if (l.closest("#modal-cuerpo")) resumenSec("comentarios", data.length ? `${data.length} ${data.length === 1 ? "comentario" : "comentarios"}` : "Ninguno");
+  }
 }
-$("#modal-cuerpo").addEventListener("click", async (e) => {
-  const img = e.target.closest("[data-abrir]");
+// Fotos, «Eliminar» y quitar un adjunto: funcionan igual en la página y en las ventanas
+document.addEventListener("click", async (e) => {
+  const q = e.target.closest(".quitar-adjunto");
+  if (q) { const fc = q.closest("form.nuevo-comentario"); fc.archivo.value = ""; mostrarPrevia(fc); return; }
+  const img = e.target.closest(".lista-comentarios [data-abrir]");
   if (img) return window.open(img.dataset.abrir, "_blank");
-  const b = e.target.closest("[data-borrar-com]");
+  const b = e.target.closest(".lista-comentarios [data-borrar-com]");
   if (!b || !confirm("¿Eliminar este comentario?")) return;
+  const lista = b.closest(".lista-comentarios");
   if (b.dataset.ruta) await sb.storage.from("fotos").remove([b.dataset.ruta]);
   const { error } = await sb.from("comentarios").delete().eq("id", b.dataset.borrarCom);
   if (error) return aviso(errorTexto(error), true);
-  cargarHilo(hiloActual);
+  cargarHilo(lista.hilo, lista);
 });
-async function comprimirFoto(file, max = 1600, calidad = 0.8) {
+// Fotos: JPG liviano (máx. 1600 px). Capturas, planos y BMP: PNG nítido (máx. 2400 px). Si no se puede, va el original.
+async function comprimirImagen(file) {
+  const plano = /^image\/(png|bmp|x-ms-bmp)$/.test(file.type), max = plano ? 2400 : 1600;
   try {
     const bmp = await createImageBitmap(file);
     const k = Math.min(1, max / Math.max(bmp.width, bmp.height));
     const c = document.createElement("canvas");
-    c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
+    c.width = Math.max(1, Math.round(bmp.width * k)); c.height = Math.max(1, Math.round(bmp.height * k));
     c.getContext("2d").drawImage(bmp, 0, 0, c.width, c.height);
-    return await new Promise((r) => c.toBlob(r, "image/jpeg", calidad));
-  } catch { return file; }
+    bmp.close?.();
+    const blob = await new Promise((r) => c.toBlob(r, plano ? "image/png" : "image/jpeg", 0.82));
+    if (!blob) return null;
+    if (file.type === "image/png" && k === 1 && blob.size >= file.size) return null;  // ya estaba bien
+    return blob;
+  } catch { return null; }
 }
-async function guardarComentario(ref, texto, archivo) {
-  if (archivo && archivo.size > 10 * 1048576) throw new Error("El archivo pesa más de 10 MB (máximo permitido).");
-    const fila = { ...(ref.tarea_id ? { tarea_id: ref.tarea_id } : { proyecto_id: ref.proyecto_id, seccion_id: ref.seccion_id || null }), autor_id: E.yo.id, texto };
-    const carpeta = ref.tarea_id || ref.proyecto_id;
-    if (archivo) {
-      const esImg = /^image\/(jpeg|png|webp|heic|heif)/.test(archivo.type);
-      const blob = esImg ? await comprimirFoto(archivo) : archivo;
-      const nombre = esImg ? "foto.jpg" : archivo.name.replace(/[^\w.\-]+/g, "_").slice(-80);
-      fila.foto_path = `${carpeta}/${Date.now()}-${Math.random().toString(36).slice(2, 7)}-${nombre}`;
-      const tipo = esImg ? "image/jpeg" : archivo.type || "application/octet-stream";
-      const { error } = await sb.storage.from("fotos").upload(fila.foto_path, blob, { contentType: tipo });
-      if (error) throw error;
-      Object.assign(fila, { archivo_nombre: esImg ? null : archivo.name, archivo_tipo: tipo, archivo_tamano: blob.size });
-    }
-    const { error } = await sb.from("comentarios").insert(fila);
-    if (error) throw error;
+// Sube con XMLHttpRequest para mostrar el % y no quedarse «pegado» si la señal se cae
+async function subirArchivo(bucket, ruta, blob, nombre, alProgreso) {
+  const { data: { session } } = await sb.auth.getSession();
+  if (!session) throw new Error("Tu sesión venció. Cierra y vuelve a entrar para subir archivos.");
+  const fd = new FormData();
+  fd.append("cacheControl", "3600");
+  fd.append("", blob, nombre);
+  let sinRespuesta = false;  // la conexión no respondió: se intenta una vez por la vía normal de Supabase
+  await new Promise((ok, mal) => {
+    const x = new XMLHttpRequest();
+    x.open("POST", `${CONFIG.SUPABASE_URL}/storage/v1/object/${bucket}/${ruta.split("/").map(encodeURIComponent).join("/")}`);
+    x.setRequestHeader("Authorization", `Bearer ${session.access_token}`);
+    x.setRequestHeader("apikey", CONFIG.SUPABASE_ANON_KEY);
+    x.setRequestHeader("x-upsert", "false");
+    x.timeout = 180000;
+    x.upload.onprogress = (e) => { if (e.lengthComputable) alProgreso?.(Math.min(99, Math.round((e.loaded / e.total) * 100))); };
+    x.onload = () => {
+      if (x.status >= 200 && x.status < 300) return ok();
+      let m = ""; try { const j = JSON.parse(x.responseText); m = j.message || j.error || ""; } catch {}
+      mal(new Error(/exceed|size/i.test(m) ? "El archivo pesa más de lo permitido (10 MB)." : `No se pudo subir el archivo${m ? ": " + m : ""} (error ${x.status}).`));
+    };
+    x.onerror = () => { sinRespuesta = true; ok(); };
+    x.ontimeout = () => mal(new Error("La subida tardó más de 3 minutos y se canceló. Revisa tu señal e intenta de nuevo."));
+    x.send(fd);
+  });
+  if (!sinRespuesta) return;
+  const { error } = await sb.storage.from(bucket).upload(ruta, blob, { contentType: blob.type || undefined });
+  if (error) throw new Error(esErrorRed(error) ? "No se pudo subir el archivo: se cortó la conexión. Revisa tu señal e intenta de nuevo." : errorTexto(error));
 }
-async function enviarComentario(ref, f) {
+async function guardarComentario(ref, texto, archivo, alProgreso) {
+  if (archivo && archivo.size > 25 * 1048576) throw new Error("El archivo pesa más de 25 MB. Reduce su tamaño antes de subirlo.");
+  const fila = { ...(ref.tarea_id ? { tarea_id: ref.tarea_id } : { proyecto_id: ref.proyecto_id, seccion_id: ref.seccion_id || null }), autor_id: E.yo.id, texto };
+  const carpeta = ref.tarea_id || ref.proyecto_id;
+  if (archivo) {
+    const esImg = /^image\/(jpeg|png|webp|heic|heif|bmp|x-ms-bmp)$/.test(archivo.type);
+    const reducida = esImg ? await comprimirImagen(archivo) : null;
+    const blob = reducida || archivo;
+    if (blob.size > 10 * 1048576) throw new Error("El archivo pesa más de 10 MB (máximo permitido).");
+    const ext = reducida ? (reducida.type === "image/png" ? "png" : "jpg") : "";
+    const nombre = reducida ? `${reducida.type === "image/png" ? "imagen" : "foto"}.${ext}` : archivo.name.replace(/[^\w.\-]+/g, "_").slice(-80);
+    fila.foto_path = `${carpeta}/${Date.now()}-${Math.random().toString(36).slice(2, 7)}-${nombre}`;
+    const tipo = reducida ? reducida.type : archivo.type || "application/octet-stream";
+    await subirArchivo("fotos", fila.foto_path, blob, nombre, alProgreso);
+    Object.assign(fila, { archivo_nombre: tipo.startsWith("image/") ? null : archivo.name, archivo_tipo: tipo, archivo_tamano: blob.size });
+  }
+  const { error } = await sb.from("comentarios").insert(fila);
+  if (error) { if (fila.foto_path) sb.storage.from("fotos").remove([fila.foto_path]); throw error; }
+}
+async function enviarComentario(ref, f, lista) {
   const texto = f.texto.value.trim(), archivo = f.archivo.files[0];
-  if (!texto && !archivo) return;
+  if (!texto && !archivo) { aviso("Escribe un comentario o adjunta un archivo.", true); f.texto.focus(); return; }
+  if (f.dataset.enviando) return;  // ya se está enviando: un segundo toque no duplica
+  f.dataset.enviando = "1";
   const btn = f.querySelector("[type=submit]");
-  btn.disabled = true; btn.textContent = archivo ? "Subiendo…" : "Enviando…";
-  try { await guardarComentario(ref, texto, archivo); f.reset(); $("#previa").classList.add("oculto"); cargarHilo(ref); }
-  catch (err) { aviso(errorTexto(err), true); }
-  finally { btn.disabled = false; btn.textContent = "Enviar"; }
+  btn.disabled = true; btn.textContent = archivo ? "Subiendo 0%" : "Enviando…";
+  try {
+    await guardarComentario(ref, texto, archivo, (pct) => (btn.textContent = `Subiendo ${pct}%`));
+    f.reset(); mostrarPrevia(f);
+    cargarHilo(ref, lista && document.contains(lista) ? lista : null);
+    if (archivo) aviso("📎 Archivo subido");
+  } catch (err) { aviso(errorTexto(err), true); }
+  finally { delete f.dataset.enviando; btn.disabled = false; btn.textContent = "Enviar"; }
 }
 
 // ---------- Proyecto (admin): datos, miembros, fases y plantillas ----------
@@ -2872,9 +3069,15 @@ function activarEquipo(cont, pid, roles, respId) {
     roles[uid] = val;
     const fila = b.closest(".eq-fila"); fila.className = `eq-fila ${val}`;
     fila.querySelectorAll("[data-rol-eq]").forEach((x) => x.classList.toggle("activo", x === b));
+    cont.dispatchEvent(new CustomEvent("cambio-equipo"));
     if (pid) render();
   };
 }
+// «3 personas · 1 encargado» (para el encabezado del submenú Equipo)
+const resumenEquipo = (roles) => {
+  const v = Object.values(roles), n = v.filter((x) => x && x !== "no").length, enc = v.filter((x) => x === "encargado").length;
+  return n ? `${n} ${n === 1 ? "persona" : "personas"}${enc ? ` · ${enc} ${enc === 1 ? "encargado" : "encargados"}` : ""}` : "Nadie todavía";
+};
 // ---------- Etapa (fase): actividades, comentarios, datos y cierre ----------
 const etapaCerrada = (s) => !!s?.completada_en;
 function avanceEtapa(sid) {
@@ -2898,32 +3101,27 @@ function hojaEtapa(sid, tabIni = "actividades") {
         </div>
         ${ed ? `<button type="button" class="btn ${cerrada ? "" : "primario"}" id="et-cerrar">${cerrada ? "↺ Reabrir" : "✓ Cerrar etapa"}</button>` : ""}
       </div>
-      <div class="tabs-modal">${[["actividades", "☑ Actividades"], ["comentarios", "💬 Comentarios"], ...(ed ? [["datos", "📝 Datos"]] : [])].map(([k, v]) => `<button type="button" data-tab-m="${k}">${v}</button>`).join("")}</div>
-      <section class="tab-m" data-panel="actividades">
-        ${esInvitado() || cerrada ? "" : `<form class="fila-agregar" id="et-nueva"><input name="titulo" placeholder="＋ Nueva actividad…" autocomplete="off" /><button class="btn primario chico">Agregar</button></form>`}
+      <div class="submenus">
+      ${seccionD("actividades", "☑ Actividades", `${esInvitado() || cerrada ? "" : `<form class="fila-agregar" id="et-nueva"><input name="titulo" placeholder="＋ Nueva actividad…" autocomplete="off" aria-label="Nueva actividad" /><button class="btn primario chico">Agregar</button></form>`}
         <div class="lista-act" id="et-lista"></div>
-        <p class="ayuda">Toca una actividad para asignarla, ponerle fecha o comentarla. Marca el círculo cuando esté hecha.</p>
-      </section>
-      <section class="tab-m" data-panel="comentarios">
-        <div id="lista-comentarios"><div class="spinner chico"></div></div>
-        ${formComentarioHTML("Escribe un avance, acuerdo o problema de esta etapa…")}
-      </section>
-      ${ed ? `<form class="tab-m" data-panel="datos" id="et-datos">
+        <p class="ayuda">Toca una actividad para asignarla, ponerle fecha o comentarla. Marca el círculo cuando esté hecha.</p>`, { abierta: tabIni === "actividades" })}
+      ${seccionD("comentarios", "💬 Comentarios", `${listaComentariosHTML()}
+        ${formComentarioHTML("Escribe un avance, acuerdo o problema de esta etapa…")}`, { abierta: tabIni === "comentarios" })}
+      ${ed ? seccionD("datos", "📝 Datos de la etapa", `<form id="et-datos" class="form-col">
         <label>Nombre de la etapa<input name="nombre" required value="${esc(s.nombre)}" /></label>
         <div class="fila"><label>Empieza<input type="date" name="fecha_inicio" value="${s.fecha_inicio || ""}" /></label>
           <label>Termina<input type="date" name="fecha_fin" value="${s.fecha_fin || ""}" /></label></div>
         <label>Notas / alcance de la etapa<textarea name="descripcion" placeholder="Qué incluye, criterios para darla por terminada…">${esc(s.descripcion || "")}</textarea></label>
         <div class="modal-pie"><div class="der"><button type="button" class="btn" data-cerrar>Cancelar</button><button class="btn primario">Guardar</button></div></div>
-      </form>` : ""}
+      </form>`, { abierta: tabIni === "datos", resumen: s.fecha_inicio || s.fecha_fin ? `${fechaCorta(s.fecha_inicio) || "…"} → ${fechaCorta(s.fecha_fin) || "…"}` : "Nombre, fechas y notas" }) : ""}
+      </div>
     </div>`);
-  const c = $("#modal-cuerpo");
-  const verTab = (k) => { $$("[data-tab-m]", c).forEach((b) => b.classList.toggle("activo", b.dataset.tabM === k)); $$(".tab-m", c).forEach((x) => (x.hidden = x.dataset.panel !== k)); };
-  verTab(tabIni);
-  $(".tabs-modal", c).onclick = (e) => { const b = e.target.closest("[data-tab-m]"); if (b) verTab(b.dataset.tabM); };
+  if (tabIni !== "actividades") abrirSeccion(tabIni);
   const pintar = () => {
     const l = raiz(E.tareas.filter((t) => t.seccion_id === sid && visible(t))).sort((a, b) => hecha(a) - hecha(b) || (a.fecha_limite || "9").localeCompare(b.fecha_limite || "9"));
     const a = avanceEtapa(sid);
     $("#et-avance").innerHTML = l.length ? `${barra(a.pct, p.color)}<small>${a.hechas} de ${a.total} actividades hechas (${a.pct}%)</small>` : "";
+    resumenSec("actividades", l.length ? `${a.hechas} de ${a.total} hechas` : "Ninguna");
     $("#et-lista").innerHTML = l.map((t) => `<div class="act-fila ${hecha(t) ? "hecha" : ""}">
         <button type="button" class="check p${t.prioridad} ${hecha(t) ? "hecho" : ""}" ${puedeEditar(t) ? `data-act-check="${t.id}"` : "disabled"} aria-label="Marcar">✓</button>
         <button type="button" class="act-txt" data-act-abrir="${t.id}"><span>${esc(t.titulo)}</span>
@@ -2978,11 +3176,14 @@ function modalProyecto(p = null, tabIni = "general") {
       <label class="mini">Empieza<input type="date" name="f_inicio" value="${s.fecha_inicio || ""}" /></label>
       <label class="mini">Termina<input type="date" name="f_fin" value="${s.fecha_fin || ""}" /></label>
       <button type="button" class="btn-icono" data-quitar-fase title="Quitar fase" aria-label="Quitar fase">🗑</button></div>`;
-  const tabs = [["general", "📝 General"], ["equipo", "👥 Equipo"], ["fases", "📂 Fases"], ...(nuevo ? [] : [["mas", "⋯ Más"]])];
+  const rolesP = p ? rolesEquipo(p.id) : rolesNuevo;
+  const resFases = () => { const n = $$("#fases .fase-fila", $("#modal-cuerpo")).filter((el) => el.querySelector("[name=f_nombre]").value.trim()).length;
+    return n ? `${n} ${n === 1 ? "fase" : "fases"}` : "Sin fases"; };
+  const resGeneral = () => esc([ESTADOS_PROY[p?.estado || "activo"], p?.cliente, p?.fecha_inicio || p?.fecha_fin ? `${fechaCorta(p.fecha_inicio) || "…"} → ${fechaCorta(p.fecha_fin) || "…"}` : ""].filter(Boolean).join(" · "));
   abrirModal(cabezaModal(nuevo ? "Nuevo proyecto" : "⚙️ Configurar proyecto", nuevo ? "" : p.nombre) + `
     <form id="form-proyecto" class="modal-cuerpo" novalidate>
-      <div class="tabs-modal" role="tablist">${tabs.map(([k, v]) => `<button type="button" role="tab" data-tab-m="${k}">${v}</button>`).join("")}</div>
-      <section class="tab-m" data-panel="general">
+      <div class="submenus">
+      ${seccionD("general", "📝 Datos generales", `
         ${nuevo && E.plantillas.filter((x) => x.datos?.tipo !== "mantenimiento").length ? `<label>📑 Crear desde plantilla<select name="plantilla"><option value="">— Proyecto en blanco —</option>${E.plantillas.filter((x) => x.datos?.tipo !== "mantenimiento").map((x) => `<option value="${x.id}">${esc(x.nombre)}</option>`).join("")}</select></label>` : ""}
         <label>Nombre del proyecto<input name="nombre" required value="${esc(p?.nombre)}" placeholder="Ej.: Remodelación local 27" /></label>
         <div class="fila">
@@ -2998,25 +3199,19 @@ function modalProyecto(p = null, tabIni = "general") {
         <label>Responsable principal<select name="responsable_id"><option value="">— Ninguno —</option>${E.perfiles.map((x) => `<option value="${x.id}" ${x.id === p?.responsable_id ? "selected" : ""}>${esc(x.nombre)}</option>`).join("")}</select></label>
         <label>Descripción<textarea name="descripcion" placeholder="Opcional: alcance, notas, contactos…">${esc(p?.descripcion)}</textarea></label>
         <label>Color del proyecto</label>
-        ${selectorColor(p?.color || "#ffb300")}
-      </section>
-      <section class="tab-m" data-panel="equipo">
-        <p class="ayuda"><strong>Miembro:</strong> ve el proyecto y sus tareas. <strong>Encargado:</strong> además lo configura (datos, fases, equipo y todas las tareas).${nuevo ? "" : " <strong>Los cambios del equipo se guardan al instante.</strong>"}</p>
-        <div class="lista-eq" id="eq-modal"></div>
-      </section>
-      <section class="tab-m" data-panel="fases">
-        <p class="ayuda">Las fases ordenan el proyecto (ej. Obra civil → Eléctrico → Acabados). Cada una puede tener fechas.</p>
+        ${selectorColor(p?.color || "#ffb300")}`, { abierta: tabIni === "general", resumen: nuevo ? "Nombre, cliente, fechas" : resGeneral() })}
+      ${seccionD("equipo", "👥 Equipo", `<p class="ayuda"><strong>Miembro:</strong> ve el proyecto y sus tareas. <strong>Encargado:</strong> además lo configura (datos, fases, equipo y todas las tareas).${nuevo ? "" : " <strong>Los cambios del equipo se guardan al instante.</strong>"}</p>
+        <div class="lista-eq" id="eq-modal"></div>`, { abierta: tabIni === "equipo", resumen: resumenEquipo(rolesP) })}
+      ${seccionD("fases", "📂 Fases o etapas", `<p class="ayuda">Las fases ordenan el proyecto (ej. Obra civil → Eléctrico → Acabados). Cada una puede tener fechas.</p>
         <div id="fases">${fases.map(filaFase).join("")}</div>
-        <button type="button" class="btn agregar-linea" id="agregar-fase">＋ Agregar fase</button>
-      </section>
-      ${nuevo ? "" : `<section class="tab-m" data-panel="mas">
-        <label class="interruptor"><input type="checkbox" name="archivado" ${p.archivado ? "checked" : ""}/><span class="sw"></span><span><strong>Archivado</strong><small>Lo oculta de las listas sin borrar nada.</small></span></label>
+        <button type="button" class="btn agregar-linea" id="agregar-fase">＋ Agregar fase</button>`, { abierta: tabIni === "fases", resumen: fases.length ? `${fases.length} ${fases.length === 1 ? "fase" : "fases"}` : "Sin fases" })}
+      ${nuevo ? "" : seccionD("mas", "⋯ Más opciones", `<label class="interruptor"><input type="checkbox" name="archivado" ${p.archivado ? "checked" : ""}/><span class="sw"></span><span><strong>Archivado</strong><small>Lo oculta de las listas sin borrar nada.</small></span></label>
         ${esAdmin() ? `<div class="lista-acciones">
           <button type="button" class="accion-fila" id="duplicar-proyecto"><span>📄</span><span><strong>Duplicar proyecto</strong><small>Copia fases, equipo y tareas (sin asignar).</small></span></button>
           <button type="button" class="accion-fila" id="guardar-plantilla"><span>📑</span><span><strong>Guardar como plantilla</strong><small>Para crear proyectos parecidos más rápido.</small></span></button>
           <button type="button" class="accion-fila peligro" id="borrar-proyecto"><span>🗑</span><span><strong>Eliminar proyecto</strong><small>Borra el proyecto y todas sus tareas. No se puede deshacer.</small></span></button>
-        </div>` : ""}
-      </section>`}
+        </div>` : ""}`, { abierta: tabIni === "mas", resumen: p.archivado ? "Archivado" : esAdmin() ? "Archivar, duplicar, plantilla" : "Archivar" })}
+      </div>
       <p class="ayuda" id="info-plantilla"></p>
       <div class="modal-pie">
         <div class="der"><button type="button" class="btn" data-cerrar>Cancelar</button>
@@ -3024,16 +3219,14 @@ function modalProyecto(p = null, tabIni = "general") {
       </div>
     </form>`);
   const f = $("#form-proyecto");
-  const verTab = (k) => {
-    $$("[data-tab-m]", f).forEach((b) => b.classList.toggle("activo", b.dataset.tabM === k));
-    $$(".tab-m", f).forEach((x) => (x.hidden = x.dataset.panel !== k));
-  };
-  verTab(tabIni);
-  f.querySelector(".tabs-modal").onclick = (e) => { const b = e.target.closest("[data-tab-m]"); if (b) verTab(b.dataset.tabM); };
+  if (tabIni !== "general") abrirSeccion(tabIni);
   if (tabIni === "general" && nuevo) setTimeout(() => f.nombre.focus(), 50);
-  activarEquipo($("#eq-modal"), p?.id || null, p ? rolesEquipo(p.id) : rolesNuevo, p?.responsable_id);
+  activarEquipo($("#eq-modal"), p?.id || null, rolesP, p?.responsable_id);
+  $("#eq-modal").addEventListener("cambio-equipo", () => resumenSec("equipo", resumenEquipo(rolesP)));
   $("#agregar-fase").onclick = () => { $("#fases").insertAdjacentHTML("beforeend", filaFase()); $("#fases .fase-fila:last-child input").focus(); };
-  $("#fases").addEventListener("click", (e) => { const b = e.target.closest("[data-quitar-fase]"); if (b) b.closest(".fase-fila").remove(); });
+  $("#fases").addEventListener("click", (e) => { const b = e.target.closest("[data-quitar-fase]"); if (b) { b.closest(".fase-fila").remove(); resumenSec("fases", resFases()); } });
+  $("#fases").addEventListener("change", () => resumenSec("fases", resFases()));
+  f.archivado?.addEventListener("change", () => resumenSec("mas", f.archivado.checked ? "Archivado" : "Activo en las listas"));
   $("#duplicar-proyecto")?.addEventListener("click", () => { cerrarModal(); duplicarProyecto(p); });
 
   // Plantilla: al elegirla precarga fases y datos (fechas relativas al inicio)
@@ -3062,6 +3255,7 @@ function modalProyecto(p = null, tabIni = "general") {
     if (durTotal != null && !f.fecha_fin.value) f.fecha_fin.value = sumarDias(base, durTotal);
     $("#info-plantilla").textContent = `Se crearán ${(d.tareas || []).length} tareas (sin asignar) con fechas calculadas desde la fecha de inicio.`
       + (ajustadas ? ` 📈 ${ajustadas} ${ajustadas === 1 ? "etapa ajustada" : "etapas ajustadas"} con la duración real de proyectos anteriores.` : "");
+    resumenSec("fases", resFases());
   };
   f.plantilla?.addEventListener("change", precargar);
   f.fecha_inicio.addEventListener("change", () => plantillaElegida() && precargar());
@@ -3076,7 +3270,7 @@ function modalProyecto(p = null, tabIni = "general") {
       fecha_inicio: f.fecha_inicio.value || null, fecha_fin: f.fecha_fin.value || null,
     };
     $$(".campo-error", f).forEach((el) => el.classList.remove("campo-error"));
-    const marcar = (...els) => { verTab(els[0].closest(".tab-m").dataset.panel); els.forEach((el) => el.classList.add("campo-error")); els[0].scrollIntoView({ behavior: "smooth", block: "center" }); };
+    const marcar = (...els) => { abrirPadre(els[0]); els.forEach((el) => el.classList.add("campo-error")); setTimeout(() => els[0].scrollIntoView({ behavior: "smooth", block: "center" }), 60); };
     if (!datos.nombre) { marcar(f.nombre); return aviso("Escribe el nombre del proyecto.", true); }
     if (datos.fecha_inicio && datos.fecha_fin && datos.fecha_inicio > datos.fecha_fin) { marcar(f.fecha_inicio, f.fecha_fin); return aviso("La fecha de inicio del proyecto es posterior a la de fin. Corrígela para poder guardar.", true); }
     const faseMala = $$(".fase-fila", f).map((el) => ({ el, n: el.querySelector("[name=f_nombre]").value.trim(), a: el.querySelector("[name=f_inicio]").value, b: el.querySelector("[name=f_fin]").value }))
@@ -3165,25 +3359,42 @@ async function aplicarPlantilla(pl, pid, base, idsFase) {
 function modalFiltro(f = null) {
   const c = { persona: "yo", fecha: "cualquiera", estado: "pendientes", proyectos: [], etiquetas: [], prioridades: [], texto: "", ...(f?.config || {}) };
   const chips = (lista, sel, attr) => lista.map(([v, txt, color]) => `<button type="button" data-${attr}="${v}" class="${sel.includes(v) ? "activo" : ""}">${color ? `<span class="punto" style="background:${esc(color)}"></span>` : ""}${esc(txt)}</button>`).join("");
+  const FECHAS_F = { cualquiera: "Cualquiera", vencidas: "Vencidas", hoy: "Hoy", "7dias": "Próx. 7 días", con_fecha: "Con fecha", sin_fecha: "Sin fecha" };
+  const ESTADOS_F = { pendientes: "Pendientes", completadas: "Completadas", todas: "Todas" };
   abrirModal(cabezaModal(f ? "Editar filtro" : "Nuevo filtro") + `
     <form id="form-filtro" class="modal-cuerpo">
       <label>Nombre<input name="nombre" required value="${esc(f?.nombre || "")}" placeholder="Ej.: Urgentes de la semana" /></label>
       <label>Color</label>${selectorColor(f?.color || "#ffb300")}
-      <label>Contiene el texto<input name="texto" value="${esc(c.texto)}" placeholder="Opcional" /></label>
-      <label>Fecha</label>${pillsRadio("fecha", { cualquiera: "Cualquiera", vencidas: "Vencidas", hoy: "Hoy", "7dias": "Próx. 7 días", con_fecha: "Con fecha", sin_fecha: "Sin fecha" }, c.fecha)}
-      <label>Estado</label>${pillsRadio("estado", { pendientes: "Pendientes", completadas: "Completadas", todas: "Todas" }, c.estado)}
-      <label>De quién<select name="persona"><option value="yo">Mis tareas</option>${esAdmin() ? `<option value="todos" ${c.persona === "todos" ? "selected" : ""}>Todo el equipo</option>` + E.perfiles.filter((p) => p.id !== E.yo.id).map((p) => `<option value="${p.id}" ${c.persona === p.id ? "selected" : ""}>${esc(p.nombre)}</option>`).join("") : ""}</select></label>
-      <div><label>Prioridad</label><div class="selector-chips" data-grupo="prioridades">${chips(Object.entries(PRIORIDADES).map(([k, v]) => [+k, v]), c.prioridades, "v")}</div></div>
-      <div><label>Proyectos</label><div class="selector-chips" data-grupo="proyectos">${chips([["bandeja", "Bandeja"], ...E.proyectos.map((p) => [p.id, p.nombre, p.color])], c.proyectos, "v")}</div></div>
-      <div><label>Etiquetas <span class="ayuda">(cualquiera de ellas)</span></label><div class="selector-chips" data-grupo="etiquetas">${chips(E.etiquetas.map((x) => [x.id, "@" + x.nombre, x.color]), c.etiquetas, "v") || `<span class="ayuda">No hay etiquetas.</span>`}</div></div>
+      <div class="submenus">
+      ${seccionD("texto", "🔎 Texto", `<label>Contiene el texto<input name="texto" value="${esc(c.texto)}" placeholder="Opcional" /></label>`)}
+      ${seccionD("cuando", "📅 Fecha y estado", `<label>Fecha</label>${pillsRadio("fecha", FECHAS_F, c.fecha)}
+        <label>Estado</label>${pillsRadio("estado", ESTADOS_F, c.estado)}`)}
+      ${seccionD("quien", "👤 De quién y prioridad", `<label>De quién<select name="persona"><option value="yo">Mis tareas</option>${esAdmin() ? `<option value="todos" ${c.persona === "todos" ? "selected" : ""}>Todo el equipo</option>` + E.perfiles.filter((p) => p.id !== E.yo.id).map((p) => `<option value="${p.id}" ${c.persona === p.id ? "selected" : ""}>${esc(p.nombre)}</option>`).join("") : ""}</select></label>
+        <div><label>Prioridad</label><div class="selector-chips" data-grupo="prioridades">${chips(Object.entries(PRIORIDADES).map(([k, v]) => [+k, v]), c.prioridades, "v")}</div></div>`)}
+      ${seccionD("donde", "📁 Proyectos y etiquetas", `<div><label>Proyectos</label><div class="selector-chips" data-grupo="proyectos">${chips([["bandeja", "Bandeja"], ...E.proyectos.map((p) => [p.id, p.nombre, p.color])], c.proyectos, "v")}</div></div>
+        <div><label>Etiquetas <span class="ayuda">(cualquiera de ellas)</span></label><div class="selector-chips" data-grupo="etiquetas">${chips(E.etiquetas.map((x) => [x.id, "@" + x.nombre, x.color]), c.etiquetas, "v") || `<span class="ayuda">No hay etiquetas.</span>`}</div></div>`)}
+      </div>
       <div class="modal-pie">${f ? `<button type="button" class="btn peligro" id="borrar-filtro">Eliminar</button>` : ""}
         <div class="der"><button type="button" class="btn" data-cerrar>Cancelar</button><button class="btn primario">Guardar</button></div></div>
     </form>`);
   const sel = { prioridades: new Set(c.prioridades), proyectos: new Set(c.proyectos), etiquetas: new Set(c.etiquetas) };
-  $("#form-filtro").addEventListener("click", (e) => {
+  const fm = $("#form-filtro");
+  // Lo elegido en cada submenú, a la vista aunque esté cerrado
+  const pintarRes = () => {
+    resumenSec("texto", fm.texto.value.trim() ? `«${esc(fm.texto.value.trim())}»` : "Cualquier texto");
+    resumenSec("cuando", `${FECHAS_F[fm.fecha.value] || ""} · ${ESTADOS_F[fm.estado.value] || ""}`);
+    resumenSec("quien", esc(fm.persona.selectedOptions[0]?.textContent || "") + (sel.prioridades.size ? ` · ${[...sel.prioridades].sort().map((x) => "P" + x).join(", ")}` : ""));
+    const np = sel.proyectos.size, ne = sel.etiquetas.size;
+    resumenSec("donde", np || ne ? [np && `${np} ${np === 1 ? "proyecto" : "proyectos"}`, ne && `${ne} ${ne === 1 ? "etiqueta" : "etiquetas"}`].filter(Boolean).join(" · ") : "Todos");
+  };
+  pintarRes();
+  fm.addEventListener("input", pintarRes);
+  fm.addEventListener("change", pintarRes);
+  fm.addEventListener("click", (e) => {
     const b = e.target.closest("[data-v]"); if (!b) return;
     const g = b.closest("[data-grupo]").dataset.grupo, v = g === "prioridades" ? +b.dataset.v : b.dataset.v;
     sel[g].has(v) ? sel[g].delete(v) : sel[g].add(v); b.classList.toggle("activo");
+    pintarRes();
   });
   $("#form-filtro").addEventListener("submit", async (e) => {
     e.preventDefault();
@@ -3228,38 +3439,34 @@ function modalEtiqueta(x = null) {
 function modalMiPerfil() {
   const a = apariencia();
   const muestra = { sol: "linear-gradient(135deg,#ffe600,#ffb300)", oceano: "linear-gradient(135deg,#38bdf8,#6366f1)", coral: "linear-gradient(135deg,#ff8a5b,#ff3d77)" };
+  const resAp = () => { const x = apariencia(); return `${TEMAS[x.tema] || ""} · ${MODOS[x.modo] || ""} · Fondo ${(FONDOS[x.fondo] || "").toLowerCase()}`; };
   abrirModal(cabezaModal("Mi perfil", `${E.yo.nombre} · ${E.yo.email}`) + `
-    <div class="modal-cuerpo">
-      <div class="tabs-modal">${[["apariencia", "🎨 Apariencia"], ["datos", "📝 Mis datos"], ["calendario", "📆 Calendario"]].map(([k, v]) => `<button type="button" data-tab-m="${k}">${v}</button>`).join("")}</div>
-      <section class="tab-m" data-panel="apariencia">
-      <div class="seccion-modal"><h4>Tema</h4><div class="temas">${Object.entries(TEMAS).map(([k, v]) => `<button type="button" class="tema-op ${a.tema === k ? "activo" : ""}" data-tema="${k}"><i style="background:${muestra[k]}"></i>${v}</button>`).join("")}</div></div>
-      <div class="fila apilar">
-        <div><label style="margin-bottom:.35rem">Modo (claro u oscuro)</label><div class="segmentado" style="margin:0">${Object.entries(MODOS).map(([k, v]) => `<button type="button" data-modo="${k}" class="${a.modo === k ? "activo" : ""}">${v}</button>`).join("")}</div></div>
-        <div><label style="margin-bottom:.35rem">Fondo de pantalla</label><div class="segmentado" style="margin:0">${Object.entries(FONDOS).map(([k, v]) => `<button type="button" data-fondo="${k}" class="${a.fondo === k ? "activo" : ""}">${v}</button>`).join("")}</div></div>
-      </div><p class="ayuda">Los cambios de apariencia se aplican al instante en este dispositivo.</p>
-      </section>
-      <form id="form-perfil" class="tab-m" data-panel="datos">
+    <div class="modal-cuerpo"><div class="submenus">
+      ${seccionD("datos", "📝 Mis datos", `<form id="form-perfil" class="form-col">
         ${bloqueFoto(E.yo)}
         <label>Nombre<input name="nombre" required value="${esc(E.yo.nombre)}" /></label>
         <label>Meta diaria de tareas<div class="contador"><button type="button" data-meta="-1" aria-label="Menos">−</button><input name="meta" type="number" min="1" max="50" value="${E.yo.meta_diaria || 5}" /><button type="button" data-meta="1" aria-label="Más">＋</button></div></label>
         <label>Correo<input value="${esc(E.yo.email)}" disabled /></label>
         <label>Nueva contraseña (opcional)<input name="clave" type="password" minlength="6" autocomplete="new-password" placeholder="Dejar vacío para no cambiar" /></label>
         <div class="modal-pie"><div class="der"><button type="button" class="btn" data-cerrar>Cancelar</button><button class="btn primario">Guardar</button></div></div>
-      </form>
-      <section class="tab-m" data-panel="calendario"><div class="seccion-modal"><h4>Ver mis tareas en Google Calendar / Outlook</h4>
-        <div id="cal-feed"><button type="button" class="btn primario" id="cal-generar">Generar mi enlace privado</button></div></div></section>
-    </div>`);
+      </form>`, { abierta: !E.yo.foto_url, resumen: E.yo.foto_url ? `Foto, nombre, meta (${E.yo.meta_diaria || 5}/día)` : `<span class="falta-foto">📷 Falta tu foto</span>` })}
+      ${seccionD("apariencia", "🎨 Apariencia", `<div class="seccion-modal"><h4>Tema</h4><div class="temas">${Object.entries(TEMAS).map(([k, v]) => `<button type="button" class="tema-op ${a.tema === k ? "activo" : ""}" data-tema="${k}"><i style="background:${muestra[k]}"></i>${v}</button>`).join("")}</div></div>
+      <div class="fila apilar">
+        <div><label style="margin-bottom:.35rem">Modo (claro u oscuro)</label><div class="segmentado" style="margin:0">${Object.entries(MODOS).map(([k, v]) => `<button type="button" data-modo="${k}" class="${a.modo === k ? "activo" : ""}">${v}</button>`).join("")}</div></div>
+        <div><label style="margin-bottom:.35rem">Fondo de pantalla</label><div class="segmentado" style="margin:0">${Object.entries(FONDOS).map(([k, v]) => `<button type="button" data-fondo="${k}" class="${a.fondo === k ? "activo" : ""}">${v}</button>`).join("")}</div></div>
+      </div><p class="ayuda">Los cambios de apariencia se aplican al instante en este dispositivo.</p>`, { resumen: resAp() })}
+      ${seccionD("calendario", "📆 Calendario", `<p class="ayuda">Ver mis tareas en Google Calendar u Outlook.</p>
+        <div id="cal-feed"><button type="button" class="btn primario" id="cal-generar">Generar mi enlace privado</button></div>`, { resumen: "Google / Outlook" })}
+    </div></div>`);
   const c = $("#modal-cuerpo");
-  const verTab = (k) => { $$("[data-tab-m]", c).forEach((b) => b.classList.toggle("activo", b.dataset.tabM === k)); $$(".tab-m", c).forEach((x) => (x.hidden = x.dataset.panel !== k)); };
-  verTab(E.yo.foto_url ? "apariencia" : "datos");
   activarBloqueFoto($("#form-perfil"));
-  $(".tabs-modal", c).onclick = (e) => { const b = e.target.closest("[data-tab-m]"); if (b) verTab(b.dataset.tabM); };
   $("#form-perfil").addEventListener("click", (e) => { const b = e.target.closest("[data-meta]"); if (!b) return; const i = $("#form-perfil").meta; i.value = Math.min(50, Math.max(1, (+i.value || 5) + +b.dataset.meta)); });
   c.addEventListener("click", (e) => {
     const t = e.target.closest("button[data-tema]"), m = e.target.closest("button[data-modo]"), fo = e.target.closest("button[data-fondo]");
     if (t) { aplicarApariencia({ tema: t.dataset.tema }); $$(".tema-op", c).forEach((x) => x.classList.toggle("activo", x === t)); }
     if (m) { aplicarApariencia({ modo: m.dataset.modo }); $$("button[data-modo]", c).forEach((x) => x.classList.toggle("activo", x === m)); }
     if (fo) { aplicarApariencia({ fondo: fo.dataset.fondo }); $$("button[data-fondo]", c).forEach((x) => x.classList.toggle("activo", x === fo)); }
+    if (t || m || fo) resumenSec("apariencia", resAp());
   });
   $("#form-perfil").addEventListener("submit", async (e) => {
     e.preventDefault();
@@ -3301,7 +3508,7 @@ function modalNuevaClave() {
 // =====================================================================
 //  ARRANQUE
 // =====================================================================
-const VERSION_APP = "3.24";
+const VERSION_APP = "3.25";
 // Versión nueva instalada: se borran los datos guardados de la anterior.
 // La sesión, el tema y los cambios sin enviar se conservan (nadie tiene que volver a entrar).
 try {
