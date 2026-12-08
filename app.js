@@ -252,6 +252,7 @@ async function entrar(sesion) {
   vaciarCola();
   enviarBorradosPend();
   registrarUso();
+  cargarIntegraciones().then(render);
 }
 // La app anota qué versión y qué dispositivo usa cada persona (el admin lo ve en Equipo)
 const dispositivoCorto = () => { const u = navigator.userAgent;
@@ -349,6 +350,10 @@ function suscribirCambios() {
   const canal = sb.channel("cambios");
   for (const tabla of ["tareas", "proyectos", "perfiles", "secciones", "proyecto_miembros", "etiquetas", "tarea_etiquetas", "filtros", "plantillas", "tarea_asignados"])
     canal.on("postgres_changes", { event: "*", schema: "public", table: tabla }, programar);
+  let recargaPosibles;
+  for (const tabla of ["sugerencias", "integraciones"])
+    canal.on("postgres_changes", { event: "*", schema: "public", table: tabla }, () => {
+      clearTimeout(recargaPosibles); recargaPosibles = setTimeout(() => cargarIntegraciones().then(render), 600); });
   canal.on("postgres_changes", { event: "*", schema: "public", table: "comentarios" }, (p) => {
     const c = p.new?.id ? p.new : p.old;
     if (!hiloActual || !c) return;
@@ -385,7 +390,7 @@ function avanceProyecto(pid) {
 // =====================================================================
 //  NAVEGACIÓN (#hash)
 // =====================================================================
-const VISTAS = ["inicio", "calendario", "completadas", "proyectos", "equipo", "actividad", "buscar"];
+const VISTAS = ["inicio", "calendario", "completadas", "proyectos", "equipo", "actividad", "buscar", "posibles"];
 // Rutas antiguas → Inicio con su lista
 const ALIAS = { panel: "hoy", hoy: "hoy", proximo: "semana", todas: "todas", programadas: "todas", filtros: "hoy" };
 function leerRuta() {
@@ -660,7 +665,7 @@ function render() {
     personas.filter((p) => p.id !== E.yo.id).map((p) => `<option value="${p.id}">${esc(p.nombre)}</option>`).join("");
   fp.value = filtro();
   if (!fp.value) fp.value = "todos";
-  fp.classList.toggle("oculto", ["equipo", "proyectos", "actividad", "buscar", "completadas"].includes(E.vista) || (!esAdmin() && !enProy && E.vista !== "calendario"));
+  fp.classList.toggle("oculto", ["equipo", "proyectos", "actividad", "buscar", "completadas", "posibles"].includes(E.vista) || (!esAdmin() && !enProy && E.vista !== "calendario"));
   document.body.classList.toggle("ancho", ["calendario", "proyecto", "proyectos"].includes(E.vista));
   $("#rapida").classList.remove("oculto");
   if (E.vista !== "buscar" && $("#rapida-texto").value && document.activeElement !== $("#rapida-texto")) { $("#rapida-texto").value = ""; E.busqueda = ""; $("#rapida-limpiar").classList.add("oculto"); }
@@ -675,9 +680,10 @@ function render() {
   const base = mias(), h = hoy();
   $("#c-hoy").textContent = base.filter((t) => !hecha(t) && yaInicio(t) && t.fecha_limite && t.fecha_limite <= h).length || "";
   $("#bi-hoy").textContent = $("#c-hoy").textContent;
+  $("#c-posibles").textContent = posiblesNuevas().length || "";
 
   const vistas = { inicio: vistaInicio, calendario: vistaCalendario, completadas: vistaCompletadas, proyectos: vistaProyectos,
-    proyecto: vistaProyecto, equipo: vistaEquipo, actividad: vistaActividad, buscar: vistaBuscar };
+    proyecto: vistaProyecto, equipo: vistaEquipo, actividad: vistaActividad, buscar: vistaBuscar, posibles: vistaPosibles };
   (vistas[E.vista] || vistaInicio)();
 }
 
@@ -921,7 +927,8 @@ function vistaInicio() {
     cuerpo = grupo("Sin fecha", activas.filter((t) => !t.fecha_limite)) || vacio("👍", "Todas tus tareas tienen fecha.");
   }
   const proys = modo === "hoy" ? E.proyectos.filter((p) => !p.archivado && p.estado === "activo" && puedeVerProyecto(p.id)) : [];
-  contenido(`${tarjetaRiesgo()}
+  const nPosibles = posiblesNuevas().length;
+  contenido(`${nPosibles ? `<a class="aviso-posibles" href="#posibles">📥 <span><strong>${nPosibles} ${nPosibles === 1 ? "posible tarea" : "posibles tareas"}</strong> de Freedcamp por revisar</span><span class="flecha">›</span></a>` : ""}${tarjetaRiesgo()}
     <div class="chips-lista">${chip("hoy", "Hoy")}${chip("semana", "Semana")}${chip("todas", "Todas")}${chip("sinfecha", "Sin fecha")}<a class="pill" href="#completadas">✓ Hechas</a></div>
     ${cuerpo}
     ${modo === "hoy" ? `<button class="btn resumen-boton" data-resumen-dia>📝 Lo que se hizo hoy · listo para WhatsApp</button>` : ""}
@@ -1631,6 +1638,131 @@ function filaActividad(a, conProyecto = true) {
     <small>${new Date(a.creado).toLocaleTimeString("es", { hour: "2-digit", minute: "2-digit" })}${conProyecto && p ? ` · ${esc(p.nombre)}` : ""}</small></div></div>`;
 }
 
+// =====================================================================
+//  POSIBLES TAREAS (conector de Freedcamp)
+//  El servidor revisa Freedcamp cada 15 min y deja aquí sus tareas abiertas.
+//  Nada se crea solo: cada una se crea (con persona y proyecto) o se descarta.
+// =====================================================================
+E.sugerencias = []; E.integraciones = [];
+async function cargarIntegraciones() {
+  const [s, i] = await Promise.all([
+    sb.from("sugerencias").select("*").neq("estado", "creada").order("fecha_limite", { ascending: true, nullsFirst: false }).limit(1000),
+    sb.from("integraciones").select("*"),
+  ]);
+  if (!s.error) E.sugerencias = s.data || [];
+  if (!i.error) E.integraciones = i.data || [];
+}
+const posiblesNuevas = () => E.sugerencias.filter((x) => x.estado === "nueva");
+const conexion = (servicio) => E.integraciones.find((x) => x.servicio === servicio);
+async function llamarServidor(accion, cuerpo = {}) {
+  const { data: { session } } = await sb.auth.getSession();
+  const r = await fetch(`${CONFIG.SUPABASE_URL}/functions/v1/${CONFIG.FUNCION_SERVIDOR}?accion=${accion}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${session?.access_token}`, apikey: CONFIG.SUPABASE_ANON_KEY },
+    body: JSON.stringify(cuerpo),
+  });
+  const j = await r.json().catch(() => ({ error: "Respuesta inválida del servidor" }));
+  if (!r.ok || j.error) throw new Error(j.error || `Error ${r.status}`);
+  return j;
+}
+async function sincronizarAhora(boton) {
+  if (boton) { boton.disabled = true; boton.textContent = "🔄 Revisando…"; }
+  try {
+    const { resultados = [] } = await llamarServidor("sincronizar_mio");
+    const r = resultados.find((x) => x.servicio === "freedcamp");
+    if (!r) aviso("No hay conexión con Freedcamp.", true);
+    else if (r.error) aviso("⚠️ " + r.error, true);
+    else aviso(`✓ Freedcamp: ${r.total} ${r.total === 1 ? "tarea abierta" : "tareas abiertas"}${r.nuevas ? ` · ${r.nuevas} ${r.nuevas === 1 ? "nueva" : "nuevas"}` : " · nada nuevo"}`);
+  } catch (err) { aviso("No se pudo revisar Freedcamp: " + errorTexto(err), true); }
+  await cargarIntegraciones(); render();
+}
+function vistaPosibles() {
+  const fc = conexion("freedcamp");
+  titulo(`Posibles tareas ${fc ? `<button class="btn chico" id="btn-sincronizar">🔄 Revisar ahora</button>` : ""}`);
+  const nuevas = posiblesNuevas(), descartadas = E.sugerencias.filter((x) => x.estado === "descartada");
+  const estadoFc = !fc ? `<section class="grupo conexion">
+      <h3>🔗 Conecta tu Freedcamp</h3>
+      <p class="ayuda">Tus tareas abiertas de Freedcamp aparecerán aquí con su fecha, proyecto y descripción. Tú decides cuáles crear en la app y a quién asignarlas. Se revisa sola cada 15 minutos.</p>
+      <button class="btn primario" id="btn-conectar-fc">Conectar Freedcamp</button></section>`
+    : `<section class="grupo conexion ${fc.ultimo_error ? "con-error" : ""}">
+      <div class="conexion-fila"><span class="conexion-logo">FC</span><div class="info"><strong>Freedcamp conectado</strong>
+        <small>${fc.alcance === "todas" ? "Todas las tareas abiertas de tus proyectos" : "Solo las tareas asignadas a ti"} · ${fc.ultimo_sync ? `revisado ${fechaHora(fc.ultimo_sync)} · ${fc.total} abiertas` : "aún sin revisar"}</small>
+        ${fc.ultimo_error ? `<small class="rojo-t">⚠️ ${esc(fc.ultimo_error)}</small>` : ""}</div>
+        <button class="btn chico" id="btn-conectar-fc">⚙️ Cambiar</button></div></section>`;
+  const tarjeta = (x) => `<article class="posible" data-sugerencia="${x.id}">
+      <div class="posible-cab"><span class="origen-chip">Freedcamp</span>${x.proyecto_externo ? `<span class="suave">🗂 ${esc(x.proyecto_externo)}</span>` : ""}</div>
+      <strong class="posible-titulo">${esc(x.titulo)}</strong>
+      <div class="tarea-meta">${x.fecha_limite ? `<span class="${x.fecha_limite < hoy() ? "rojo-t" : ""}">📅 ${formatoFecha(x.fecha_limite)}</span>` : `<span class="suave">Sin fecha</span>`}
+        ${x.fecha_inicio ? `<span class="suave">desde ${fechaCorta(x.fecha_inicio)}</span>` : ""}${x.asignado_externo ? `<span class="suave">👤 ${esc(x.asignado_externo)}</span>` : ""}</div>
+      ${x.descripcion ? `<p class="posible-desc">${esc(x.descripcion)}</p>` : ""}
+      <div class="posible-acciones">${x.estado === "nueva"
+        ? `<button class="btn primario chico" data-crear-sug="${x.id}">＋ Crear tarea</button><button class="btn chico" data-descartar-sug="${x.id}">Descartar</button>`
+        : `<button class="btn chico" data-restaurar-sug="${x.id}">↩️ Volver a posibles</button>`}
+        ${x.enlace ? `<a class="btn texto chico" href="${esc(x.enlace)}" target="_blank" rel="noopener">Ver en Freedcamp ↗</a>` : ""}</div></article>`;
+  contenido(`${estadoFc}
+    ${nuevas.length ? `<section class="lista-posibles">${nuevas.map(tarjeta).join("")}</section>`
+      : fc ? vacio("📭", "No hay posibles tareas nuevas. Cuando aparezca algo en Freedcamp lo verás aquí.") : ""}
+    ${descartadas.length ? `<details class="grupo"><summary><strong>Descartadas</strong> <span class="subt">${descartadas.length}</span></summary><div class="lista-posibles">${descartadas.map(tarjeta).join("")}</div></details>` : ""}`);
+  $("#btn-conectar-fc")?.addEventListener("click", modalFreedcamp);
+  $("#btn-sincronizar")?.addEventListener("click", (e) => sincronizarAhora(e.currentTarget));
+}
+// Crear la tarea con los datos de Freedcamp (en la ventana completa, para elegir personas y proyecto)
+function crearDesdeSugerencia(id) {
+  const x = E.sugerencias.find((s) => s.id === id); if (!x) return;
+  const desc = [x.descripcion, x.proyecto_externo ? `Proyecto en Freedcamp: ${x.proyecto_externo}` : "", x.enlace ? `Freedcamp: ${x.enlace}` : ""].filter(Boolean).join("\n\n");
+  modalTarea(null, { titulo: x.titulo, descripcion: desc, fecha_limite: x.fecha_limite, fecha_inicio: x.fecha_inicio, prioridad: x.prioridad || 4, sugerencia_id: x.id });
+}
+async function marcarSugerencia(id, estado) {
+  const x = E.sugerencias.find((s) => s.id === id); if (!x) return;
+  const antes = x.estado; x.estado = estado; render();
+  const { error } = await sb.from("sugerencias").update({ estado }).eq("id", id);
+  if (error) { x.estado = antes; render(); return aviso(errorTexto(error), true); }
+  if (estado !== "descartada") return aviso("Volvió a posibles tareas");
+  const a = $("#aviso");
+  a.innerHTML = `Descartada <button class="deshacer">Deshacer</button>`;
+  a.className = "aviso visible con-accion";
+  a.querySelector(".deshacer").onclick = () => { a.className = "aviso"; marcarSugerencia(id, "nueva"); };
+  clearTimeout(aviso.t); aviso.t = setTimeout(() => (a.className = "aviso"), 5000);
+}
+function modalFreedcamp() {
+  const fc = conexion("freedcamp");
+  abrirModal(cabezaModal("Conectar Freedcamp") + `
+    <form id="form-fc" class="modal-cuerpo" autocomplete="off">
+      <ol class="pasos-fc">
+        <li>En Freedcamp toca tu nombre (arriba a la derecha) → <b>My Account</b> → <b>Integrations</b> (o <b>API</b>).</li>
+        <li>Crea una llave <b>Secured</b> (segura). Te pedirá tu contraseña para mostrar el <b>API secret</b>.</li>
+        <li>Copia la <b>API key</b> y el <b>API secret</b> y pégalos aquí.</li>
+      </ol>
+      <label>API key<input name="llave" type="password" ${fc ? `placeholder="Guardada · déjala vacía para no cambiarla"` : "required"} autocomplete="off" spellcheck="false" /></label>
+      <label>API secret <span class="ayuda">(recomendado: las llaves sin secret vencen a los 30 días)</span><input name="secreto" type="password" autocomplete="off" spellcheck="false" /></label>
+      <label>¿Qué tareas traer?</label>
+      <div class="seg-rol-app">
+        <label class="opcion-card"><input type="radio" name="alcance" value="mias" ${fc?.alcance !== "todas" ? "checked" : ""}/><span><strong>Las mías</strong><small>Solo las tareas asignadas a ti</small></span></label>
+        <label class="opcion-card"><input type="radio" name="alcance" value="todas" ${fc?.alcance === "todas" ? "checked" : ""}/><span><strong>Todas</strong><small>Todas las tareas abiertas de tus proyectos</small></span></label>
+      </div>
+      <p class="ayuda">🔒 La llave se guarda cifrada en el servidor. Ni la app ni nadie del equipo la puede volver a ver; solo se usa para leer tus tareas de Freedcamp. No compartas la llave por chat ni por correo.</p>
+      <div class="modal-pie">${fc ? `<button type="button" class="btn texto rojo-t" id="fc-desconectar">Desconectar</button>` : ""}
+        <div class="der"><button type="button" class="btn" data-cerrar>Cancelar</button><button class="btn primario">${fc ? "Guardar" : "Conectar y revisar"}</button></div></div>
+    </form>`);
+  const f = $("#form-fc");
+  f.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const btn = f.querySelector(".primario"); btn.disabled = true;
+    const { error } = await sb.rpc("conectar_servicio", { servicio_: "freedcamp", llave_: f.llave.value.trim(), secreto_: f.secreto.value.trim() || null, alcance_: f.alcance.value });
+    if (error) { btn.disabled = false; return aviso(errorTexto(error), true); }
+    f.llave.value = ""; f.secreto.value = "";
+    cerrarModal(); location.hash = "posibles";
+    await cargarIntegraciones(); render();
+    sincronizarAhora($("#btn-sincronizar"));
+  });
+  $("#fc-desconectar")?.addEventListener("click", async () => {
+    if (!confirm("¿Desconectar Freedcamp? Se borra tu llave del servidor y las posibles tareas que no has creado.")) return;
+    const { error } = await sb.rpc("desconectar_servicio", { servicio_: "freedcamp" });
+    if (error) return aviso(errorTexto(error), true);
+    cerrarModal(); await cargarIntegraciones(); render(); aviso("Freedcamp desconectado");
+  });
+}
+
 // ---------- Equipo y gestión de usuarios (admin) ----------
 async function llamarUsuarios(op, datos = {}) {
   const { data: { session } } = await sb.auth.getSession();
@@ -2012,6 +2144,9 @@ $("#contenido").addEventListener("click", async (e) => {
   if ((el = q("[data-reporte]"))) return abrirReporte(el.dataset.reporte);
   if ((el = q("[data-hoy-agrupar]"))) { try { localStorage.setItem("hoy-agrupar", el.dataset.hoyAgrupar); } catch {} return render(); }
   if ((el = q("[data-resumen-dia]"))) return modalResumenDia();
+  if ((el = q("[data-crear-sug]"))) return crearDesdeSugerencia(el.dataset.crearSug);
+  if ((el = q("[data-descartar-sug]"))) return marcarSugerencia(el.dataset.descartarSug, "descartada");
+  if ((el = q("[data-restaurar-sug]"))) return marcarSugerencia(el.dataset.restaurarSug, "nueva");
   if ((el = q("[data-posponer-vencidas]"))) {
     const h = hoy(); const ids = tareasDelFiltro().filter((t) => !hecha(t) && t.fecha_limite && t.fecha_limite < h).map((t) => t.id);
     return posponer(ids, +el.dataset.posponerVencidas);
@@ -2477,6 +2612,8 @@ function modalTarea(t = null, valores = {}) {
     if (nueva) {
       if (pend.etiquetas.size) await sb.from("tarea_etiquetas").insert([...pend.etiquetas].map((id) => ({ tarea_id: r.data.id, etiqueta_id: id })));
       if (pend.recs.length) await sb.from("recordatorios").insert(pend.recs.map((x) => ({ tarea_id: r.data.id, en: x.en })));
+      // Venía de «Posibles tareas»: queda marcada como creada
+      if (valores.sugerencia_id) { await sb.from("sugerencias").update({ estado: "creada", tarea_id: r.data.id }).eq("id", valores.sugerencia_id); await cargarIntegraciones(); }
     }
     aviso(nueva ? "Tarea creada" : "Cambios guardados");
     cerrarModal(); recargar();
@@ -3093,7 +3230,7 @@ function modalNuevaClave() {
 // =====================================================================
 //  ARRANQUE
 // =====================================================================
-const VERSION_APP = "3.22";
+const VERSION_APP = "3.23";
 // Versión nueva instalada: se borran los datos guardados de la anterior.
 // La sesión, el tema y los cambios sin enviar se conservan (nadie tiene que volver a entrar).
 try {
