@@ -1,7 +1,7 @@
 // Service worker: instalación, carga rápida y notificaciones push.
 // Los datos siempre vienen en vivo de Supabase (no se guardan en caché).
 // Si cambias archivos de la app, sube el número de versión.
-const VERSION = "tareas-v6";
+const VERSION = "tareas-v8";
 const ARCHIVOS = ["./", "index.html", "config.js", "manifest.json", "icon-192.png", "icon-512.png"];
 
 self.addEventListener("install", (e) => {

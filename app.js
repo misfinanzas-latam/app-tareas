@@ -320,10 +320,7 @@ $("#fab").onclick = () => modalTarea();
 $("#btn-nuevo-proyecto").onclick = () => modalProyecto();
 $("#yo").onclick = modalMiPerfil;
 $("#btn-avisos").onclick = activarAvisos;
-$("#buscar").addEventListener("input", (e) => {
-  E.busqueda = e.target.value;
-  if (E.busqueda.trim() && location.hash !== "#buscar") location.hash = "buscar"; else if (E.vista === "buscar") render();
-});
+$("#buscar").addEventListener("input", (e) => { const i = $("#rapida-texto"); i.value = e.target.value; e.target.value = ""; cerrarMenu(); i.focus(); i.dispatchEvent(new Event("input")); });
 
 // =====================================================================
 //  DIBUJAR PANTALLAS
@@ -344,13 +341,15 @@ function render() {
   if (!fp.value) fp.value = "todos";
   fp.classList.toggle("oculto", ["equipo", "proyectos", "panel", "filtros", "actividad", "buscar", "filtro", "completadas"].includes(E.vista) || (!esAdmin() && !enProy && E.vista !== "calendario"));
   document.body.classList.toggle("ancho", ["calendario", "proyecto", "proyectos"].includes(E.vista));
-  $("#rapida").classList.toggle("oculto", ["equipo", "filtros", "actividad", "proyectos", "completadas"].includes(E.vista) || (E.vista === "proyecto" && E.pestañaProy === "comentarios"));
+  $("#rapida").classList.remove("oculto");
+  if (E.vista !== "buscar" && $("#rapida-texto").value && document.activeElement !== $("#rapida-texto")) { $("#rapida-texto").value = ""; E.busqueda = ""; $("#rapida-limpiar").classList.add("oculto"); }
 
   // Menú lateral
   $$("#nav-principal a").forEach((a) => a.classList.toggle("activo", a.dataset.vista === E.vista));
   const tabActiva = E.vista === "proyecto" ? "proyectos" : E.vista;
   $$("#barra-inferior a").forEach((a) => a.classList.toggle("activo", a.dataset.tab === tabActiva));
   moverIndicador();
+  requestAnimationFrame(() => document.documentElement.style.setProperty("--alto-barra", $(".barra").offsetHeight + "px"));
   const base = mias(), h = hoy();
   $("#c-hoy").textContent = base.filter((t) => !hecha(t) && yaInicio(t) && t.fecha_limite && t.fecha_limite <= h).length || "";
   $("#bi-hoy").textContent = $("#c-hoy").textContent;
@@ -1053,11 +1052,51 @@ function vistaFiltro() {
 
 // ---------- Búsqueda ----------
 function vistaBuscar() {
-  const q = norm(E.busqueda.trim());
-  titulo(`Buscar <span class="subt">«${esc(E.busqueda)}»</span>`);
-  if (!q) return contenido(vacio("🔎", "Escribe en el buscador del menú."));
-  const res = E.tareas.filter((t) => norm(t.titulo + " " + (t.descripcion || "") + " " + etiquetasDe(t.id).map((x) => x.nombre).join(" ")).includes(q));
-  contenido(grupo("Pendientes", ordenar(res.filter((t) => !hecha(t)))) + grupo("Completadas", res.filter(hecha).slice(0, 50)) || vacio("🔎", "Sin resultados."));
+  const texto = E.busqueda.trim();
+  titulo(`Buscar`);
+  if (!texto) return contenido(vacio("🔎", "Escribe arriba para buscar en tareas, proyectos, etapas y personas."));
+  const palabras = norm(texto).split(/\s+/).filter(Boolean);
+  const coincide = (...campos) => { const t = norm(campos.filter(Boolean).join(" ")); return palabras.every((w) => t.includes(w)); };
+  const h = hoy();
+  const tareas = E.tareas.filter((t) => coincide(t.titulo, t.descripcion, etiquetasDe(t.id).map((x) => x.nombre).join(" "),
+    proyecto(t.proyecto_id)?.nombre, seccion(t.seccion_id)?.nombre, asignadosDe(t).map((id) => perfil(id)?.nombre).join(" ")));
+  const proys = E.proyectos.filter((p) => coincide(p.nombre, p.cliente, p.ubicacion, p.descripcion));
+  const etapas = E.secciones.filter((x) => proyecto(x.proyecto_id) && coincide(x.nombre, x.descripcion));
+  const personas = E.perfiles.filter((p) => coincide(p.nombre, p.email));
+  const pend = ordenar(tareas.filter((t) => !hecha(t)));
+  const venc = pend.filter((t) => t.fecha_limite && t.fecha_limite < h), hoyL = pend.filter((t) => t.fecha_limite === h),
+    futuras = pend.filter((t) => t.fecha_limite && t.fecha_limite > h), sinF = pend.filter((t) => !t.fecha_limite);
+  const comp = tareas.filter(hecha).sort((a, b) => (b.completada_en || "").localeCompare(a.completada_en || "")).slice(0, 60);
+  const r = parsear(texto);
+  const crear = esInvitado() ? "" : `<button class="crear-desde-busqueda" id="crear-busqueda"><span class="cb-mas">＋</span>
+    <span class="cb-txt"><strong>Crear tarea: «${esc(r.titulo || texto)}»</strong><small>${[r.fecha && "📅 " + formatoFecha(r.fecha) + (r.hora ? " " + r.hora : ""), r.prioridad && PRIORIDADES[r.prioridad], r.proyecto && "📁 " + r.proyecto, r.personas.length && "👤 " + r.personas.join(", ")].filter(Boolean).join(" · ") || "Tip: escribe «mañana 9am», «p1», «#Proyecto» o «+Nombre»"}</small></span></button>`;
+  const filaProy = (p) => `<a class="fila-comp" href="#p/${p.id}"><span class="punto grande" style="background:${esc(p.color)}"></span><span class="fc-txt"><strong>${esc(p.nombre)}</strong>
+    <small>${ESTADOS_PROY[p.estado]}${p.archivado ? " · archivado" : ""}${p.cliente ? " · " + esc(p.cliente) : ""} · ${avanceProyecto(p.id).pct}%</small></span><span class="flecha">›</span></a>`;
+  const filaEtapa = (x) => `<button class="fila-comp" data-etapa="${x.id}"><span class="fc-ico">${etapaCerrada(x) ? "✅" : "📂"}</span><span class="fc-txt"><strong>${esc(x.nombre)}</strong>
+    <small>${esc(proyecto(x.proyecto_id).nombre)} · ${avanceEtapa(x.id).hechas}/${avanceEtapa(x.id).total} actividades${etapaCerrada(x) ? " · completada" : ""}</small></span><span class="flecha">›</span></button>`;
+  const filaPersona = (p) => `<button class="fila-comp" data-ver="${p.id}">${avatar(p)}<span class="fc-txt"><strong>${esc(p.nombre)}</strong><small>${ROLES[p.rol]} · ver sus tareas</small></span><span class="flecha">›</span></button>`;
+  const sec = (tit, lista, fila) => lista.length ? `<section class="grupo"><h3>${tit} <span class="cant">${lista.length}</span></h3>${lista.map(fila).join("")}</section>` : "";
+  const total = tareas.length + proys.length + etapas.length + personas.length;
+  contenido(`${crear}
+    <p class="fc-resumen" style="margin:.2rem 0 .8rem">${total} ${total === 1 ? "resultado" : "resultados"} para «${esc(texto)}»</p>
+    ${sec("🏗️ Proyectos", proys, filaProy)}${sec("📂 Etapas", etapas, filaEtapa)}
+    ${grupo("Vencidas", venc, {}, "vencido")}${grupo("Hoy", hoyL)}${grupo("Próximas", futuras)}${grupo("Sin fecha", sinF)}
+    ${sec("👥 Personas", personas, filaPersona)}
+    ${grupo("✅ Completadas", comp)}
+    <div id="res-comentarios"></div>
+    ${total ? "" : vacio("🔎", "No encontré nada con ese texto en tareas, proyectos, etapas ni personas.")}`);
+  $("#crear-busqueda")?.addEventListener("click", crearRapida);
+  // Comentarios: se buscan en el servidor
+  clearTimeout(vistaBuscar.t);
+  vistaBuscar.t = setTimeout(async () => {
+    const { data } = await sb.from("comentarios").select("id,texto,tarea_id,proyecto_id,seccion_id,autor_id,creado").ilike("texto", `%${texto.replace(/[%_]/g, "")}%`).order("creado", { ascending: false }).limit(20);
+    const cont = $("#res-comentarios"); if (!cont || E.vista !== "buscar" || E.busqueda.trim() !== texto || !data?.length) return;
+    cont.innerHTML = `<section class="grupo"><h3>💬 Comentarios <span class="cant">${data.length}</span></h3>${data.map((c) => {
+      const dest = c.tarea_id ? `data-abrir-tarea="${c.tarea_id}"` : c.seccion_id ? `data-etapa="${c.seccion_id}" data-tab="comentarios"` : `href="#p/${c.proyecto_id}"`;
+      const donde = c.tarea_id ? tarea(c.tarea_id)?.titulo : c.seccion_id ? "Etapa " + (seccion(c.seccion_id)?.nombre || "") : proyecto(c.proyecto_id)?.nombre;
+      return `<a class="fila-comp" ${dest}>${avatar(perfil(c.autor_id))}<span class="fc-txt"><strong>${esc(c.texto.slice(0, 120))}</strong><small>${esc(perfil(c.autor_id)?.nombre || "—")} · ${esc(donde || "")} · ${fechaHora(c.creado)}</small></span></a>`;
+    }).join("")}</section>`;
+  }, 350);
 }
 
 // ---------- Historial de actividad ----------
@@ -1283,6 +1322,7 @@ function parsear(texto) {
 }
 function previaRapida() {
   const r = parsear($("#rapida-texto").value);
+  if (!$("#rapida-previa")) return;
   const chips = [];
   if (r.fecha) chips.push(`📅 ${formatoFecha(r.fecha)}${r.hora ? " " + r.hora : ""}`);
   else if (r.hora) chips.push(`🕒 ${r.hora}`);
@@ -1294,9 +1334,19 @@ function previaRapida() {
   r.etiquetas.forEach((e) => chips.push(`@${e}`));
   $("#rapida-previa").innerHTML = chips.map((c) => `<span class="chip-p">${esc(c)}</span>`).join("");
 }
-$("#rapida-texto").addEventListener("input", previaRapida);
-$("#rapida").addEventListener("submit", async (e) => {
-  e.preventDefault();
+// Buscador global: escribir busca en todo; desde los resultados se puede crear la tarea
+let vistaAntesDeBuscar = "hoy";
+$("#rapida-texto").addEventListener("input", (e) => {
+  E.busqueda = e.target.value;
+  $("#rapida-limpiar").classList.toggle("oculto", !E.busqueda);
+  if (E.busqueda.trim()) {
+    if (E.vista !== "buscar") { vistaAntesDeBuscar = location.hash.slice(1) || "hoy"; location.hash = "buscar"; }
+    else render();
+  } else if (E.vista === "buscar") location.hash = vistaAntesDeBuscar;
+});
+$("#rapida-limpiar").onclick = () => { const i = $("#rapida-texto"); i.value = ""; i.dispatchEvent(new Event("input")); };
+$("#rapida").addEventListener("submit", (e) => { e.preventDefault(); $("#rapida-texto").blur(); });
+async function crearRapida() {
   const inp = $("#rapida-texto"), r = parsear(inp.value);
   if (!r.titulo) return;
   const pid = r.proyecto_id || (E.vista === "proyecto" ? E.proyectoId : null);
@@ -1312,10 +1362,10 @@ $("#rapida").addEventListener("submit", async (e) => {
     const q = await sb.from("tarea_asignados").insert(r.asignados.slice(1).map((u) => ({ tarea_id: data.id, usuario_id: u })));
     if (q.error) aviso("No se pudieron agregar todas las personas: " + errorTexto(q.error), true);
   }
-  inp.value = ""; previaRapida();
   aviso(`✓ Agregada: ${r.titulo}${r.personas.length ? " · asignada a " + r.personas.join(", ") : ""}`);
-  await recargar();
-});
+  inp.value = ""; E.busqueda = ""; $("#rapida-limpiar").classList.add("oculto");
+  await cargarTodo(); location.hash = vistaAntesDeBuscar; render();
+}
 async function ponerEtiquetasPorNombre(tid, nombres) {
   for (const n of nombres) {
     let x = E.etiquetas.find((y) => norm(y.nombre) === norm(n));
@@ -1442,6 +1492,8 @@ async function guardarSuscripcion(sub) {
   return error;
 }
 $("#banner-avisos").addEventListener("click", (e) => { if (e.target.closest("[data-accion=avisos]")) activarAvisos(); });
+const esInstalada = () => matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
+const versionIOS = () => { const m = navigator.userAgent.match(/OS (\d+)_(\d+)/); return m ? [+m[1], +m[2]] : []; };
 // Las notificaciones deben estar siempre activas: si hay permiso se suscribe sola;
 // si no, queda un aviso fijo arriba hasta activarlas.
 function bannerAvisos(estado) {
@@ -1451,6 +1503,8 @@ function bannerAvisos(estado) {
     pedir: ["🔔 Activa las notificaciones", "Te avisamos cuando te asignen una tarea, cuando terminen una tarea o etapa y cuando comenten.", "Activar"],
     bloqueado: ["🔕 Notificaciones bloqueadas", ios ? "Actívalas en Ajustes del iPhone → Notificaciones → Tareas." : "Actívalas desde el candado 🔒 junto a la dirección del navegador → Notificaciones → Permitir.", ""],
     instalar: ["📲 Instala la app para recibir avisos", "En iPhone: botón Compartir → «Agregar a pantalla de inicio» y abre Tareas desde ese ícono.", ""],
+    ios_viejo: ["🔕 Tu iPhone no permite avisos todavía", `Tienes iOS ${versionIOS().join(".")}. Los avisos de apps web necesitan iOS 16.4 o más nuevo: Ajustes → General → Actualización de software.`, ""],
+    sin_push: ["🔕 Este iPhone no está dejando activar avisos", "La app ya está instalada, pero el sistema no ofrece notificaciones. Revisa que la abriste desde el ícono de la pantalla de inicio (no desde Safari) y que iOS esté actualizado.", ""],
   };
   const t = textos[estado];
   b.classList.toggle("oculto", !t);
@@ -1461,7 +1515,10 @@ async function revisarAvisos() {
   const btn = $("#btn-avisos");
   if (!pushSoportado() || !CONFIG.VAPID_PUBLIC_KEY) {
     if (btn) btn.textContent = "🔕 Avisos no disponibles aquí";
-    return bannerAvisos(/iPhone|iPad/.test(navigator.userAgent) ? "instalar" : null);
+    if (!/iPhone|iPad/.test(navigator.userAgent)) return bannerAvisos(null);
+    const [ma, mi] = versionIOS();
+    if (ma && (ma < 16 || (ma === 16 && mi < 4))) return bannerAvisos("ios_viejo");
+    return bannerAvisos(esInstalada() ? "sin_push" : "instalar");
   }
   const reg = await navigator.serviceWorker.ready;
   let sub = await reg.pushManager.getSubscription();
@@ -2372,7 +2429,7 @@ function modalNuevaClave() {
 if ("serviceWorker" in navigator) {
   navigator.serviceWorker.register("sw.js", { updateViaCache: "none" }).then((r) => r.update()).catch(() => {});
   // Busca versión nueva al volver a la app y cada 10 min; si la hay, recarga sola
-  const VERSION_APP = "3.12";
+  const VERSION_APP = "3.14";
   const revisarVersion = async () => {
     try {
       const html = await (await fetch("index.html?nc=" + Date.now(), { cache: "no-store" })).text();
@@ -2388,6 +2445,3 @@ if ("serviceWorker" in navigator) {
 }
 matchMedia("(prefers-color-scheme: dark)").addEventListener?.("change", () => aplicarApariencia());
 iniciar();
-// Texto de ayuda más corto en pantallas angostas (no se corta)
-const ajustarPlaceholder = () => { const i = $("#rapida-texto"); if (i) i.placeholder = matchMedia("(max-width: 600px)").matches ? "＋ Agregar tarea… (ej. «Revisar extintores mañana 9am»)" : "Agregar rápido: «Revisar extintores mañana 9am p1 #Proyecto @etiqueta +Erick»"; };
-ajustarPlaceholder(); matchMedia("(max-width: 600px)").addEventListener?.("change", ajustarPlaceholder);

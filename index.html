@@ -18,7 +18,7 @@
     try { const a = JSON.parse(localStorage.getItem("apariencia") || "{}");
       for (const k of ["tema", "modo", "fondo"]) if (a[k]) document.documentElement.dataset[k] = a[k]; } catch (e) {}
   </script>
-  <link rel="stylesheet" href="styles.css?v=3.12" />
+  <link rel="stylesheet" href="styles.css?v=3.14" />
 </head>
 <body>
   <div class="fondo-deco"><i></i><i></i><i></i></div>
@@ -97,10 +97,11 @@
         </div>
       </header>
       <div id="banner-avisos" class="banner-avisos oculto" role="status"></div>
-      <form id="rapida" class="rapida no-invitado" autocomplete="off">
+      <form id="rapida" class="rapida buscador-global" autocomplete="off" role="search">
         <div class="rapida-fila">
-          <input id="rapida-texto" placeholder="Agregar rápido: «Revisar extintores mañana 9am p1 #Proyecto @etiqueta +Erick»" />
-          <button class="btn primario chico" type="submit">Agregar</button>
+          <svg class="lupa" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+          <input id="rapida-texto" type="search" enterkeyhint="search" placeholder="Buscar en todo…" aria-label="Buscar en toda la app" />
+          <button type="button" class="btn-icono limpiar oculto" id="rapida-limpiar" aria-label="Limpiar búsqueda">✕</button>
         </div>
         <div class="chips-previa" id="rapida-previa"></div>
       </form>
@@ -123,6 +124,6 @@
   <dialog id="modal"><div id="modal-cuerpo"></div></dialog>
   <div id="aviso" class="aviso"></div>
 
-  <script type="module" src="app.js?v=3.12"></script>
+  <script type="module" src="app.js?v=3.14"></script>
 </body>
 </html>
