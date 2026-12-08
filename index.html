@@ -18,7 +18,7 @@
     try { const a = JSON.parse(localStorage.getItem("apariencia") || "{}");
       for (const k of ["tema", "modo", "fondo"]) if (a[k]) document.documentElement.dataset[k] = a[k]; } catch (e) {}
   </script>
-  <link rel="stylesheet" href="styles.css?v=3.25" />
+  <link rel="stylesheet" href="styles.css?v=3.26" />
 </head>
 <body>
   <div class="fondo-deco"><i></i><i></i><i></i></div>
@@ -64,6 +64,7 @@
         <a data-vista="calendario"><span class="ico">🗓️</span>Calendario</a>
         <a data-vista="proyectos"><span class="ico">🏗️</span>Proyectos</a>
         <a data-vista="equipo"><span class="ico">👥</span>Equipo</a>
+        <a data-vista="seguimiento" class="solo-admin"><span class="ico">👁</span>Seguimiento</a>
         <a data-vista="posibles"><span class="ico">📥</span>Posibles tareas <em class="contador" id="c-posibles"></em></a>
         <a data-vista="completadas"><span class="ico">✅</span>Completados</a>
       </nav>
@@ -114,6 +115,6 @@
   <dialog id="modal"><div id="modal-cuerpo"></div></dialog>
   <div id="aviso" class="aviso"></div>
 
-  <script type="module" src="app.js?v=3.25"></script>
+  <script type="module" src="app.js?v=3.26"></script>
 </body>
 </html>
