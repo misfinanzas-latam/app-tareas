@@ -68,6 +68,12 @@ Los cambios se ven al instante en todos los dispositivos (tiempo real).
 - **🔄 Actualizar app** (menú ☰): borra lo guardado en el dispositivo y abre la última versión, sin cerrar la sesión ni perder cambios sin enviar. La app también se actualiza sola al abrirla.
 - Aviso al guardar fechas a más de un año (evita errores de año, como 2029).
 
+## Novedades v3.23 · Conector de Freedcamp
+- **📥 Posibles tareas** (menú ☰): tus tareas abiertas de Freedcamp aparecen con fecha, proyecto, descripción y enlace al original. Tú decides: **＋ Crear tarea** (eliges personas y proyecto) o **Descartar**. Nada se crea solo.
+- Se conecta en *Posibles tareas → Conectar Freedcamp* pegando la **API key** y el **API secret** (llave *Secured* de Freedcamp → My Account → Integrations). La llave queda cifrada en Supabase Vault; la app no la vuelve a mostrar.
+- El servidor revisa Freedcamp cada 15 minutos (tarea programada `sincronizar-integraciones`) y avisa al instante cuando llegan posibles tareas nuevas. También hay botón **🔄 Revisar ahora**.
+- Piezas: `migracion-v3-12.sql` y la función del servidor (`?accion=sincronizar` / `?accion=sincronizar_mio`).
+
 ---
 
 ## Paso 1 — Preparar la base de datos (Supabase)
