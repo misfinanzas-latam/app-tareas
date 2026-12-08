@@ -15,7 +15,23 @@ const sb = configurado ? createClient(CONFIG.SUPABASE_URL, CONFIG.SUPABASE_ANON_
 
 const PRIORIDADES = { 1: "P1 · Urgente", 2: "P2 · Alta", 3: "P3 · Media", 4: "P4 · Normal" };
 const ESTADOS = { pendiente: "Pendiente", en_progreso: "En progreso", completada: "Completada" };
-const REPETIR = { no: "No se repite", diaria: "Cada día", semanal: "Cada semana", quincenal: "Cada 15 días", mensual: "Cada mes", trimestral: "Cada 3 meses", semestral: "Cada 6 meses", anual: "Cada año" };
+const REPETIR = { no: "No se repite", diaria: "Diariamente", habil: "De lunes a viernes", semanal: "Semanalmente", quincenal: "Cada 15 días", mensual: "Mensualmente", trimestral: "Cada 3 meses", semestral: "Cada 6 meses", anual: "Anualmente" };
+// Repetición: frecuencia + «cada N» + fin (fecha o número de veces)
+const FRECUENCIAS = [["no", "No se repite"], ["diaria", "Diariamente"], ["habil", "De lunes a viernes"], ["semanal", "Semanalmente"], ["mensual", "Mensualmente"], ["anual", "Anualmente"]];
+const UNIDAD_REP = { diaria: ["día", "días"], habil: ["día hábil", "días hábiles"], semanal: ["semana", "semanas"], mensual: ["mes", "meses"], anual: ["año", "años"] };
+// Las repeticiones antiguas (cada 15 días, 3 y 6 meses) se leen como «semanal cada 2», «mensual cada 3/6»
+const REP_ANTIGUA = { quincenal: ["semanal", 2], trimestral: ["mensual", 3], semestral: ["mensual", 6] };
+const normRep = (rep, cada = 1) => REP_ANTIGUA[rep] ? { repetir: REP_ANTIGUA[rep][0], cada: REP_ANTIGUA[rep][1] * (Math.max(1, +cada || 1)) }
+  : { repetir: rep || "no", cada: Math.max(1, +cada || 1) };
+const fechaCompleta = (iso) => fecha(iso).toLocaleDateString("es", { day: "numeric", month: "short", year: "numeric" });
+function textoRepeticion(t, conFin = true) {
+  if (!t?.repetir || t.repetir === "no") return "No se repite";
+  const { repetir, cada } = normRep(t.repetir, t.repetir_cada);
+  let x = cada === 1 ? REPETIR[repetir] : `Cada ${cada} ${UNIDAD_REP[repetir]?.[1] || ""}`;
+  if (conFin && t.repetir_hasta) x += ` hasta el ${fechaCompleta(t.repetir_hasta)}`;
+  if (conFin && t.repetir_veces) x += t.repetir_veces === 1 ? " · última vez" : ` · quedan ${t.repetir_veces} veces`;
+  return x;
+}
 const ESTADOS_PROY = { activo: "Activo", pausado: "Pausado", terminado: "Terminado" };
 const DURACIONES = [15, 30, 45, 60, 90, 120, 180, 240, 480];
 const ROLES = { admin: "Admin", miembro: "Miembro", invitado: "Invitado" };
@@ -465,7 +481,13 @@ const PRESETS_MTTO = {
 };
 function modalMantenimiento() {
   const guardadas = E.plantillas.filter((x) => x.datos?.tipo === "mantenimiento");
-  const freqs = Object.entries(REPETIR).filter(([k]) => k !== "no" && k !== "diaria");
+  const freqs = [["semanal:1", "Semanalmente"], ["semanal:2", "Cada 15 días"], ["mensual:1", "Mensualmente"], ["mensual:2", "Cada 2 meses"], ["mensual:3", "Cada 3 meses"],
+    ["mensual:4", "Cada 4 meses"], ["mensual:6", "Cada 6 meses"], ["anual:1", "Anualmente"], ["anual:2", "Cada 2 años"]];
+  // «trimestral», «mensual:3»… → «mensual:3» (sirve para listas guardadas antes)
+  const clave = (r) => { const [rep, n] = String(r || "mensual").split(":"); const x = normRep(rep, n); return x.repetir + ":" + x.cada; };
+  const optsFrec = (r) => { const c = clave(r), [rep, n] = c.split(":");
+    return [...freqs, ...(freqs.some(([k]) => k === c) ? [] : [[c, textoRepeticion({ repetir: rep, repetir_cada: +n })]])]
+      .map(([k, v]) => `<option value="${k}" ${k === c ? "selected" : ""}>${v}</option>`).join(""); };
   const st = { resp: E.yo.id, filas: [] };
   abrirModal(cabezaModal("🛠 Plan de mantenimiento", "Crea actividades que se repiten solas") + `
     <form id="form-mtto" class="modal-cuerpo" autocomplete="off">
@@ -475,16 +497,17 @@ function modalMantenimiento() {
         .map(([k, v]) => `<button type="button" class="pill" data-tipo="${esc(k)}">${esc(v)}</button>`).join("")}</div>
       <div class="lista-mtto" id="mtto-filas"></div>
       <button type="button" class="btn agregar-linea" id="mtto-mas">＋ Agregar actividad</button>
-      <div class="fila"><label>Primera fecha<input type="date" name="inicio" value="${hoy()}" /></label>
+      <div class="fila"><label>Primera vez el<input type="date" name="inicio" value="${hoy()}" /></label>
         <label>Proyecto (opcional)<select name="proyecto_id"><option value="">Sin proyecto</option>${E.proyectos.filter((p) => !p.archivado).map((p) => `<option value="${p.id}">${esc(p.nombre)}</option>`).join("")}</select></label></div>
-      <label>Responsable</label><div class="r-personas" id="mtto-resp"></div>
+      <p class="ayuda">Cada actividad se repite sola con la frecuencia que elegiste: al marcarla como hecha, aparece la siguiente.</p>
+      <label>¿Quién las hace?</label><div class="r-personas" id="mtto-resp"></div>
       ${esAdmin() ? `<label class="interruptor"><input type="checkbox" name="guardar" /><span class="sw"></span><span><strong>Guardar como plantilla</strong><small>Para usar la misma lista en otros equipos o locales.</small></span></label>` : ""}
       <div class="modal-pie"><div class="der"><button type="button" class="btn" data-cerrar>Cancelar</button><button class="btn primario">Programar</button></div></div>
     </form>`);
   const f = $("#form-mtto");
   const pintarFilas = () => {
     $("#mtto-filas").innerHTML = st.filas.map((r, i) => `<div class="fila-mtto" data-i="${i}"><input value="${esc(r[0])}" data-campo="0" placeholder="Actividad" />
-      <select data-campo="1">${freqs.map(([k, v]) => `<option value="${k}" ${k === r[1] ? "selected" : ""}>${v}</option>`).join("")}</select>
+      <select data-campo="1" aria-label="Cada cuánto">${optsFrec(r[1])}</select>
       <button type="button" class="btn-icono" data-quitar aria-label="Quitar">🗑</button></div>`).join("") || `<p class="ayuda">Elige un tipo de equipo o agrega actividades.</p>`;
   };
   const pintarResp = () => { $("#mtto-resp").innerHTML = E.perfiles.filter((p) => p.rol !== "invitado").map((p) => `<button type="button" data-p="${p.id}" class="${st.resp === p.id ? "activo" : ""}">${avatar(p)}<span>${esc(p.id === E.yo.id ? "Yo" : p.nombre.split(" ")[0])}</span></button>`).join(""); };
@@ -507,8 +530,9 @@ function modalMantenimiento() {
     if (!filas.length) return aviso("Agrega al menos una actividad", true);
     const btn = f.querySelector(".primario"); btn.disabled = true; btn.textContent = "Programando…";
     try {
-      const filasIns = filas.map(([t, r]) => ({ titulo: `${t.trim()} — ${lugar}`, descripcion: `Plan de mantenimiento: ${lugar}`, fecha_limite: f.inicio.value || hoy(),
-        repetir: r, prioridad: 3, proyecto_id: f.proyecto_id.value || null, creado_por: E.yo.id, asignado_a: st.resp }));
+      const filasIns = filas.map(([t, r]) => { const [rep, n] = clave(r).split(":");
+        return { titulo: `${t.trim()} — ${lugar}`, descripcion: `Plan de mantenimiento: ${lugar}`, fecha_limite: f.inicio.value || hoy(),
+          repetir: rep, repetir_cada: +n || 1, prioridad: 3, proyecto_id: f.proyecto_id.value || null, creado_por: E.yo.id, asignado_a: st.resp }; });
       const { error } = await sb.from("tareas").insert(filasIns);
       if (error) throw error;
       if (f.guardar?.checked) {
@@ -517,7 +541,7 @@ function modalMantenimiento() {
         if (r.error) aviso("Se programó, pero no se guardó la plantilla: " + errorTexto(r.error), true);
       }
       aviso(`🛠 ${filas.length} actividades programadas para ${lugar}`); cerrarModal(); recargar();
-    } catch (err) { btn.disabled = false; btn.textContent = "Programar"; aviso(errorTexto(err).replace("tareas_repetir_chk", "falta correr la migración v3-10 (repetir cada 3/6 meses)"), true); }
+    } catch (err) { btn.disabled = false; btn.textContent = "Programar"; aviso(errorTexto(err).replace("tareas_repetir_chk", "falta correr la migración v3-13 (repeticiones a la medida)"), true); }
   });
 }
 
@@ -598,13 +622,13 @@ function modalRapida() {
   abrirModal(cabezaModal("Nueva tarea", pid ? proyecto(pid)?.nombre : "") + `
     <form id="form-rapida" class="modal-cuerpo rapida-1" autocomplete="off">
       <input name="titulo" class="titulo-grande" placeholder="¿Qué hay que hacer?" required enterkeyhint="done" />
-      <div class="r-fila"><span class="r-l">📅</span><div class="atajos-fecha" id="r-fechas">
-        ${[["Hoy", hoy()], ["Mañana", sumarDias(hoy(), 1)], ["Lunes", lunes], ["Sin fecha", ""]].map(([v, d]) => `<button type="button" class="pill" data-f="${d}">${v}</button>`).join("")}
+      <div class="r-fila"><span class="r-l" title="Fecha límite">📅</span><div class="atajos-fecha" id="r-fechas">
+        ${[["Hoy", hoy()], ["Mañana", sumarDias(hoy(), 1)], ["Próx. lunes", lunes], ["Sin fecha", ""]].map(([v, d]) => `<button type="button" class="pill" data-f="${d}">${v}</button>`).join("")}
         <input type="date" name="fecha" class="fecha-chica" aria-label="Otra fecha" /></div></div>
-      <div class="r-fila"><span class="r-l">👤</span><div class="r-personas" id="r-personas"></div></div>
-      <div class="r-fila"><span class="r-l">📁</span><select name="proyecto_id" aria-label="Proyecto"><option value="">Sin proyecto</option>
+      <div class="r-fila"><span class="r-l" title="Responsables">👤</span><div class="r-personas" id="r-personas"></div></div>
+      <div class="r-fila"><span class="r-l" title="Proyecto">📁</span><select name="proyecto_id" aria-label="Proyecto"><option value="">Sin proyecto</option>
         ${E.proyectos.filter((p) => !p.archivado && p.estado !== "terminado" && (esAdmin() || puedeVerProyecto(p.id))).map((p) => `<option value="${p.id}" ${p.id === pid ? "selected" : ""}>${esc(p.nombre)}</option>`).join("")}</select></div>
-      <div class="modal-pie"><button type="button" class="btn texto" id="r-mas">Más detalles</button>
+      <div class="modal-pie"><button type="button" class="btn texto" id="r-mas">Más detalles <small>(repetir, hora…)</small></button>
         <div class="der"><button class="btn primario">Crear tarea</button></div></div>
     </form>`);
   const f = $("#form-rapida");
@@ -699,7 +723,7 @@ function metaTarea(t, { sinProyecto = false, padre = true } = {}) {
   const meta = [];
   if (t.fecha_limite) {
     const cls = !hecha(t) && t.fecha_limite < h ? "vence" : t.fecha_limite === h ? "hoy" : "";
-    meta.push(`<span class="m-fecha ${cls}">${formatoFecha(t.fecha_limite)}${t.hora ? " · " + horaCorta(t.hora) : ""}${t.repetir && t.repetir !== "no" ? ` <span class="m-rep" title="${REPETIR[t.repetir]}">↻</span>` : ""}</span>`);
+    meta.push(`<span class="m-fecha ${cls}">${formatoFecha(t.fecha_limite)}${t.hora ? " · " + horaCorta(t.hora) : ""}${t.repetir && t.repetir !== "no" ? ` <span class="m-rep" title="${esc(textoRepeticion(t))}">↻</span>` : ""}</span>`);
   } else if (t.hora) meta.push(`<span class="m-fecha">${horaCorta(t.hora)}</span>`);
   if (t.fecha_inicio && t.fecha_inicio > h && !hecha(t)) meta.push(`<span>desde ${fechaCorta(t.fecha_inicio)}</span>`);
   const subs = subtareasDe(t.id);
@@ -1087,24 +1111,28 @@ const tareasVisibles = (pid) => E.tareas.some((t) => t.proyecto_id === pid) || E
 // Tareas: por fecha límite (o fecha de inicio si no tiene límite)
 const fechaCal = (t) => t.fecha_limite || t.fecha_inicio;
 // Próximas repeticiones (aún no creadas) de las tareas que se repiten
-function siguienteFecha(iso, rep) {
-  if (rep === "diaria") return sumarDias(iso, 1);
-  if (rep === "semanal") return sumarDias(iso, 7);
-  if (rep === "quincenal") return sumarDias(iso, 14);
+function siguienteFecha(iso, rep, cadaN = 1) {
+  const { repetir, cada } = normRep(rep, cadaN);
+  if (repetir === "diaria") return sumarDias(iso, cada);
+  if (repetir === "semanal") return sumarDias(iso, 7 * cada);
+  if (repetir === "habil") {  // salta sábados y domingos
+    let d = iso; for (let i = 0; i < cada;) { d = sumarDias(d, 1); const w = fecha(d).getDay(); if (w !== 0 && w !== 6) i++; }
+    return d;
+  }
   const d = fecha(iso), dia = d.getDate();
-  const meses = { mensual: 1, trimestral: 3, semestral: 6 }[rep];
-  if (meses) { d.setDate(1); d.setMonth(d.getMonth() + meses); d.setDate(Math.min(dia, new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate())); }
-  else d.setFullYear(d.getFullYear() + 1);
+  d.setDate(1);
+  if (repetir === "mensual") d.setMonth(d.getMonth() + cada); else d.setFullYear(d.getFullYear() + cada);
+  d.setDate(Math.min(dia, new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate()));
   return isoLocal(d);
 }
 function repeticiones(lista, desde, hasta) {
   const out = [];
   for (const t of lista) {
     if (hecha(t) || !t.repetir || t.repetir === "no" || !t.fecha_limite) continue;
-    let d = t.fecha_limite;
-    for (let k = 0; k < 400; k++) {
-      d = siguienteFecha(d, t.repetir);
-      if (d > hasta) break;
+    let d = t.fecha_limite, quedan = t.repetir_veces ? t.repetir_veces - 1 : 400;
+    for (let k = 0; k < 400 && quedan > 0; k++, quedan--) {
+      d = siguienteFecha(d, t.repetir, t.repetir_cada);
+      if (d > hasta || (t.repetir_hasta && d > t.repetir_hasta)) break;
       if (d >= desde) out.push({ ...t, fecha_limite: d, fecha_inicio: null, _rep: true });
     }
   }
@@ -1209,7 +1237,7 @@ function calendarioMes(seg) {
       ${rangosDia.map((r) => `<a class="mini-proyecto" data-g="proyecto:${r.pid}"><span class="punto" style="background:${esc(r.color)};margin-left:0"></span>
         <span class="mp-nombre">${r.tipo === "proyecto" ? "🏗️ " : "📂 "}${esc(r.label)}</span><small>${r.tipo === "fase" ? esc(r.proy) + " · " : ""}${fechaCorta(r.ini)} → ${fechaCorta(r.fin)}</small></a>`).join("")}
       ${delDia.map((t) => filaTarea(t)).join("")}
-      ${repDia.map((t) => `<a class="mini-proyecto" data-abrir-tarea="${t.id}"><span class="mp-nombre">🔁 ${esc(t.titulo)}</span><small>${REPETIR[t.repetir]} · se crea al completar la anterior${asignadosDe(t).length ? " · 👤 " + esc(asignadosDe(t).map((id) => perfil(id)?.nombre.split(" ")[0]).filter(Boolean).join(", ")) : ""}</small></a>`).join("")}
+      ${repDia.map((t) => `<a class="mini-proyecto" data-abrir-tarea="${t.id}"><span class="mp-nombre">🔁 ${esc(t.titulo)}</span><small>${esc(textoRepeticion(t))} · la siguiente aparece al completar esta${asignadosDe(t).length ? " · 👤 " + esc(asignadosDe(t).map((id) => perfil(id)?.nombre.split(" ")[0]).filter(Boolean).join(", ")) : ""}</small></a>`).join("")}
       ${delDia.length || repDia.length || rangosDia.length ? "" : `<p class="suave">Sin tareas este día.</p>`}</section>`);
 }
 const HORA_INI = 6, HORA_FIN = 22, ALTO = 44;
@@ -1964,7 +1992,11 @@ function parsear(texto) {
   s = s.replace(/\s@([^\s#@]+)/g, (_, e) => { r.etiquetas.push(e); return " "; });
   m = s.match(/\s(?:todos los|cada)\s+(lunes|martes|mi[eé]rcoles|jueves|viernes|s[aá]bados?|domingos?)(?=\s)/i);
   if (m) { r.repetir = "semanal"; r.fecha = proximoDia(m[1]); quitar(m[0]); }
-  for (const [re, v] of [[/\s(cada d[ií]a|diario|diariamente|todos los d[ií]as)(?=\s)/i, "diaria"], [/\s(cada semana|semanal|semanalmente)(?=\s)/i, "semanal"],
+  m = s.match(/\s(?:de lunes a viernes|d[ií]as h[aá]biles|entre semana)(?=\s)/i);
+  if (m) { r.repetir = "habil"; quitar(m[0]); }
+  m = s.match(/\scada\s+(\d{1,3})\s+(d[ií]as?|semanas?|mes(?:es)?|a[ñn]os?)(?=\s)/i);
+  if (m && +m[1] > 0) { r.repetir = { d: "diaria", s: "semanal", m: "mensual", a: "anual" }[norm(m[2])[0]]; r.repetir_cada = Math.min(366, +m[1]); quitar(m[0]); }
+  if (!r.repetir) for (const [re, v] of [[/\s(cada d[ií]a|diario|diariamente|todos los d[ií]as)(?=\s)/i, "diaria"], [/\s(cada semana|semanal|semanalmente)(?=\s)/i, "semanal"],
     [/\s(cada mes|mensual|mensualmente)(?=\s)/i, "mensual"], [/\s(cada a[ñn]o|anual|anualmente)(?=\s)/i, "anual"]]) {
     m = s.match(re); if (m) { r.repetir = v; quitar(m[0]); break; }
   }
@@ -2002,7 +2034,7 @@ function previaRapida() {
   if (r.prioridad) chips.push(PRIORIDADES[r.prioridad]);
   if (r.proyecto) chips.push(`📁 ${r.proyecto}`);
   if (r.personas.length) chips.push(`👤 ${r.personas.join(", ")}`);
-  if (r.repetir) chips.push(`🔁 ${REPETIR[r.repetir]}`);
+  if (r.repetir) chips.push(`🔁 ${textoRepeticion({ repetir: r.repetir, repetir_cada: r.repetir_cada })}`);
   r.etiquetas.forEach((e) => chips.push(`@${e}`));
   $("#rapida-previa").innerHTML = chips.map((c) => `<span class="chip-p">${esc(c)}</span>`).join("");
 }
@@ -2041,7 +2073,7 @@ async function crearRapida() {
   const pid = r.proyecto_id || (E.vista === "proyecto" ? E.proyectoId : null);
   const datos = {
     titulo: r.titulo, prioridad: r.prioridad || 4, proyecto_id: pid, fecha_limite: r.fecha || (E.vista === "hoy" ? hoy() : E.vista === "calendario" ? E.calDia : null),
-    hora: r.hora || null, duracion_min: r.duracion_min || null, repetir: r.repetir || "no", creado_por: E.yo.id,
+    hora: r.hora || null, duracion_min: r.duracion_min || null, repetir: r.repetir || "no", repetir_cada: r.repetir_cada || 1, creado_por: E.yo.id,
     asignado_a: r.asignados[0] || (!["yo", "todos"].includes(filtro()) && perfil(filtro()) ? filtro() : E.yo.id),
   };
   if (!navigator.onLine) {
@@ -2387,7 +2419,9 @@ function modalTarea(t = null, valores = {}) {
   const pend = { etiquetas: new Set(nueva ? (valores.etiquetas || []) : etiquetasDe(t.id).map((x) => x.id)), recs: nueva ? [] : null,
     personas: nueva ? [def.asignado_a, ...(valores.extras || [])].filter(Boolean) : asignadosDe(t) };
 
-  const optsProyecto = `<option value="">📥 Bandeja (sin proyecto)</option>` + E.proyectos.filter((p) => !p.archivado || p.id === def.proyecto_id)
+  const rd = normRep(def.repetir, def.repetir_cada);
+  const finRep = def.repetir_hasta ? "fecha" : def.repetir_veces ? "veces" : "nunca";
+  const optsProyecto = `<option value="">Sin proyecto</option>` + E.proyectos.filter((p) => !p.archivado || p.id === def.proyecto_id)
     .map((p) => `<option value="${p.id}" ${p.id === def.proyecto_id ? "selected" : ""}>${esc(p.nombre)}</option>`).join("");
   const optsSeccion = (pid, sel) => `<option value="">Sin etapa</option>` + seccionesDe(pid).map((s) => `<option value="${s.id}" ${s.id === sel ? "selected" : ""}>${esc(s.nombre)}</option>`).join("");
   const opts = (obj, sel) => Object.entries(obj).map(([k, v]) => `<option value="${k}" ${String(k) === String(sel) ? "selected" : ""}>${v}</option>`).join("");
@@ -2398,11 +2432,12 @@ function modalTarea(t = null, valores = {}) {
       <input name="titulo" class="titulo-grande" required value="${esc(def.titulo)}" placeholder="¿Qué hay que hacer?" aria-label="Título" />
       <textarea name="descripcion" class="desc-suave" placeholder="Agrega detalles (opcional)" aria-label="Descripción">${esc(def.descripcion)}</textarea>
       <div class="props">
-        <div class="prop"><span class="prop-l">Fecha</span><div class="prop-c">
-          <div class="atajos-fecha">${[["Hoy", hoy()], ["Mañana", sumarDias(hoy(), 1)], ["Lunes", sumarDias(hoy(), ((8 - new Date().getDay()) % 7) || 7)], ["Sin fecha", ""]]
+        <div class="prop"><span class="prop-l">Fecha límite</span><div class="prop-c">
+          <div class="atajos-fecha">${[["Hoy", hoy()], ["Mañana", sumarDias(hoy(), 1)], ["Próx. lunes", sumarDias(hoy(), ((8 - new Date().getDay()) % 7) || 7)], ["Sin fecha", ""]]
             .map(([v, d]) => `<button type="button" class="pill" data-fecha-rapida="${d}">${v}</button>`).join("")}
             <input type="date" name="fecha_limite" class="fecha-chica" value="${def.fecha_limite || ""}" aria-label="Otra fecha" /></div></div></div>
-        <div class="prop"><span class="prop-l">Personas</span><div class="prop-c"><div class="selector-chips personas" id="sel-personas"></div>${nueva ? `<div id="sugerencia"></div>` : ""}</div></div>
+        <div class="prop"><span class="prop-l">Responsables</span><div class="prop-c"><div class="selector-chips personas" id="sel-personas"></div>
+          <small class="ayuda">Toca para agregar o quitar. La primera que elijas (★) es la responsable principal.</small>${nueva ? `<div id="sugerencia"></div>` : ""}</div></div>
         <div class="prop"><span class="prop-l">Prioridad</span><div class="prop-c"><div class="seg-prioridad">${Object.entries(PRIORIDADES).map(([k, v]) =>
           `<label class="opcion-seg p${k}" title="${v}"><input type="radio" name="prioridad" value="${k}" ${String(k) === String(def.prioridad) ? "checked" : ""}/><span>${v.split(" · ")[1]}</span></label>`).join("")}</div></div></div>
         <div class="prop"><span class="prop-l">Proyecto</span><div class="prop-c prop-2">
@@ -2410,13 +2445,25 @@ function modalTarea(t = null, valores = {}) {
           <select name="seccion_id" id="campo-fase" aria-label="Etapa" class="${def.proyecto_id && seccionesDe(def.proyecto_id).length ? "" : "oculto"}">${optsSeccion(def.proyecto_id, def.seccion_id)}</select></div></div>
       </div>
       <details class="mas-opciones" ${def.repetir !== "no" || def.fecha_inicio || def.hora || (t && recordatoriosDe(t.id).length) ? "open" : ""}>
-        <summary>Más opciones <span class="ayuda">hora, repetir, recordatorios</span></summary>
+        <summary>Más opciones <span class="ayuda">hora, repetición, fecha de inicio y recordatorios</span></summary>
         <div class="props">
           <div class="prop"><span class="prop-l">Hora</span><div class="prop-c prop-2"><input type="time" name="hora" value="${horaCorta(def.hora)}" aria-label="Hora" />
-            <select name="duracion_min" aria-label="Duración">${optsDur.replace('<option value="">—</option>', '<option value="">Duración</option>')}</select></div></div>
-          <div class="prop"><span class="prop-l">Repetir</span><div class="prop-c"><div class="seg-estado">${Object.entries(REPETIR).map(([k, v]) => `<label class="opcion-seg"><input type="radio" name="repetir" value="${k}" ${k === def.repetir ? "checked" : ""}/><span>${k === "no" ? "No" : v.replace("Cada ", "")}</span></label>`).join("")}</div></div></div>
-          <div class="prop"><span class="prop-l">Empieza</span><div class="prop-c"><input type="date" name="fecha_inicio" class="fecha-chica" value="${def.fecha_inicio || ""}" aria-label="Fecha de inicio" />
-            <small class="ayuda">La tarea aparece desde ese día.</small></div></div>
+            <select name="duracion_min" aria-label="Cuánto dura">${optsDur.replace('<option value="">—</option>', '<option value="">Sin duración</option>').replace(/(<option value="\d+"[^>]*>)/g, "$1Dura ")}</select></div></div>
+          <div class="prop prop-rep"><span class="prop-l">Repetir</span><div class="prop-c">
+            <div class="seg-estado rep-frecuencias">${FRECUENCIAS.map(([k, v]) => `<label class="opcion-seg"><input type="radio" name="repetir" value="${k}" ${k === rd.repetir ? "checked" : ""}/><span>${k === "no" ? "No se repite" : v}</span></label>`).join("")}</div>
+            <div class="rep-detalle ${rd.repetir === "no" ? "oculto" : ""}" id="rep-detalle">
+              <div class="rep-fila"><span class="rep-l">Cada</span><input type="number" name="repetir_cada" min="1" max="366" inputmode="numeric" value="${rd.cada}" class="num-chico" aria-label="Cada cuántos" />
+                <span id="rep-unidad"></span><small class="ayuda">Pon 2 para «cada 2», 3 para «cada 3»…</small></div>
+              <div class="rep-fila"><span class="rep-l">Termina</span><div class="seg-estado rep-fin">
+                <label class="opcion-seg"><input type="radio" name="rep_fin" value="nunca" ${finRep === "nunca" ? "checked" : ""}/><span>Nunca</span></label>
+                <label class="opcion-seg"><input type="radio" name="rep_fin" value="fecha" ${finRep === "fecha" ? "checked" : ""}/><span>En una fecha</span></label>
+                <label class="opcion-seg"><input type="radio" name="rep_fin" value="veces" ${finRep === "veces" ? "checked" : ""}/><span>Después de varias veces</span></label></div></div>
+              <div class="rep-fila ${finRep === "fecha" ? "" : "oculto"}" id="rep-fin-fecha"><span class="rep-l">Último día</span><input type="date" name="repetir_hasta" class="fecha-chica" value="${def.repetir_hasta || ""}" aria-label="Último día de la repetición" /></div>
+              <div class="rep-fila ${finRep === "veces" ? "" : "oculto"}" id="rep-fin-veces"><span class="rep-l">En total</span><input type="number" name="repetir_veces" min="1" max="999" inputmode="numeric" value="${def.repetir_veces || ""}" placeholder="10" class="num-chico" aria-label="Cuántas veces en total" /><span>veces</span></div>
+              <p class="rep-resumen" id="rep-resumen"></p>
+            </div></div></div>
+          <div class="prop"><span class="prop-l">Empieza el</span><div class="prop-c"><input type="date" name="fecha_inicio" class="fecha-chica" value="${def.fecha_inicio || ""}" aria-label="Fecha de inicio" />
+            <small class="ayuda">Opcional. Antes de ese día la tarea no aparece en Hoy; queda en «Empiezan más adelante».</small></div></div>
         </div>
         ${seccionRecordatorios()}
       </details>
@@ -2432,7 +2479,7 @@ function modalTarea(t = null, valores = {}) {
       <div>📁 <strong>${esc(proyecto(t.proyecto_id)?.nombre || "Bandeja")}</strong>${seccion(t.seccion_id) ? " › " + esc(seccion(t.seccion_id).nombre) : ""} · ${PRIORIDADES[t.prioridad]}</div>
       <div>📅 <strong>${t.fecha_limite ? formatoFecha(t.fecha_limite) : "Sin fecha"}${t.hora ? " " + horaCorta(t.hora) : ""}</strong>${t.duracion_min ? ` · ⏱ ${fmtDur(t.duracion_min)}` : ""}</div>
       ${t.fecha_inicio ? `<div>⏳ Inicia: <strong>${formatoFecha(t.fecha_inicio)}</strong></div>` : ""}
-      ${t.repetir !== "no" ? `<div>🔁 ${REPETIR[t.repetir]}</div>` : ""}
+      ${t.repetir !== "no" ? `<div>🔁 ${esc(textoRepeticion(t))}</div>` : ""}
       ${t.parent_id && tarea(t.parent_id) ? `<div>↳ Subtarea de <a data-abrir-padre="${t.parent_id}">${esc(tarea(t.parent_id).titulo)}</a></div>` : ""}
       <div>Asignada a <strong>${esc(asignadosDe(t).map((id) => perfil(id)?.nombre).filter(Boolean).join(", ") || "—")}</strong> por <strong>${esc(perfil(t.creado_por)?.nombre || "—")}</strong></div>
     </div>
@@ -2472,7 +2519,7 @@ function modalTarea(t = null, valores = {}) {
   });
   $("#duplicar-tarea")?.addEventListener("click", () => modalTarea(null, {
     titulo: t.titulo + " (copia)", descripcion: t.descripcion, prioridad: t.prioridad, proyecto_id: t.proyecto_id, seccion_id: t.seccion_id,
-    fecha_limite: t.fecha_limite, hora: t.hora, duracion_min: t.duracion_min, repetir: t.repetir, asignado_a: asignadosDe(t)[0] || E.yo.id,
+    fecha_limite: t.fecha_limite, hora: t.hora, duracion_min: t.duracion_min, repetir: t.repetir, repetir_cada: t.repetir_cada, repetir_hasta: t.repetir_hasta, repetir_veces: t.repetir_veces, asignado_a: asignadosDe(t)[0] || E.yo.id,
     extras: asignadosDe(t).slice(1), etiquetas: etiquetasDe(t.id).map((x) => x.id) }));
   if (nueva) setTimeout(() => $("#form-tarea [name=titulo]")?.focus(), 50);
 
@@ -2555,7 +2602,7 @@ function modalTarea(t = null, valores = {}) {
     };
     const mejor = cand.map(puntaje).sort((a, b) => a.s - b.s)[0];
     cont.innerHTML = `<button type="button" class="sugerido" data-sugerido="${mejor.p.id}">💡 Sugerido: ${avatar(mejor.p)} <strong>${esc(mejor.p.nombre.split(" ")[0])}</strong>
-      <small>${mejor.parecidas ? `ha hecho ${mejor.parecidas} parecidas · ` : ""}${mejor.carga} pendientes esta semana</small></button>`;
+      <small>${mejor.parecidas ? `ha hecho ${mejor.parecidas} parecidas · ` : ""}${mejor.carga} ${mejor.carga === 1 ? "pendiente" : "pendientes"} esta semana</small></button>`;
   };
   $("#sugerencia")?.addEventListener("click", (e) => { const b = e.target.closest("[data-sugerido]"); if (!b) return; pend.personas.push(b.dataset.sugerido); pintarPersonas?.(); sugerir(); });
   $("#form-tarea")?.titulo.addEventListener("input", () => { clearTimeout(sugerir.t); sugerir.t = setTimeout(sugerir, 400); });
@@ -2590,6 +2637,24 @@ function modalTarea(t = null, valores = {}) {
     ft.fecha_limite.dispatchEvent(new Event("change", { bubbles: true })); });
   ft?.fecha_limite.addEventListener("change", pintarAtajos); pintarAtajos();
   ft?.hora.addEventListener("change", pintarRecs);
+  const pintarRep = () => {
+    if (!ft?.repetir_cada) return;
+    const rep = ft.repetir.value, cada = Math.max(1, +ft.repetir_cada.value || 1), fin = ft.rep_fin.value;
+    $("#rep-detalle").classList.toggle("oculto", rep === "no");
+    if (rep === "no") return;
+    $("#rep-unidad").textContent = UNIDAD_REP[rep][cada === 1 ? 0 : 1];
+    $("#rep-fin-fecha").classList.toggle("oculto", fin !== "fecha");
+    $("#rep-fin-veces").classList.toggle("oculto", fin !== "veces");
+    const veces = Math.max(0, +ft.repetir_veces.value || 0), desde = ft.fecha_limite.value;
+    const tx = textoRepeticion({ repetir: rep, repetir_cada: cada }) + (fin === "fecha" && ft.repetir_hasta.value ? ` hasta el ${fechaCompleta(ft.repetir_hasta.value)}` : "")
+      + (fin === "veces" && veces ? `, ${veces} ${veces === 1 ? "vez" : "veces"} en total` : "");
+    $("#rep-resumen").innerHTML = desde
+      ? `🔁 <b>${esc(tx)}</b>, a partir del ${esc(fechaCompleta(desde))}.<br><small>La siguiente aparece cuando marques la anterior como hecha.</small>`
+      : `⚠️ Elige arriba la <b>fecha límite</b> de la primera vez para que se pueda repetir.`;
+  };
+  ft?.addEventListener("change", (e) => { if (/^(repetir|rep_fin|repetir_hasta|fecha_limite)$/.test(e.target.name)) pintarRep(); });
+  ft?.addEventListener("input", (e) => { if (/^(repetir_cada|repetir_veces)$/.test(e.target.name)) pintarRep(); });
+  pintarRep();
   ft?.addEventListener("submit", async (e) => {
     e.preventDefault();
     const f = e.target, btn = f.querySelector("[type=submit]");
@@ -2599,10 +2664,16 @@ function modalTarea(t = null, valores = {}) {
       asignado_a: pend.personas[0] || null,
       fecha_limite: f.fecha_limite.value || null, hora: f.hora.value || null, duracion_min: +f.duracion_min.value || null,
       fecha_inicio: f.fecha_inicio.value || null, repetir: f.repetir.value, prioridad: +f.prioridad.value,
+      repetir_cada: f.repetir.value === "no" ? 1 : Math.min(366, Math.max(1, +f.repetir_cada.value || 1)),
+      repetir_hasta: f.repetir.value !== "no" && f.rep_fin.value === "fecha" ? f.repetir_hasta.value || null : null,
+      repetir_veces: f.repetir.value !== "no" && f.rep_fin.value === "veces" ? Math.min(999, Math.max(1, +f.repetir_veces.value || 0)) || null : null,
       ...(nueva && valores.parent_id ? { parent_id: valores.parent_id } : {}),
     };
     if (!datos.titulo) return;
-    if (datos.repetir !== "no" && !datos.fecha_limite) return aviso("Para repetir una tarea ponle una fecha límite.", true);
+    if (datos.repetir !== "no" && !datos.fecha_limite) return aviso("Para que se repita, elige la fecha límite de la primera vez.", true);
+    if (datos.repetir !== "no" && f.rep_fin.value === "fecha" && !datos.repetir_hasta) return aviso("Elige el último día en que se repite (o marca «Nunca»).", true);
+    if (datos.repetir_hasta && datos.fecha_limite && datos.repetir_hasta < datos.fecha_limite) return aviso("El último día de la repetición no puede ser antes de la primera fecha.", true);
+    if (datos.repetir !== "no" && f.rep_fin.value === "veces" && !datos.repetir_veces) return aviso("Escribe cuántas veces se repite en total (o marca «Nunca»).", true);
     if (datos.fecha_inicio && datos.fecha_limite && datos.fecha_inicio > datos.fecha_limite) return aviso("La fecha de inicio no puede ser posterior a la fecha límite.", true);
     if (!confirmarFechaLejana(f, datos.fecha_limite, datos.fecha_inicio)) return;
     btn.disabled = true;
@@ -2839,8 +2910,8 @@ function hojaEtapa(sid, tabIni = "actividades") {
       </section>
       ${ed ? `<form class="tab-m" data-panel="datos" id="et-datos">
         <label>Nombre de la etapa<input name="nombre" required value="${esc(s.nombre)}" /></label>
-        <div class="fila"><label>Inicio<input type="date" name="fecha_inicio" value="${s.fecha_inicio || ""}" /></label>
-          <label>Fin<input type="date" name="fecha_fin" value="${s.fecha_fin || ""}" /></label></div>
+        <div class="fila"><label>Empieza<input type="date" name="fecha_inicio" value="${s.fecha_inicio || ""}" /></label>
+          <label>Termina<input type="date" name="fecha_fin" value="${s.fecha_fin || ""}" /></label></div>
         <label>Notas / alcance de la etapa<textarea name="descripcion" placeholder="Qué incluye, criterios para darla por terminada…">${esc(s.descripcion || "")}</textarea></label>
         <div class="modal-pie"><div class="der"><button type="button" class="btn" data-cerrar>Cancelar</button><button class="btn primario">Guardar</button></div></div>
       </form>` : ""}
@@ -2904,8 +2975,8 @@ function modalProyecto(p = null, tabIni = "general") {
   const fases = p ? seccionesDe(p.id) : [];
   const filaFase = (s = {}) => `<div class="fase-fila" data-fase-id="${s.id || ""}">
       <input name="f_nombre" placeholder="Nombre de la fase (ej. Obra civil)" value="${esc(s.nombre || "")}" />
-      <label class="mini">Inicio<input type="date" name="f_inicio" value="${s.fecha_inicio || ""}" /></label>
-      <label class="mini">Fin<input type="date" name="f_fin" value="${s.fecha_fin || ""}" /></label>
+      <label class="mini">Empieza<input type="date" name="f_inicio" value="${s.fecha_inicio || ""}" /></label>
+      <label class="mini">Termina<input type="date" name="f_fin" value="${s.fecha_fin || ""}" /></label>
       <button type="button" class="btn-icono" data-quitar-fase title="Quitar fase" aria-label="Quitar fase">🗑</button></div>`;
   const tabs = [["general", "📝 General"], ["equipo", "👥 Equipo"], ["fases", "📂 Fases"], ...(nuevo ? [] : [["mas", "⋯ Más"]])];
   abrirModal(cabezaModal(nuevo ? "Nuevo proyecto" : "⚙️ Configurar proyecto", nuevo ? "" : p.nombre) + `
@@ -3072,7 +3143,7 @@ function crearPlantilla(p) {
     color: p.color, descripcion: p.descripcion || "", duracion: p.fecha_fin ? off(p.fecha_fin) : null,
     fases: fases.map((s) => ({ nombre: s.nombre, ini: off(s.fecha_inicio), fin: off(s.fecha_fin) })),
     tareas: raiz(ts).map((t) => ({ titulo: t.titulo, descripcion: t.descripcion || "", prioridad: t.prioridad, fase: idx(t.seccion_id),
-      ini: off(t.fecha_inicio), lim: off(t.fecha_limite), hora: t.hora, duracion_min: t.duracion_min, repetir: t.repetir,
+      ini: off(t.fecha_inicio), lim: off(t.fecha_limite), hora: t.hora, duracion_min: t.duracion_min, repetir: t.repetir, repetir_cada: t.repetir_cada || 1,
       etiquetas: etiquetasDe(t.id).map((x) => x.id), subs: subtareasDe(t.id).map((s) => ({ titulo: s.titulo, prioridad: s.prioridad })) })),
   };
 }
@@ -3081,7 +3152,7 @@ async function aplicarPlantilla(pl, pid, base, idsFase) {
     const { data, error } = await sb.from("tareas").insert({
       proyecto_id: pid, seccion_id: x.fase != null ? idsFase[x.fase] || null : null, titulo: x.titulo, descripcion: x.descripcion, prioridad: x.prioridad || 4,
       fecha_inicio: x.ini != null ? sumarDias(base, x.ini) : null, fecha_limite: x.lim != null ? sumarDias(base, x.lim) : null,
-      hora: x.hora || null, duracion_min: x.duracion_min || null, repetir: x.lim != null ? x.repetir || "no" : "no", creado_por: E.yo.id, asignado_a: null,
+      hora: x.hora || null, duracion_min: x.duracion_min || null, repetir: x.lim != null ? x.repetir || "no" : "no", repetir_cada: x.repetir_cada || 1, creado_por: E.yo.id, asignado_a: null,
     }).select().single();
     if (error) throw error;
     const etqs = (x.etiquetas || []).filter((id) => etiqueta(id));
@@ -3163,7 +3234,7 @@ function modalMiPerfil() {
       <section class="tab-m" data-panel="apariencia">
       <div class="seccion-modal"><h4>Tema</h4><div class="temas">${Object.entries(TEMAS).map(([k, v]) => `<button type="button" class="tema-op ${a.tema === k ? "activo" : ""}" data-tema="${k}"><i style="background:${muestra[k]}"></i>${v}</button>`).join("")}</div></div>
       <div class="fila apilar">
-        <div><label style="margin-bottom:.35rem">Modo</label><div class="segmentado" style="margin:0">${Object.entries(MODOS).map(([k, v]) => `<button type="button" data-modo="${k}" class="${a.modo === k ? "activo" : ""}">${v}</button>`).join("")}</div></div>
+        <div><label style="margin-bottom:.35rem">Modo (claro u oscuro)</label><div class="segmentado" style="margin:0">${Object.entries(MODOS).map(([k, v]) => `<button type="button" data-modo="${k}" class="${a.modo === k ? "activo" : ""}">${v}</button>`).join("")}</div></div>
         <div><label style="margin-bottom:.35rem">Fondo de pantalla</label><div class="segmentado" style="margin:0">${Object.entries(FONDOS).map(([k, v]) => `<button type="button" data-fondo="${k}" class="${a.fondo === k ? "activo" : ""}">${v}</button>`).join("")}</div></div>
       </div><p class="ayuda">Los cambios de apariencia se aplican al instante en este dispositivo.</p>
       </section>
@@ -3230,7 +3301,7 @@ function modalNuevaClave() {
 // =====================================================================
 //  ARRANQUE
 // =====================================================================
-const VERSION_APP = "3.23";
+const VERSION_APP = "3.24";
 // Versión nueva instalada: se borran los datos guardados de la anterior.
 // La sesión, el tema y los cambios sin enviar se conservan (nadie tiene que volver a entrar).
 try {
