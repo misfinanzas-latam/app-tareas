@@ -45,7 +45,50 @@ const fmtTam = (b) => !b ? "" : b < 1048576 ? `${Math.round(b / 1024)} KB` : `${
 const aInputLocal = (ts) => { if (!ts) return ""; const d = new Date(ts); return new Date(d - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 16); };
 const iniciales = (n) => (n || "?").trim().split(/\s+/).slice(0, 2).map((p) => p[0]).join("").toUpperCase();
 const colorDe = (id) => { let h = 0; for (const c of String(id)) h = (h * 31 + c.charCodeAt(0)) % 360; return `hsl(${h} 55% 48%)`; };
-const avatar = (p, extra = "") => p ? `<span class="avatar ${extra}" title="${esc(p.nombre)}" style="background:${colorDe(p.id)}">${esc(iniciales(p.nombre))}</span>` : "";
+const avatar = (p, extra = "") => !p ? "" : p.foto_url
+  ? `<span class="avatar con-foto ${extra}" title="${esc(p.nombre)}" style="background:${colorDe(p.id)}"><img src="${esc(p.foto_url)}" alt="${esc(iniciales(p.nombre))}" loading="lazy" onerror="this.remove()" /></span>`
+  : `<span class="avatar ${extra}" title="${esc(p.nombre)}" style="background:${colorDe(p.id)}">${esc(iniciales(p.nombre))}</span>`;
+// Foto de perfil: recorta al centro en cuadrado, la reduce y la sube a la carpeta pública "avatares"
+async function subirFotoPerfil(uid, file) {
+  if (!file || !file.type.startsWith("image/")) throw new Error("Elige una imagen (foto)");
+  const bmp = await createImageBitmap(file);
+  const lado = Math.min(bmp.width, bmp.height), T = 320;
+  const c = document.createElement("canvas"); c.width = c.height = T;
+  c.getContext("2d").drawImage(bmp, (bmp.width - lado) / 2, (bmp.height - lado) / 2, lado, lado, 0, 0, T, T);
+  const blob = await new Promise((r) => c.toBlob(r, "image/jpeg", 0.85));
+  const ruta = `${uid}/foto-${Date.now()}.jpg`;
+  const up = await sb.storage.from("avatares").upload(ruta, blob, { contentType: "image/jpeg", upsert: true });
+  if (up.error) throw up.error;
+  const url = sb.storage.from("avatares").getPublicUrl(ruta).data.publicUrl;
+  const r = await sb.from("perfiles").update({ foto_url: url }).eq("id", uid);
+  if (r.error) throw r.error;
+  const p = perfil(uid); if (p) p.foto_url = url; if (E.yo.id === uid) E.yo.foto_url = url;
+  return url;
+}
+async function quitarFotoPerfil(uid) {
+  const r = await sb.from("perfiles").update({ foto_url: null }).eq("id", uid);
+  if (r.error) throw r.error;
+  const p = perfil(uid); if (p) p.foto_url = null; if (E.yo.id === uid) E.yo.foto_url = null;
+}
+const bloqueFoto = (p) => `<div class="foto-perfil" data-uid="${p.id}">
+    <span class="fp-avatar">${avatar(p)}</span>
+    <div class="fp-acc"><strong>Foto de perfil</strong><small>Así todos saben de quién es cada tarea, comentario y actividad.</small>
+      <div class="fp-botones"><label class="btn primario chico">📷 ${p.foto_url ? "Cambiar" : "Agregar"} foto<input type="file" accept="image/*" hidden data-foto-subir /></label>
+      ${p.foto_url ? `<button type="button" class="btn chico" data-foto-quitar>Quitar</button>` : ""}</div></div></div>`;
+function activarBloqueFoto(cont) {
+  const caja = cont.querySelector(".foto-perfil"); if (!caja) return;
+  const uid = caja.dataset.uid;
+  const repintar = () => { caja.outerHTML = bloqueFoto(perfil(uid) || E.yo); activarBloqueFoto(cont); render(); };
+  caja.querySelector("[data-foto-subir]").onchange = async (e) => {
+    const f = e.target.files[0]; if (!f) return;
+    caja.classList.add("guardando");
+    try { await subirFotoPerfil(uid, f); aviso("📷 Foto actualizada"); repintar(); }
+    catch (err) { caja.classList.remove("guardando"); aviso(errorTexto(err), true); }
+  };
+  caja.querySelector("[data-foto-quitar]")?.addEventListener("click", async () => {
+    try { await quitarFotoPerfil(uid); aviso("Foto quitada"); repintar(); } catch (err) { aviso(errorTexto(err), true); }
+  });
+}
 
 function aviso(texto, error = false) {
   const a = $("#aviso");
@@ -191,7 +234,8 @@ async function iniciar() {
 async function entrar(sesion) {
   if (E.iniciado) return;
   E.iniciado = true;
-  const { data: yo, error } = await sb.from("perfiles").select("*").eq("id", sesion.user.id).single();
+  let { data: yo, error } = await sb.from("perfiles").select("*").eq("id", sesion.user.id).single();
+  if (error && esErrorRed(error)) { const c = leerCacheDatos(); if (c?.yo?.id === sesion.user.id) { yo = c.yo; error = null; } }
   if (error || !yo) {
     E.iniciado = false;
     await sb.auth.signOut();
@@ -205,6 +249,7 @@ async function entrar(sesion) {
   leerRuta();
   suscribirCambios();
   revisarAvisos();
+  vaciarCola();
 }
 
 // =====================================================================
@@ -226,13 +271,64 @@ async function cargarTodo() {
   ];
   const r = await Promise.all(consultas);
   const err = r.find((x) => x.error)?.error;
+  if (err && esErrorRed(err)) {
+    const c = leerCacheDatos();
+    if (c) { CLAVES_DATOS.forEach((k) => (E[k] = c[k] || [])); }
+    marcarOffline(true);
+    document.body.classList.toggle("es-admin", esAdmin()); document.body.classList.toggle("es-invitado", esInvitado());
+    return;
+  }
   if (err) aviso("Error al cargar: " + errorTexto(err), true);
   [E.perfiles, E.proyectos, E.tareas, E.miembros, E.secciones, E.etiquetas, E.tareaEtiquetas, E.filtros, E.plantillas, E.recordatorios, E.coasig] = r.map((x) => x.data || []);
+  // Cambios hechos sin conexión que aún no se envían: se ven aplicados
+  leerCola().forEach((op) => { if (op.tabla !== "tareas") return;
+    if (op.tipo === "update") op.ids.forEach((id) => { const t = E.tareas.find((x) => x.id === id); if (t) Object.assign(t, op.datos); });
+    else if (!E.tareas.some((x) => x.id === op.datos.id)) E.tareas.push({ ...op.datos, estado: "pendiente", creado: new Date().toISOString() }); });
+  if (borrando.size) E.tareas = E.tareas.filter((t) => !borrando.has(t.id));
+  if (!err) { guardarCacheDatos(); if (E.offline && !leerCola().length) marcarOffline(false); }
   E.yo = perfil(E.yo.id) || E.yo;
   document.body.classList.toggle("es-admin", esAdmin());
   document.body.classList.toggle("es-invitado", esInvitado());
 }
 const recargar = async () => { await cargarTodo(); render(); };
+
+// ---------- Modo sin conexión: datos guardados + cola de cambios ----------
+const CLAVES_DATOS = ["perfiles", "proyectos", "tareas", "miembros", "secciones", "etiquetas", "tareaEtiquetas", "filtros", "plantillas", "recordatorios", "coasig"];
+const esErrorRed = (err) => !navigator.onLine || /Failed to fetch|NetworkError|Load failed|network|fetch/i.test(err?.message || String(err || ""));
+function guardarCacheDatos() {
+  try { const d = { yo: E.yo, t: Date.now() }; CLAVES_DATOS.forEach((k) => (d[k] = E[k])); localStorage.setItem("cache-datos", JSON.stringify(d)); } catch {}
+}
+function leerCacheDatos() { try { return JSON.parse(localStorage.getItem("cache-datos") || "null"); } catch { return null; } }
+const leerCola = () => { try { return JSON.parse(localStorage.getItem("cola-offline") || "[]"); } catch { return []; } };
+const guardarCola = (c) => { try { localStorage.setItem("cola-offline", JSON.stringify(c)); } catch {} };
+async function ejecutarOp(op) {
+  const q = op.tipo === "insert" ? sb.from(op.tabla).insert(op.datos) : sb.from(op.tabla).update(op.datos).in("id", op.ids);
+  const r = await q; if (r.error) throw r.error;
+}
+// Escribe en Supabase; si no hay señal, guarda el cambio para enviarlo después
+async function escribir(op) {
+  const encolar = () => { guardarCola([...leerCola(), op]); marcarOffline(true); return { enCola: true }; };
+  if (!navigator.onLine) return encolar();
+  try { await ejecutarOp(op); return {}; } catch (err) { if (esErrorRed(err)) return encolar(); throw err; }
+}
+async function vaciarCola() {
+  const cola = leerCola(); if (!cola.length) return marcarOffline(!navigator.onLine);
+  if (!navigator.onLine) return;
+  const quedan = [];
+  for (const op of cola) { try { await ejecutarOp(op); } catch (err) { if (esErrorRed(err)) quedan.push(op); else console.warn("Cambio descartado:", err); } }
+  guardarCola(quedan);
+  if (cola.length > quedan.length) { aviso(`☁️ Se enviaron ${cola.length - quedan.length} cambios hechos sin conexión`); await recargar(); }
+  marcarOffline(quedan.length > 0 || !navigator.onLine);
+}
+function marcarOffline(v) {
+  E.offline = !!v; document.body.classList.toggle("sin-conexion", !!v);
+  const b = $("#estado-red"); if (!b) return;
+  const n = leerCola().length;
+  b.classList.toggle("oculto", !v);
+  b.innerHTML = `📴 <strong>Sin conexión</strong> · ${n ? `${n} ${n === 1 ? "cambio" : "cambios"} por enviar` : "mostrando datos guardados"}`;
+}
+addEventListener("online", () => { vaciarCola(); recargar(); });
+addEventListener("offline", () => marcarOffline(true));
 
 let recargaPendiente;
 function suscribirCambios() {
@@ -281,6 +377,9 @@ function leerRuta() {
   if (h.startsWith("p/")) { E.vista = "proyecto"; E.proyectoId = h.slice(2); }
   else if (h.startsWith("f/")) { E.vista = "filtro"; E.filtroId = h.slice(2); }
   else if (h.startsWith("t/")) { abrir = h.slice(2); E.vista = "hoy"; }
+  else if (h.startsWith("hecha/")) { const t = tarea(h.slice(6)); history.replaceState(null, "", "#hoy"); E.vista = "hoy";
+    if (t && !hecha(t) && puedeEditar(t)) setTimeout(() => alternarCompleta(t.id), 300); else if (!t) aviso("No se encontró la tarea", true); }
+  else if (h === "buscar-ya") { history.replaceState(null, "", "#hoy"); E.vista = "hoy"; setTimeout(() => $("#rapida-texto").focus(), 400); }
   else if (h === "nueva") { abrir = "nueva"; E.vista = "hoy"; }
   else if (VISTAS.includes(h)) E.vista = h;
   else E.vista = "hoy";
@@ -295,6 +394,17 @@ function leerRuta() {
 }
 window.addEventListener("hashchange", () => E.iniciado && leerRuta());
 
+// Barras "dormidas": casi invisibles hasta que las tocas
+function despertable(el) {
+  if (!el) return;
+  let t;
+  const dormir = () => { clearTimeout(t); t = setTimeout(() => { if (!el.contains(document.activeElement) && !(el.querySelector("input")?.value)) el.classList.remove("despierta"); }, 2500); };
+  const despertar = () => { el.classList.add("despierta"); dormir(); };
+  ["pointerdown", "touchstart", "focusin", "mouseenter"].forEach((ev) => el.addEventListener(ev, despertar, { passive: true }));
+  el.addEventListener("focusout", dormir);
+  el.addEventListener("input", despertar);
+}
+despertable($("#rapida")); despertable($("#barra-inferior"));
 // Indicador de cristal que se desliza a la pestaña activa (estilo iPhone)
 function moverIndicador() {
   const nav = $("#barra-inferior"); if (!nav) return;
@@ -309,6 +419,11 @@ function moverIndicador() {
 addEventListener("resize", moverIndicador);
 $("#barra-inferior").onclick = (e) => { const a = e.target.closest("a[data-tab]"); if (a) { $$("#barra-inferior a").forEach((x) => x.classList.toggle("activo", x === a)); moverIndicador(); if (location.hash === "#" + a.dataset.tab) render(); else location.hash = a.dataset.tab; window.scrollTo({ top: 0, behavior: "smooth" }); } };
 $("#nav-principal").onclick = (e) => { const a = e.target.closest("a[data-vista]"); if (a) { location.hash = a.dataset.vista; cerrarMenu(); } };
+// Submenús del menú lateral: recuerdan si estaban abiertos
+$$(".grupo-menu").forEach((d) => {
+  try { const v = localStorage.getItem("menu-" + d.dataset.grupo); if (v !== null) d.open = v === "1"; } catch {}
+  d.addEventListener("toggle", () => { try { localStorage.setItem("menu-" + d.dataset.grupo, d.open ? "1" : "0"); } catch {} });
+});
 $("#nav-proyectos").onclick = (e) => { const a = e.target.closest("a[data-proyecto]"); if (a) { location.hash = "p/" + a.dataset.proyecto; cerrarMenu(); } };
 $("#nav-filtros").onclick = (e) => { const a = e.target.closest("a[data-filtro]"); if (a) { location.hash = "f/" + a.dataset.filtro; cerrarMenu(); } };
 $("#btn-menu").onclick = () => { $("#lateral").classList.add("abierto"); $("#velo").classList.add("visible"); };
@@ -317,7 +432,7 @@ function cerrarMenu() { $("#lateral").classList.remove("abierto"); $("#velo").cl
 $("#filtro-persona").onchange = (e) => { const v = e.target.value; if (E.vista === "proyecto") E.personaProy = v; else if (E.vista === "calendario") E.personaCal = v; else E.persona = v; render(); };
 $("#btn-nueva").onclick = () => modalTarea();
 $("#fab").onclick = () => modalTarea();
-$("#btn-nuevo-proyecto").onclick = () => modalProyecto();
+$("#btn-nuevo-proyecto").onclick = (e) => { e.preventDefault(); e.stopPropagation(); cerrarMenu(); modalProyecto(); };
 $("#yo").onclick = modalMiPerfil;
 $("#btn-avisos").onclick = activarAvisos;
 $("#buscar").addEventListener("input", (e) => { const i = $("#rapida-texto"); i.value = e.target.value; e.target.value = ""; cerrarMenu(); i.focus(); i.dispatchEvent(new Event("input")); });
@@ -329,7 +444,7 @@ function render() {
   if (!E.yo) return;
   $("#nombre-app").textContent = CONFIG.APP_NAME;
   document.title = CONFIG.APP_NAME;
-  $("#yo").innerHTML = `${avatar(E.yo)}<div><strong>${esc(E.yo.nombre)}</strong><small>${ROLES[E.yo.rol]} · perfil y apariencia</small></div>`;
+  $("#yo").innerHTML = `${avatar(E.yo)}<div><strong>${esc(E.yo.nombre)}</strong><small>${E.yo.foto_url ? ROLES[E.yo.rol] + " · perfil y apariencia" : `<span class="falta-foto">📷 Agrega tu foto</span>`}</small></div><span class="flecha">›</span>`;
 
   // Filtro de persona
   const fp = $("#filtro-persona");
@@ -346,6 +461,7 @@ function render() {
 
   // Menú lateral
   $$("#nav-principal a").forEach((a) => a.classList.toggle("activo", a.dataset.vista === E.vista));
+  const aAct = $(`#nav-principal a[data-vista="${E.vista}"]`); const gAct = aAct?.closest(".grupo-menu"); if (gAct && !gAct.open) gAct.open = true;
   const tabActiva = E.vista === "proyecto" ? "proyectos" : E.vista;
   $$("#barra-inferior a").forEach((a) => a.classList.toggle("activo", a.dataset.tab === tabActiva));
   moverIndicador();
@@ -375,27 +491,21 @@ const vacio = (emoji, texto) => `<div class="vacio"><div class="grande">${emoji}
 const barra = (pct, color = "var(--g2)") => `<div class="progreso"><div style="width:${pct}%;background:${esc(color)}"></div></div>`;
 const chipEtq = (x) => `<span class="etq" style="--c:${esc(x.color)}">@${esc(x.nombre)}</span>`;
 
+// Fila de tarea simplificada: fecha, proyecto, avance de subtareas y etiquetas. Las personas se ven en las fotos/avatares.
 function metaTarea(t, { sinProyecto = false, padre = true } = {}) {
-  const p = proyecto(t.proyecto_id), a = perfil(t.asignado_a), s = seccion(t.seccion_id), h = hoy();
+  const p = proyecto(t.proyecto_id), h = hoy();
   const meta = [];
   if (t.fecha_limite) {
     const cls = !hecha(t) && t.fecha_limite < h ? "vence" : t.fecha_limite === h ? "hoy" : "";
-    meta.push(`<span class="${cls}">📅 ${formatoFecha(t.fecha_limite)}${t.hora ? " " + horaCorta(t.hora) : ""}</span>`);
-  } else if (t.hora) meta.push(`<span>🕒 ${horaCorta(t.hora)}</span>`);
-  if (t.duracion_min) meta.push(`<span>⏱ ${fmtDur(t.duracion_min)}</span>`);
-  if (t.fecha_inicio && t.fecha_inicio > h && !hecha(t)) meta.push(`<span>⏳ desde ${fechaCorta(t.fecha_inicio)}</span>`);
-  const recs = recordatoriosDe(t.id).filter((r) => new Date(r.en) > new Date());
-  if (recs.length && !hecha(t)) meta.push(`<span title="Recordatorios">⏰ ${fechaHora(recs[0].en)}${recs.length > 1 ? ` +${recs.length - 1}` : ""}</span>`);
-  if (t.repetir && t.repetir !== "no") meta.push(`<span title="${REPETIR[t.repetir]}">🔁</span>`);
+    meta.push(`<span class="m-fecha ${cls}">${formatoFecha(t.fecha_limite)}${t.hora ? " · " + horaCorta(t.hora) : ""}${t.repetir && t.repetir !== "no" ? ` <span class="m-rep" title="${REPETIR[t.repetir]}">↻</span>` : ""}</span>`);
+  } else if (t.hora) meta.push(`<span class="m-fecha">${horaCorta(t.hora)}</span>`);
+  if (t.fecha_inicio && t.fecha_inicio > h && !hecha(t)) meta.push(`<span>desde ${fechaCorta(t.fecha_inicio)}</span>`);
   const subs = subtareasDe(t.id);
   if (subs.length) meta.push(`<span>☑ ${subs.filter(hecha).length}/${subs.length}</span>`);
   if (t.estado === "en_progreso") meta.push(`<span class="etiqueta-estado">En progreso</span>`);
   if (padre && t.parent_id && tarea(t.parent_id)) meta.push(`<span>↳ ${esc(tarea(t.parent_id).titulo)}</span>`);
-  if (p && !sinProyecto) meta.push(`<span><span class="punto" style="background:${esc(p.color)};margin-left:0"></span>${esc(p.nombre)}${s ? " › " + esc(s.nombre) : ""}</span>`);
-  if (!p && !sinProyecto && !t.parent_id) meta.push(`<span>📥 Bandeja</span>`);
+  if (p && !sinProyecto) meta.push(`<span class="m-proy"><span class="punto" style="background:${esc(p.color)};margin-left:0"></span>${esc(p.nombre)}</span>`);
   etiquetasDe(t.id).forEach((x) => meta.push(chipEtq(x)));
-  const otros = asignadosDe(t).filter((id) => id !== E.yo.id && id !== filtro()).map(perfil).filter(Boolean);
-  if (otros.length) meta.push(`<span>👤 ${otros.map((x) => esc(x.nombre.split(" ")[0])).join(", ")}</span>`);
   return meta;
 }
 function filaTarea(t, opc = {}) {
@@ -405,7 +515,33 @@ function filaTarea(t, opc = {}) {
     <button class="check p${t.prioridad} ${hecha(t) ? "hecho" : ""}" ${puedeMarcar ? `data-check="${t.id}"` : "disabled"} title="${hecha(t) ? "Reabrir" : "Completar"}">✓</button>
     <div class="tarea-cuerpo"><div class="tarea-titulo">${esc(t.titulo)}</div>${meta.length ? `<div class="tarea-meta">${meta.join("")}</div>` : ""}</div>
     ${avatares(t)}
+    ${puedeMarcar ? `<div class="acciones-desliza"><button data-desliza="manana" aria-label="Pasar a mañana"><span>→</span>Mañana</button>${puedeBorrarT(t) ? `<button data-desliza="eliminar" class="rojo" aria-label="Eliminar"><span>🗑</span>Eliminar</button>` : ""}</div>` : ""}
   </div>`;
+}
+const borrando = new Set();
+const puedeBorrarT = (t) => esAdmin() || t.creado_por === E.yo.id || esEncargado(t.proyecto_id);
+// Eliminar con «Deshacer» durante 5 segundos
+async function eliminarConDeshacer(id) {
+  const t = tarea(id); if (!t) return;
+  const quitadas = E.tareas.filter((x) => x.id === id || x.parent_id === id);
+  quitadas.forEach((x) => borrando.add(x.id));
+  E.tareas = E.tareas.filter((x) => !quitadas.includes(x)); render();
+  let deshecho = false;
+  const a = $("#aviso");
+  a.innerHTML = `🗑 Tarea eliminada <button class="deshacer">Deshacer</button>`;
+  a.className = "aviso visible con-accion";
+  a.querySelector(".deshacer").onclick = () => { deshecho = true; quitadas.forEach((x) => borrando.delete(x.id)); E.tareas.push(...quitadas); render(); a.className = "aviso"; aviso("Tarea recuperada"); };
+  clearTimeout(aviso.t); aviso.t = setTimeout(() => (a.className = "aviso"), 5000);
+  setTimeout(async () => {
+    if (deshecho) return;
+    try {
+      const { data: archivos } = await sb.from("comentarios").select("foto_path").eq("tarea_id", id).not("foto_path", "is", null);
+      if (archivos?.length) await sb.storage.from("fotos").remove(archivos.map((x) => x.foto_path));
+      const { error } = await sb.from("tareas").delete().eq("id", id);
+      if (error) throw error;
+    } catch (err) { E.tareas.push(...quitadas); render(); aviso("No se pudo eliminar: " + errorTexto(err), true); }
+    finally { setTimeout(() => quitadas.forEach((x) => borrando.delete(x.id)), 3000); }
+  }, 5200);
 }
 // Lista con subtareas anidadas debajo de su tarea
 const conSubtareas = (lista, opc = {}) => raiz(lista).map((t) =>
@@ -450,8 +586,7 @@ function vistaPanel() {
   const proys = E.proyectos.filter((p) => !p.archivado && p.estado === "activo");
   const permiso = "Notification" in window ? Notification.permission : "no";
   contenido(`
-    ${permiso !== "granted" ? `<div class="nota aviso-push"><span>🔔 <strong>Activa los recordatorios</strong> en este dispositivo para recibir avisos de tus tareas.</span>
-      <button class="btn primario chico" data-accion="avisos">Activar</button></div>` : ""}
+    ${tarjetaRiesgo()}
     <div class="contadores">
       ${tarjeta(c.hoy.length, "Para hoy", "destacado", "hoy")}
       ${tarjeta(c.vencidas.length, "Vencidas", c.vencidas.length ? "rojo" : "", "hoy")}
@@ -461,22 +596,90 @@ function vistaPanel() {
     </div>
     <section class="grupo"><h3>🔥 Lo urgente <span class="cant">${urgentes.length}</span></h3>
       ${urgentes.map((t) => filaTarea(t)).join("") || `<p class="suave">🎉 Nada vencido ni para hoy.</p>`}</section>
+    <button class="btn resumen-boton" data-resumen-dia>📝 Lo que se hizo hoy · listo para WhatsApp</button>
     ${productividad()}
     ${proys.length ? `<section class="grupo"><h3>🏗️ Proyectos activos</h3>${proys.map((p) => {
       const a = avanceProyecto(p.id);
       return `<a class="mini-proyecto" href="#p/${p.id}"><span class="punto" style="background:${esc(p.color)};margin-left:0"></span>
         <span class="mp-nombre">${esc(p.nombre)}</span><span class="mp-num">${a.pct}%</span>${barra(a.pct, p.color)}
         <small>${a.pendientes} pendientes${a.vencidas ? ` · <span class="rojo-t">${a.vencidas} vencidas</span>` : ""}</small></a>`;
-    }).join("")}</section>` : ""}
-    <p class="suave pie-panel">💡 Instala la app (menú del navegador → <em>Instalar</em> / <em>Agregar a pantalla de inicio</em>). Mantén presionado su ícono para abrir directo el <strong>Panel</strong>, el <strong>Calendario</strong> o <strong>Nueva tarea</strong>.</p>`);
+    }).join("")}</section>` : ""}`);
 }
 
+// Etapas abiertas que vencen en 2 días o ya vencieron y tienen actividades pendientes (para quien las gestiona)
+function etapasEnRiesgo() {
+  const h = hoy(), lim = sumarDias(h, 2);
+  return E.secciones.filter((s) => !etapaCerrada(s) && s.fecha_fin && s.fecha_fin <= lim && esEncargado(s.proyecto_id)
+      && proyecto(s.proyecto_id)?.estado === "activo" && !proyecto(s.proyecto_id)?.archivado)
+    .map((s) => ({ s, a: avanceEtapa(s.id) })).filter((x) => x.a.pendientes > 0).sort((x, y) => x.s.fecha_fin.localeCompare(y.s.fecha_fin));
+}
+function tarjetaRiesgo() {
+  const l = etapasEnRiesgo(), h = hoy(); if (!l.length) return "";
+  return `<section class="grupo riesgo"><h3 class="vencido">⚠️ Etapas por atrasarse <span class="cant">${l.length}</span></h3>${l.map(({ s, a }) =>
+    `<button class="fila-comp" data-etapa="${s.id}"><span class="fc-ico">${s.fecha_fin < h ? "🔴" : s.fecha_fin === h ? "🟠" : "🟡"}</span><span class="fc-txt"><strong>${esc(s.nombre)}</strong>
+      <small>${esc(proyecto(s.proyecto_id).nombre)} · ${a.pendientes} pendientes · ${s.fecha_fin < h ? "venció" : "vence"} ${formatoFecha(s.fecha_fin).toLowerCase()}</small></span><span class="flecha">›</span></button>`).join("")}</section>`;
+}
 function vistaHoy() {
   const h = hoy();
   titulo(`Hoy <span class="subt">${new Date().toLocaleDateString("es", { weekday: "long", day: "numeric", month: "long" })}</span>`);
-  const pend = ordenar(tareasDelFiltro().filter((t) => !hecha(t) && yaInicio(t) && t.fecha_limite));
-  contenido(grupo("Vencidas", pend.filter((t) => t.fecha_limite < h), {}, "vencido") +
-    grupo("Hoy", pend.filter((t) => t.fecha_limite === h)) || vacio("🎉", "No tienes tareas para hoy."));
+  let modo = "fecha"; try { modo = localStorage.getItem("hoy-agrupar") || "fecha"; } catch {}
+  const pend = ordenar(tareasDelFiltro().filter((t) => !hecha(t) && yaInicio(t) && t.fecha_limite && t.fecha_limite <= h));
+  const venc = pend.filter((t) => t.fecha_limite < h);
+  const mover = venc.filter(puedeEditar).length && !esInvitado()
+    ? `<span class="acc-grupo"><button class="btn texto" data-posponer-vencidas="0">Pasar a hoy</button><button class="btn texto" data-posponer-vencidas="1">A mañana</button></span>` : "";
+  let cuerpo;
+  if (modo === "proyecto") {
+    const grupos = {};
+    pend.forEach((t) => (grupos[t.proyecto_id || ""] ||= []).push(t));
+    cuerpo = Object.entries(grupos).sort(([a], [b]) => (proyecto(a)?.nombre || "~").localeCompare(proyecto(b)?.nombre || "~"))
+      .map(([pid, ts]) => grupo(pid ? `<span class="punto" style="background:${esc(proyecto(pid)?.color)};margin-left:0"></span>${esc(proyecto(pid)?.nombre || "Proyecto")}` : "📥 Bandeja", ts)).join("")
+      + (mover ? `<p class="fila-mover">${venc.length} vencidas ${mover}</p>` : "");
+  } else cuerpo = grupo("Vencidas", venc, {}, "vencido", mover) + grupo("Hoy", pend.filter((t) => t.fecha_limite === h));
+  contenido(`${tarjetaRiesgo()}
+    <div class="hoy-opciones"><div class="segmentado mini">${[["fecha", "Por fecha"], ["proyecto", "Por proyecto"]].map(([k, v]) => `<button data-hoy-agrupar="${k}" class="${modo === k ? "activo" : ""}">${v}</button>`).join("")}</div>
+</div>
+    ${cuerpo || vacio("🎉", "No tienes tareas para hoy.")}
+    ${pend.length ? `<p class="ayuda tip-deslizar">Desliza una tarea → para completarla · ← para pasarla a mañana o eliminarla</p>` : ""}`);
+}
+// Pasa tareas a hoy (0) o mañana (1) — también sin conexión
+async function posponer(ids, dias) {
+  const f = sumarDias(hoy(), dias);
+  ids = ids.filter((id) => puedeEditar(tarea(id) || {}));
+  if (!ids.length) return;
+  const antes = ids.map((id) => [id, tarea(id).fecha_limite]);
+  ids.forEach((id) => (tarea(id).fecha_limite = f)); render();
+  try {
+    const r = await escribir({ tabla: "tareas", tipo: "update", ids, datos: { fecha_limite: f } });
+    aviso(`${ids.length === 1 ? "Tarea pasada" : ids.length + " tareas pasadas"} a ${dias ? "mañana" : "hoy"}${r.enCola ? " · se enviará al volver la señal" : ""}`);
+  } catch (err) { antes.forEach(([id, d]) => (tarea(id).fecha_limite = d)); render(); aviso(errorTexto(err), true); }
+}
+// Resumen del día listo para WhatsApp
+function modalResumenDia() {
+  const h = hoy();
+  const hechas = E.tareas.filter((t) => hecha(t) && t.completada_en && isoLocal(new Date(t.completada_en)) === h && !t.parent_id);
+  const porPersona = {};
+  hechas.forEach((t) => { const ps = asignadosDe(t); (ps.length ? ps : [t.creado_por]).forEach((u) => (porPersona[u] ||= []).push(t)); });
+  const etapas = E.secciones.filter((s) => s.completada_en && isoLocal(new Date(s.completada_en)) === h);
+  const fechaTxt = new Date().toLocaleDateString("es", { weekday: "long", day: "numeric", month: "long" });
+  let txt = `*Resumen del ${fechaTxt}*\n`;
+  if (!hechas.length && !etapas.length) txt += "\nHoy aún no se ha completado nada.";
+  Object.entries(porPersona).forEach(([u, ts]) => {
+    txt += `\n*${perfil(u)?.nombre || "Sin asignar"}* (${ts.length})\n` + ts.map((t) => `✅ ${t.titulo}${proyecto(t.proyecto_id) ? " — " + proyecto(t.proyecto_id).nombre : ""}`).join("\n") + "\n";
+  });
+  if (etapas.length) txt += `\n*Etapas completadas*\n` + etapas.map((s) => `📂 ${s.nombre} — ${proyecto(s.proyecto_id)?.nombre || ""}`).join("\n") + "\n";
+  const pendHoy = E.tareas.filter((t) => !hecha(t) && t.fecha_limite && t.fecha_limite <= h && !t.parent_id).length;
+  if (pendHoy) txt += `\nQuedan ${pendHoy} pendientes para hoy o vencidas.`;
+  abrirModal(cabezaModal("📝 Lo que se hizo hoy", `${hechas.length} tareas · ${etapas.length} etapas`) + `<div class="modal-cuerpo">
+    <textarea class="resumen-txt" id="resumen-txt" rows="12">${esc(txt)}</textarea>
+    <p class="ayuda">Puedes editar el texto antes de enviarlo.</p>
+    <div class="modal-pie"><div class="der"><button type="button" class="btn" id="res-copiar">Copiar</button>
+      <button type="button" class="btn primario" id="res-compartir">Enviar por WhatsApp</button></div></div></div>`);
+  $("#res-copiar").onclick = async () => { try { await navigator.clipboard.writeText($("#resumen-txt").value); aviso("Resumen copiado"); } catch { $("#resumen-txt").select(); } };
+  $("#res-compartir").onclick = async () => {
+    const v = $("#resumen-txt").value;
+    if (navigator.share) { try { await navigator.share({ text: v }); return; } catch {} }
+    window.open("https://wa.me/?text=" + encodeURIComponent(v), "_blank");
+  };
 }
 
 function vistaProximo() {
@@ -1209,6 +1412,7 @@ function modalGestionar(id) {
     <div class="modal-cuerpo">
       <div class="tabs-modal">${[["datos", "📝 Datos"], ["proyectos", "🏗️ Proyectos"], ["seguridad", "🔑 Acceso"]].map(([k, v]) => `<button type="button" data-tab-m="${k}">${v}</button>`).join("")}</div>
       <form id="form-gestion" class="tab-m" data-panel="datos">
+        ${bloqueFoto(p)}
         <label>Nombre<input name="nombre" required value="${esc(p.nombre)}" /></label>
         <label>Rol ${yo ? `<span class="ayuda">(no puedes cambiar tu propio rol)</span>` : ""}</label>${pillsRol(p.rol, yo)}
         <label>Correo<input value="${esc(p.email)}" disabled /></label>
@@ -1230,6 +1434,7 @@ function modalGestionar(id) {
     </div>`);
   const verTab = (k) => { $$("#modal-cuerpo [data-tab-m]").forEach((b) => b.classList.toggle("activo", b.dataset.tabM === k)); $$("#modal-cuerpo .tab-m").forEach((x) => (x.hidden = x.dataset.panel !== k)); };
   verTab("datos");
+  activarBloqueFoto($("#form-gestion"));
   $("#modal-cuerpo .tabs-modal").onclick = (e) => { const b = e.target.closest("[data-tab-m]"); if (b) verTab(b.dataset.tabM); };
   $("#g-proys").onclick = async (e) => {
     const b = e.target.closest("[data-rol-eq]"); if (!b || b.disabled || b.classList.contains("activo")) return;
@@ -1344,6 +1549,23 @@ $("#rapida-texto").addEventListener("input", (e) => {
     else render();
   } else if (E.vista === "buscar") location.hash = vistaAntesDeBuscar;
 });
+// Dictado por voz: lo dicho se escribe en el buscador y se ofrece «Crear tarea»
+(() => {
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition, btn = $("#rapida-mic");
+  if (!btn) return;
+  if (!SR) { btn.remove(); return; }
+  let rec = null;
+  btn.onclick = () => {
+    if (rec) { rec.stop(); return; }
+    rec = new SR(); rec.lang = "es-419"; rec.interimResults = true; rec.continuous = false;
+    const i = $("#rapida-texto");
+    btn.classList.add("escuchando"); $("#rapida").classList.add("despierta");
+    rec.onresult = (e) => { i.value = [...e.results].map((r) => r[0].transcript).join(" "); i.dispatchEvent(new Event("input")); };
+    rec.onerror = (e) => { if (e.error === "not-allowed") aviso("Permite el micrófono para dictar tareas", true); else if (e.error !== "no-speech" && e.error !== "aborted") aviso("No se pudo usar el dictado: " + e.error, true); };
+    rec.onend = () => { btn.classList.remove("escuchando"); rec = null; };
+    try { rec.start(); } catch { btn.classList.remove("escuchando"); rec = null; }
+  };
+})();
 $("#rapida-limpiar").onclick = () => { const i = $("#rapida-texto"); i.value = ""; i.dispatchEvent(new Event("input")); };
 $("#rapida").addEventListener("submit", (e) => { e.preventDefault(); $("#rapida-texto").blur(); });
 async function crearRapida() {
@@ -1355,6 +1577,13 @@ async function crearRapida() {
     hora: r.hora || null, duracion_min: r.duracion_min || null, repetir: r.repetir || "no", creado_por: E.yo.id,
     asignado_a: r.asignados[0] || (!["yo", "todos"].includes(filtro()) && perfil(filtro()) ? filtro() : E.yo.id),
   };
+  if (!navigator.onLine) {
+    datos.id = crypto.randomUUID?.() || ([1e7] + -1e3 + -4e3 + -8e3 + -1e11).replace(/[018]/g, (c) => (c ^ (crypto.getRandomValues(new Uint8Array(1))[0] & (15 >> (c / 4)))).toString(16));
+    await escribir({ tabla: "tareas", tipo: "insert", datos });
+    E.tareas.push({ ...datos, estado: "pendiente", creado: new Date().toISOString() });
+    aviso(`✓ Agregada sin conexión: ${r.titulo} · se enviará al volver la señal`);
+    inp.value = ""; E.busqueda = ""; $("#rapida-limpiar").classList.add("oculto"); location.hash = vistaAntesDeBuscar; render(); return;
+  }
   const { data, error } = await sb.from("tareas").insert(datos).select().single();
   if (error) return aviso(errorTexto(error), true);
   if (r.etiquetas.length) await ponerEtiquetasPorNombre(data.id, r.etiquetas);
@@ -1381,13 +1610,60 @@ async function ponerEtiquetasPorNombre(tid, nombres) {
 // =====================================================================
 //  CLICS Y ARRASTRE EN EL CONTENIDO
 // =====================================================================
+// Deslizar: → completar · ← muestra «Mañana» y «Eliminar»
+let suprimirClic = false;
+function cerrarBandejas(excepto) {
+  $$(".tarea.abierta").forEach((f) => { if (f === excepto) return; f.style.transition = "transform .25s"; f.style.transform = ""; f.classList.remove("abierta"); setTimeout(() => { f.style.transition = ""; f.classList.remove("moviendo"); }, 260); });
+}
+(() => {
+  const c = $("#contenido");
+  let fila = null, x0 = 0, y0 = 0, dx = 0, activo = false;
+  c.addEventListener("touchstart", (e) => {
+    const f = e.target.closest(".tarea"); if (!f || e.target.closest("button,a,input,select,textarea") || f.closest(".lista-act")) return;
+    fila = f; x0 = e.touches[0].clientX; y0 = e.touches[0].clientY; dx = 0; activo = false;
+  }, { passive: true });
+  c.addEventListener("touchmove", (e) => {
+    if (!fila) return;
+    const x = e.touches[0].clientX, y = e.touches[0].clientY; dx = x - x0;
+    if (!activo) { if (Math.abs(y - y0) > 10 && Math.abs(y - y0) > Math.abs(dx)) { fila = null; return; } if (Math.abs(dx) < 14) return; activo = true; }
+    const base = fila.classList.contains("abierta") ? -176 : 0;
+    const v = Math.max(-240, Math.min(140, base + dx));
+    fila.style.transform = `translateX(${v}px)`; fila.classList.add("moviendo");
+    fila.classList.toggle("desliza-der", v > 0); fila.classList.toggle("listo", v > 90);
+  }, { passive: true });
+  c.addEventListener("touchend", () => {
+    if (!fila) return;
+    const f = fila, d = dx, fue = activo, estaba = f.classList.contains("abierta"); fila = null;
+    if (!fue) return;
+    suprimirClic = true; setTimeout(() => (suprimirClic = false), 400);
+    const t = tarea(f.dataset.id);
+    const total = (estaba ? -176 : 0) + d;
+    f.style.transition = "transform .3s cubic-bezier(.34,1.3,.6,1)";
+    setTimeout(() => { f.style.transition = ""; f.classList.remove("desliza-der", "listo"); if (!f.classList.contains("abierta")) f.classList.remove("moviendo"); }, 320);
+    if (!t || !puedeEditar(t)) { f.style.transform = ""; f.classList.remove("abierta"); return; }
+    if (total > 90) { f.style.transform = ""; f.classList.remove("abierta"); navigator.vibrate?.(15); return alternarCompleta(t.id); }
+    if (total < -70) { cerrarBandejas(f); f.classList.add("abierta"); f.style.transform = "translateX(-176px)"; navigator.vibrate?.(8); return; }
+    f.style.transform = ""; f.classList.remove("abierta");
+  });
+})();
 $("#contenido").addEventListener("click", async (e) => {
+  if (suprimirClic) return;
   const q = (s) => e.target.closest(s);
+  const accD = q("[data-desliza]");
+  if (accD) { e.stopPropagation(); const id = accD.closest(".tarea").dataset.id; cerrarBandejas();
+    return accD.dataset.desliza === "eliminar" ? eliminarConDeshacer(id) : posponer([id], 1); }
+  if ($(".tarea.abierta")) { cerrarBandejas(); return; }
   let el;
   if ((el = q("[data-equipo]"))) { e.preventDefault(); e.stopPropagation(); return hojaEquipo(el.dataset.equipo); }
   if ((el = q("[data-etapa]"))) { e.stopPropagation(); return hojaEtapa(el.dataset.etapa, el.dataset.tab || "actividades"); }
   if ((el = q("[data-ver-completados]"))) { const [pid, sid] = el.dataset.verCompletados.split("|"); E.fc = { ...E.fc, proyecto: pid, etapa: sid || "", tipo: "todo", periodo: "todo" }; location.hash = "completadas"; return; }
   if ((el = q("[data-fc]"))) { E.fc = { ...E.fc, [el.dataset.fc]: el.dataset.v }; return render(); }
+  if ((el = q("[data-hoy-agrupar]"))) { try { localStorage.setItem("hoy-agrupar", el.dataset.hoyAgrupar); } catch {} return render(); }
+  if ((el = q("[data-resumen-dia]"))) return modalResumenDia();
+  if ((el = q("[data-posponer-vencidas]"))) {
+    const h = hoy(); const ids = tareasDelFiltro().filter((t) => !hecha(t) && t.fecha_limite && t.fecha_limite < h).map((t) => t.id);
+    return posponer(ids, +el.dataset.posponerVencidas);
+  }
   if ((el = q("[data-editar-proy]"))) { e.preventDefault(); e.stopPropagation(); return modalProyecto(proyecto(el.dataset.editarProy), el.dataset.tab || "general"); }
   if ((el = q("[data-check]"))) { e.stopPropagation(); return alternarCompleta(el.dataset.check); }
   if ((el = q("[data-gestionar]")) && !q("[data-ver]")) return modalGestionar(el.dataset.gestionar);
@@ -1473,10 +1749,11 @@ async function alternarCompleta(id) {
   t.estado = hecha(t) ? "pendiente" : "completada";
   t.completada_en = hecha(t) ? new Date().toISOString() : null;
   render();
-  const { error } = await sb.from("tareas").update({ estado: t.estado }).eq("id", id);
-  if (error) { t.estado = antes; render(); return aviso(errorTexto(error), true); }
-  aviso(hecha(t) ? (t.repetir !== "no" ? "✓ Completada · se programó la siguiente 🔁" : "✓ Tarea completada") : "Tarea reabierta");
-  if (t.repetir !== "no") recargar();
+  let res;
+  try { res = await escribir({ tabla: "tareas", tipo: "update", ids: [id], datos: { estado: t.estado } }); }
+  catch (error) { t.estado = antes; render(); return aviso(errorTexto(error), true); }
+  aviso((hecha(t) ? (t.repetir !== "no" && !res.enCola ? "✓ Completada · se programó la siguiente 🔁" : "✓ Tarea completada") : "Tarea reabierta") + (res.enCola ? " · se enviará al volver la señal" : ""));
+  if (t.repetir !== "no" && !res.enCola) recargar();
 }
 
 // =====================================================================
@@ -1504,7 +1781,7 @@ function bannerAvisos(estado) {
     bloqueado: ["🔕 Notificaciones bloqueadas", ios ? "Actívalas en Ajustes del iPhone → Notificaciones → Tareas." : "Actívalas desde el candado 🔒 junto a la dirección del navegador → Notificaciones → Permitir.", ""],
     instalar: ["📲 Instala la app para recibir avisos", "En iPhone: botón Compartir → «Agregar a pantalla de inicio» y abre Tareas desde ese ícono.", ""],
     ios_viejo: ["🔕 Tu iPhone no permite avisos todavía", `Tienes iOS ${versionIOS().join(".")}. Los avisos de apps web necesitan iOS 16.4 o más nuevo: Ajustes → General → Actualización de software.`, ""],
-    sin_push: ["🔕 Este iPhone no está dejando activar avisos", "La app ya está instalada, pero el sistema no ofrece notificaciones. Revisa que la abriste desde el ícono de la pantalla de inicio (no desde Safari) y que iOS esté actualizado.", ""],
+    sin_push: ["🔕 Este iPhone no está dejando activar avisos", `Revisa Ajustes → Apps → Safari → Avanzado → Funciones (Feature Flags): activa «Notifications» y «Push API». Luego cierra y abre la app. <span class="diag">Detalle: iOS ${versionIOS().join(".") || "?"} · instalada ${esInstalada() ? "sí" : "no"} · SW ${"serviceWorker" in navigator ? "sí" : "no"} · Push ${"PushManager" in window ? "sí" : "no"} · Notif ${"Notification" in window ? "sí" : "no"}</span>`, ""],
   };
   const t = textos[estado];
   b.classList.toggle("oculto", !t);
@@ -1619,7 +1896,7 @@ function modalTarea(t = null, valores = {}) {
     asignado_a: !["yo", "todos"].includes(filtro()) && perfil(filtro()) ? filtro() : E.yo.id, ...valores,
   };
   // Etiquetas y recordatorios "en espera" para tareas nuevas
-  const pend = { etiquetas: new Set(nueva ? [] : etiquetasDe(t.id).map((x) => x.id)), recs: nueva ? [] : null,
+  const pend = { etiquetas: new Set(nueva ? (valores.etiquetas || []) : etiquetasDe(t.id).map((x) => x.id)), recs: nueva ? [] : null,
     personas: nueva ? [def.asignado_a, ...(valores.extras || [])].filter(Boolean) : asignadosDe(t) };
 
   const optsProyecto = `<option value="">📥 Bandeja (sin proyecto)</option>` + E.proyectos.filter((p) => !p.archivado || p.id === def.proyecto_id)
@@ -1637,7 +1914,7 @@ function modalTarea(t = null, valores = {}) {
           <div class="atajos-fecha">${[["Hoy", hoy()], ["Mañana", sumarDias(hoy(), 1)], ["Lunes", sumarDias(hoy(), ((8 - new Date().getDay()) % 7) || 7)], ["Sin fecha", ""]]
             .map(([v, d]) => `<button type="button" class="pill" data-fecha-rapida="${d}">${v}</button>`).join("")}
             <input type="date" name="fecha_limite" class="fecha-chica" value="${def.fecha_limite || ""}" aria-label="Otra fecha" /></div></div></div>
-        <div class="prop"><span class="prop-l">Personas</span><div class="prop-c"><div class="selector-chips personas" id="sel-personas"></div></div></div>
+        <div class="prop"><span class="prop-l">Personas</span><div class="prop-c"><div class="selector-chips personas" id="sel-personas"></div>${nueva ? `<div id="sugerencia"></div>` : ""}</div></div>
         <div class="prop"><span class="prop-l">Prioridad</span><div class="prop-c"><div class="seg-prioridad">${Object.entries(PRIORIDADES).map(([k, v]) =>
           `<label class="opcion-seg p${k}" title="${v}"><input type="radio" name="prioridad" value="${k}" ${String(k) === String(def.prioridad) ? "checked" : ""}/><span>${v.split(" · ")[1]}</span></label>`).join("")}</div></div></div>
         <div class="prop"><span class="prop-l">Proyecto</span><div class="prop-c prop-2">
@@ -1686,6 +1963,10 @@ function modalTarea(t = null, valores = {}) {
       <div class="selector-chips" style="margin-top:.4rem" id="rec-atajos"></div></div>`;
   }
 
+  const accionesRapidas = nueva ? "" : `<div class="acciones-tarea">
+      ${!esInvitado() ? `<label class="btn chico">📷 Foto de avance<input type="file" accept="image/*" capture="environment" hidden id="foto-avance" /></label>` : ""}
+      ${!esInvitado() && !t.parent_id ? `<button type="button" class="btn chico" id="duplicar-tarea">📄 Duplicar</button>` : ""}
+    </div>`;
   const estado = puedeEstado ? `<div><label style="margin-bottom:.35rem">Estado</label><div class="estados">
       ${Object.entries(ESTADOS).map(([k, v]) => `<button type="button" data-estado="${k}" class="${t.estado === k ? "activo" : ""}">${v}</button>`).join("")}
     </div></div>` : (!nueva ? `<div class="suave">Estado: <strong>${ESTADOS[t.estado]}</strong></div>` : "");
@@ -1695,7 +1976,17 @@ function modalTarea(t = null, valores = {}) {
     ${formComentarioHTML()}</div>`;
   const historial = nueva ? "" : `<details id="historial"><summary><strong>🕘 Historial</strong></summary><div id="lista-hist"><div class="spinner chico"></div></div></details>`;
 
-  abrirModal(cabezaModal(nueva ? "Nueva tarea" : t.parent_id ? "Subtarea" : "Tarea", nueva ? "" : (proyecto(t.proyecto_id)?.nombre || "📥 Bandeja")) + `<div class="modal-cuerpo">${estado}${formulario}${subtareas}${comentarios}${historial}</div>`);
+  abrirModal(cabezaModal(nueva ? "Nueva tarea" : t.parent_id ? "Subtarea" : "Tarea", nueva ? "" : (proyecto(t.proyecto_id)?.nombre || "📥 Bandeja")) + `<div class="modal-cuerpo">${accionesRapidas}${estado}${formulario}${subtareas}${comentarios}${historial}</div>`);
+  $("#foto-avance")?.addEventListener("change", async (e) => {
+    const f = e.target.files[0]; if (!f) return;
+    aviso("Subiendo foto…");
+    try { await guardarComentario({ tarea_id: t.id }, "📷 Foto de avance", f); aviso("📷 Foto agregada a los comentarios"); cargarHilo({ tarea_id: t.id }); }
+    catch (err) { aviso(errorTexto(err), true); }
+  });
+  $("#duplicar-tarea")?.addEventListener("click", () => modalTarea(null, {
+    titulo: t.titulo + " (copia)", descripcion: t.descripcion, prioridad: t.prioridad, proyecto_id: t.proyecto_id, seccion_id: t.seccion_id,
+    fecha_limite: t.fecha_limite, hora: t.hora, duracion_min: t.duracion_min, repetir: t.repetir, asignado_a: asignadosDe(t)[0] || E.yo.id,
+    extras: asignadosDe(t).slice(1), etiquetas: etiquetasDe(t.id).map((x) => x.id) }));
   if (nueva) setTimeout(() => $("#form-tarea [name=titulo]")?.focus(), 50);
 
   // --- Etiquetas ---
@@ -1763,6 +2054,27 @@ function modalTarea(t = null, valores = {}) {
         ${avatar(p)} ${esc(p.nombre)}${p.id === E.yo.id ? " (yo)" : ""}${i === 0 && pend.personas.length > 1 ? " ★" : ""}</button>`;
     }).join("") + (pend.personas.length ? "" : `<span class="ayuda">Sin asignar</span>`);
   };
+  // Sugerencia: quien tiene menos pendientes esta semana (entre el equipo del proyecto) y ha hecho tareas parecidas
+  const sugerir = () => {
+    const cont = $("#sugerencia"), f = $("#form-tarea"); if (!cont || !f) return;
+    const pid = f.proyecto_id.value, palabras = norm(f.titulo.value).split(/\s+/).filter((w) => w.length > 3);
+    let cand = (pid ? miembrosDe(pid) : E.perfiles).filter((p) => p.rol !== "invitado" && !pend.personas.includes(p.id));
+    if (!cand.length) return (cont.innerHTML = "");
+    const lim = sumarDias(hoy(), 7);
+    const puntaje = (p) => {
+      const carga = E.tareas.filter((t) => !hecha(t) && asignadaA(t, p.id) && (!t.fecha_limite || t.fecha_limite <= lim)).length;
+      const parecidas = palabras.length ? E.tareas.filter((t) => hecha(t) && asignadaA(t, p.id) && palabras.some((w) => norm(t.titulo).includes(w))).length : 0;
+      return { p, carga, parecidas, s: carga - parecidas * 2 };
+    };
+    const mejor = cand.map(puntaje).sort((a, b) => a.s - b.s)[0];
+    cont.innerHTML = `<button type="button" class="sugerido" data-sugerido="${mejor.p.id}">💡 Sugerido: ${avatar(mejor.p)} <strong>${esc(mejor.p.nombre.split(" ")[0])}</strong>
+      <small>${mejor.parecidas ? `ha hecho ${mejor.parecidas} parecidas · ` : ""}${mejor.carga} pendientes esta semana</small></button>`;
+  };
+  $("#sugerencia")?.addEventListener("click", (e) => { const b = e.target.closest("[data-sugerido]"); if (!b) return; pend.personas.push(b.dataset.sugerido); pintarPersonas?.(); sugerir(); });
+  $("#form-tarea")?.titulo.addEventListener("input", () => { clearTimeout(sugerir.t); sugerir.t = setTimeout(sugerir, 400); });
+  $("#form-tarea")?.proyecto_id.addEventListener("change", sugerir);
+  setTimeout(sugerir, 0);
+  $("#sel-personas")?.addEventListener("click", () => setTimeout(sugerir, 0));
   $("#sel-personas")?.addEventListener("click", (e) => {
     const b = e.target.closest("[data-persona]"); if (!b) return;
     const id = b.dataset.persona, i = pend.personas.indexOf(id);
@@ -1928,13 +2240,8 @@ async function comprimirFoto(file, max = 1600, calidad = 0.8) {
     return await new Promise((r) => c.toBlob(r, "image/jpeg", calidad));
   } catch { return file; }
 }
-async function enviarComentario(ref, f) {
-  const texto = f.texto.value.trim(), archivo = f.archivo.files[0];
-  if (!texto && !archivo) return;
-  if (archivo && archivo.size > 10 * 1048576) return aviso("El archivo pesa más de 10 MB (máximo permitido).", true);
-  const btn = f.querySelector("[type=submit]");
-  btn.disabled = true; btn.textContent = archivo ? "Subiendo…" : "Enviando…";
-  try {
+async function guardarComentario(ref, texto, archivo) {
+  if (archivo && archivo.size > 10 * 1048576) throw new Error("El archivo pesa más de 10 MB (máximo permitido).");
     const fila = { ...(ref.tarea_id ? { tarea_id: ref.tarea_id } : { proyecto_id: ref.proyecto_id, seccion_id: ref.seccion_id || null }), autor_id: E.yo.id, texto };
     const carpeta = ref.tarea_id || ref.proyecto_id;
     if (archivo) {
@@ -1949,9 +2256,14 @@ async function enviarComentario(ref, f) {
     }
     const { error } = await sb.from("comentarios").insert(fila);
     if (error) throw error;
-    f.reset(); $("#previa").classList.add("oculto");
-    cargarHilo(ref);
-  } catch (err) { aviso(errorTexto(err), true); }
+}
+async function enviarComentario(ref, f) {
+  const texto = f.texto.value.trim(), archivo = f.archivo.files[0];
+  if (!texto && !archivo) return;
+  const btn = f.querySelector("[type=submit]");
+  btn.disabled = true; btn.textContent = archivo ? "Subiendo…" : "Enviando…";
+  try { await guardarComentario(ref, texto, archivo); f.reset(); $("#previa").classList.add("oculto"); cargarHilo(ref); }
+  catch (err) { aviso(errorTexto(err), true); }
   finally { btn.disabled = false; btn.textContent = "Enviar"; }
 }
 
@@ -2186,9 +2498,24 @@ function modalProyecto(p = null, tabIni = "general") {
     if (!f.nombre.value) f.nombre.value = pl.nombre;
     if (d.color) f.color.value = d.color;
     if (d.descripcion && !f.descripcion.value) f.descripcion.value = d.descripcion;
-    $("#fases").innerHTML = (d.fases || []).map((x) => filaFase({ nombre: x.nombre, fecha_inicio: x.ini != null ? sumarDias(base, x.ini) : "", fecha_fin: x.fin != null ? sumarDias(base, x.fin) : "" })).join("");
-    if (d.duracion != null && !f.fecha_fin.value) f.fecha_fin.value = sumarDias(base, d.duracion);
-    $("#info-plantilla").textContent = `Se crearán ${(d.tareas || []).length} tareas (sin asignar) con fechas calculadas desde la fecha de inicio.`;
+    // Aprende de proyectos anteriores: duración real promedio de etapas con el mismo nombre ya completadas
+    let ajustadas = 0, cursor = 0;
+    const fasesCalc = (d.fases || []).map((x) => {
+      const reales = E.secciones.filter((s) => norm(s.nombre) === norm(x.nombre) && s.completada_en && s.fecha_inicio)
+        .map((s) => difDias(s.fecha_inicio, isoLocal(new Date(s.completada_en)))).filter((n) => n >= 0 && n < 730);
+      let ini = x.ini, fin = x.fin;
+      if (reales.length) {
+        const prom = Math.round(reales.reduce((a, b) => a + b, 0) / reales.length);
+        ini = Math.max(x.ini ?? cursor, cursor); fin = ini + prom; ajustadas++;
+      }
+      if (fin != null) cursor = Math.max(cursor, fin);
+      return { nombre: x.nombre, ini, fin };
+    });
+    $("#fases").innerHTML = fasesCalc.map((x) => filaFase({ nombre: x.nombre, fecha_inicio: x.ini != null ? sumarDias(base, x.ini) : "", fecha_fin: x.fin != null ? sumarDias(base, x.fin) : "" })).join("");
+    const durTotal = ajustadas ? Math.max(cursor, d.duracion ?? 0) : d.duracion;
+    if (durTotal != null && !f.fecha_fin.value) f.fecha_fin.value = sumarDias(base, durTotal);
+    $("#info-plantilla").textContent = `Se crearán ${(d.tareas || []).length} tareas (sin asignar) con fechas calculadas desde la fecha de inicio.`
+      + (ajustadas ? ` 📈 ${ajustadas} ${ajustadas === 1 ? "etapa ajustada" : "etapas ajustadas"} con la duración real de proyectos anteriores.` : "");
   };
   f.plantilla?.addEventListener("change", precargar);
   f.fecha_inicio.addEventListener("change", () => plantillaElegida() && precargar());
@@ -2366,6 +2693,7 @@ function modalMiPerfil() {
       </div><p class="ayuda">Los cambios de apariencia se aplican al instante en este dispositivo.</p>
       </section>
       <form id="form-perfil" class="tab-m" data-panel="datos">
+        ${bloqueFoto(E.yo)}
         <label>Nombre<input name="nombre" required value="${esc(E.yo.nombre)}" /></label>
         <label>Meta diaria de tareas<div class="contador"><button type="button" data-meta="-1" aria-label="Menos">−</button><input name="meta" type="number" min="1" max="50" value="${E.yo.meta_diaria || 5}" /><button type="button" data-meta="1" aria-label="Más">＋</button></div></label>
         <label>Correo<input value="${esc(E.yo.email)}" disabled /></label>
@@ -2377,7 +2705,8 @@ function modalMiPerfil() {
     </div>`);
   const c = $("#modal-cuerpo");
   const verTab = (k) => { $$("[data-tab-m]", c).forEach((b) => b.classList.toggle("activo", b.dataset.tabM === k)); $$(".tab-m", c).forEach((x) => (x.hidden = x.dataset.panel !== k)); };
-  verTab("apariencia");
+  verTab(E.yo.foto_url ? "apariencia" : "datos");
+  activarBloqueFoto($("#form-perfil"));
   $(".tabs-modal", c).onclick = (e) => { const b = e.target.closest("[data-tab-m]"); if (b) verTab(b.dataset.tabM); };
   $("#form-perfil").addEventListener("click", (e) => { const b = e.target.closest("[data-meta]"); if (!b) return; const i = $("#form-perfil").meta; i.value = Math.min(50, Math.max(1, (+i.value || 5) + +b.dataset.meta)); });
   c.addEventListener("click", (e) => {
@@ -2429,7 +2758,7 @@ function modalNuevaClave() {
 if ("serviceWorker" in navigator) {
   navigator.serviceWorker.register("sw.js", { updateViaCache: "none" }).then((r) => r.update()).catch(() => {});
   // Busca versión nueva al volver a la app y cada 10 min; si la hay, recarga sola
-  const VERSION_APP = "3.14";
+  const VERSION_APP = "3.18";
   const revisarVersion = async () => {
     try {
       const html = await (await fetch("index.html?nc=" + Date.now(), { cache: "no-store" })).text();

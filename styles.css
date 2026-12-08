@@ -992,3 +992,127 @@ input:not([type=checkbox]):not([type=radio]):not([type=color]), select, textarea
   :root[data-modo="oscuro"] .barra-inferior a { color: rgb(255 255 255 / .85); text-shadow: 0 1px 2px rgb(0 0 0 / .6); }
   :root[data-modo="oscuro"] .barra-inferior svg { filter: drop-shadow(0 1px 2px rgb(0 0 0 / .6)); }
 }
+.banner-avisos .diag { display: block; margin-top: .3rem; font-size: .72rem; opacity: .75; }
+
+/* ---------- v3.16 · Fotos de perfil, menú agrupado, barras "dormidas" ---------- */
+/* Fotos */
+.avatar.con-foto { overflow: hidden; padding: 0; }
+.avatar.con-foto img { width: 100%; height: 100%; object-fit: cover; border-radius: 50%; display: block; }
+.foto-perfil { display: flex; align-items: center; gap: 1rem; padding: .8rem; border-radius: 18px; background: var(--superficie-2); box-shadow: var(--luz); }
+.foto-perfil.guardando { opacity: .5; pointer-events: none; }
+.fp-avatar .avatar { width: 76px; height: 76px; font-size: 1.6rem; box-shadow: 0 6px 16px rgb(0 0 0 / .18), 0 0 0 3px var(--superficie); }
+.fp-acc { display: flex; flex-direction: column; gap: .25rem; min-width: 0; }
+.fp-acc small { color: var(--texto-2); font-size: .78rem; font-weight: 400; }
+.fp-botones { display: flex; gap: .4rem; flex-wrap: wrap; margin-top: .3rem; }
+.fp-botones label.btn { flex-direction: row; cursor: pointer; }
+.falta-foto { color: var(--primario); font-weight: 700; }
+.yo { position: relative; }
+.yo .flecha { margin-left: auto; color: var(--texto-2); font-size: 1.3rem; }
+/* Avatares un poco más grandes donde identifican a la persona */
+.tarea .avatar, .act .avatar, .comentario .avatar { width: 30px; height: 30px; }
+
+/* Menú lateral: altura real del iPhone (el perfil ya no queda debajo de la pantalla) */
+#lateral { height: 100vh; height: 100dvh; padding-bottom: max(1rem, calc(env(safe-area-inset-bottom) + .8rem)); }
+.lateral-pie { padding-bottom: .4rem; }
+.menu-agrupado .grupo-menu { margin: .15rem 0; }
+.menu-agrupado .grupo-menu > summary { display: flex; align-items: center; gap: .65rem; padding: .55rem .7rem; border-radius: 12px; cursor: pointer;
+  list-style: none; font-size: .95rem; font-weight: 600; color: var(--texto); }
+.menu-agrupado .grupo-menu > summary::-webkit-details-marker { display: none; }
+.menu-agrupado .grupo-menu > summary::after { content: "›"; margin-left: auto; font-size: 1.2rem; color: var(--texto-2); transition: transform .25s; }
+.menu-agrupado .grupo-menu[open] > summary::after { transform: rotate(90deg); }
+.menu-agrupado .grupo-menu > summary:hover { background: var(--superficie-2); }
+.menu-agrupado .grupo-menu > summary .btn-icono { margin-left: auto; padding: .1rem .45rem; font-size: 1rem; }
+.menu-agrupado .grupo-menu > summary .btn-icono + * { margin-left: 0; }
+.menu-agrupado .grupo-menu > a, .menu-agrupado .sub-lista a { margin-left: 1.1rem !important; padding-left: .8rem !important; font-size: .9rem !important; border-left: 2px solid var(--borde); border-radius: 0 12px 12px 0 !important; }
+.menu-agrupado .grupo-menu > a .ico { width: .6rem; color: var(--texto-2); }
+.menu-agrupado .sub-titulo { margin: .5rem 0 .15rem 1.9rem; font-size: .7rem; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; color: var(--texto-2); }
+
+/* Buscador: separado solo un poco de arriba */
+.buscador-global { margin-top: .45rem; top: calc(var(--alto-barra, 70px) + 4px); }
+
+/* Barras dormidas: casi invisibles hasta tocarlas */
+.buscador-global, .barra-inferior { transition: opacity .35s ease, background-color .35s ease, box-shadow .35s ease, border-color .35s ease, transform .35s ease; }
+.buscador-global:not(.despierta) { opacity: .55; background-color: color-mix(in srgb, var(--superficie) 45%, transparent); box-shadow: none; border-color: transparent; backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); }
+.buscador-global.despierta { opacity: 1; }
+@media (max-width: 860px) {
+  .barra-inferior:not(.despierta) { opacity: .72; box-shadow: 0 6px 18px rgb(0 0 0 / .08); border-color: rgb(255 255 255 / .35); }
+  .barra-inferior.despierta { opacity: 1; transform: translateY(-2px); box-shadow: 0 14px 38px rgb(0 0 0 / .2), inset 0 1px 1px rgb(255 255 255 / .8); }
+}
+#lateral .buscador { display: none; }
+.fp-avatar { flex: 0 0 76px; width: 76px; height: 76px; }
+.fp-avatar .avatar { min-width: 76px; }
+
+/* =====================================================================
+   v3.17 · Sin selección de texto en la interfaz, deslizar, voz,
+   etapas en riesgo, resumen del día, sugerencias, sin conexión
+   ===================================================================== */
+/* Solo se puede seleccionar texto dentro de campos de escritura y comentarios */
+body { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+input, textarea, [contenteditable], .comentario .c-cuerpo p, .resumen-txt, .copiar input { -webkit-user-select: text; user-select: text; -webkit-touch-callout: default; }
+img { -webkit-user-drag: none; }
+a, button, .tarea, summary { -webkit-tap-highlight-color: transparent; }
+
+/* Deslizar tareas */
+.tarea { touch-action: pan-y; position: relative; will-change: transform; }
+.tarea.desliza-der { background: linear-gradient(90deg, color-mix(in srgb, var(--verde) 22%, var(--superficie)), var(--superficie)); }
+.tarea.desliza-izq { background: linear-gradient(270deg, color-mix(in srgb, var(--azul) 18%, var(--superficie)), var(--superficie)); }
+.tarea.desliza-der.listo { background: color-mix(in srgb, var(--verde) 30%, var(--superficie)); }
+.tarea.desliza-izq.listo { background: color-mix(in srgb, var(--azul) 26%, var(--superficie)); }
+.tarea.desliza-der::before, .tarea.desliza-izq::after { position: absolute; top: 50%; transform: translateY(-50%); font-size: .8rem; font-weight: 800; }
+.tarea.desliza-der::before { content: "✓ Completar"; right: calc(100% + 10px); color: var(--verde); }
+.tarea.desliza-izq::after { content: "Mañana →"; left: calc(100% + 10px); color: var(--azul); }
+.tip-deslizar { text-align: center; margin: .2rem 0 1rem; }
+@media (hover: hover) { .tip-deslizar { display: none; } }
+
+/* Opciones de Hoy */
+.hoy-opciones { display: flex; align-items: center; justify-content: space-between; gap: .6rem; flex-wrap: wrap; margin-bottom: .8rem; }
+.segmentado.mini { margin: 0; }
+.segmentado.mini button { padding: .35rem .75rem; font-size: .82rem; }
+.acc-grupo { margin-left: auto; display: inline-flex; gap: .8rem; }
+.grupo h3 .acc-grupo .btn.texto { color: var(--primario); font-size: .8rem; }
+.fila-mover { display: flex; align-items: center; gap: .6rem; font-size: .84rem; color: var(--rojo); font-weight: 700; margin: -.4rem 0 1rem; }
+.resumen-boton { width: 100%; justify-content: center; margin-bottom: 1rem; font-weight: 700; }
+.resumen-txt { font-family: inherit; font-size: .9rem; line-height: 1.45; min-height: 260px; }
+.grupo.riesgo { border-color: color-mix(in srgb, var(--rojo) 35%, var(--borde)); background: color-mix(in srgb, var(--rojo) 4%, var(--superficie)); }
+
+/* Acciones rápidas de la tarea */
+.acciones-tarea { display: flex; gap: .5rem; flex-wrap: wrap; }
+.acciones-tarea label.btn { flex-direction: row; cursor: pointer; }
+
+/* Asignación sugerida */
+.sugerido { display: inline-flex; align-items: center; gap: .4rem; flex-wrap: wrap; border: 1.5px dashed color-mix(in srgb, var(--g2) 55%, var(--borde)); background: var(--primario-suave);
+  border-radius: 99px; padding: .3rem .8rem .3rem .5rem; font: inherit; font-size: .82rem; color: var(--texto); cursor: pointer; margin-top: .2rem; }
+.sugerido .avatar { width: 22px; height: 22px; font-size: .55rem; }
+.sugerido small { color: var(--texto-2); font-size: .74rem; }
+
+/* Micrófono del buscador */
+.buscador-global .mic { width: 34px; height: 34px; padding: 0; border-radius: 50%; display: grid; place-items: center; }
+.buscador-global .mic svg { width: 20px; height: 20px; fill: none; stroke: var(--texto-2); stroke-width: 2; stroke-linecap: round; }
+.buscador-global .mic.escuchando { background: var(--rojo); animation: latido 1s infinite; }
+.buscador-global .mic.escuchando svg { stroke: #fff; }
+@keyframes latido { 50% { box-shadow: 0 0 0 8px color-mix(in srgb, var(--rojo) 25%, transparent); } }
+
+/* Sin conexión */
+.estado-red { max-width: 1250px; margin: 0 auto .6rem; padding: .5rem .9rem; border-radius: 12px; font-size: .84rem; text-align: center;
+  background: color-mix(in srgb, var(--texto) 85%, transparent); color: var(--superficie); }
+.estado-red.oculto { display: none; }
+
+/* ---------- v3.18 · Bandeja al deslizar y filas más limpias ---------- */
+.grupo { overflow: hidden; }
+.tarea { background: var(--superficie); }
+.acciones-desliza { position: absolute; top: 0; bottom: 0; left: 100%; width: 176px; display: flex; gap: 0; }
+.acciones-desliza button { flex: 1; border: none; font: inherit; font-size: .78rem; font-weight: 700; color: #fff; cursor: pointer;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: .2rem; background: var(--azul); }
+.acciones-desliza button span { font-size: 1.15rem; line-height: 1; }
+.acciones-desliza button.rojo { background: var(--rojo); }
+@media (hover: hover) and (pointer: fine) { .acciones-desliza { display: none; } }
+.aviso.con-accion { pointer-events: auto; display: flex; align-items: center; gap: .9rem; }
+.aviso .deshacer { background: none; border: none; color: var(--g1, #ffd54a); font: inherit; font-weight: 800; cursor: pointer; padding: .2rem .3rem; }
+/* Fila de tarea: menos íconos, solo lo esencial */
+.tarea-meta { gap: .25rem .7rem; }
+.tarea-meta .m-fecha { font-weight: 600; color: var(--texto-2); }
+.tarea-meta .m-fecha.hoy { color: var(--verde); }
+.tarea-meta .m-fecha.vence { color: var(--rojo); }
+.tarea-meta .m-rep { opacity: .7; }
+.tarea-meta .m-proy { color: var(--texto-2); }
+.acciones-desliza { visibility: hidden; } .tarea.moviendo .acciones-desliza, .tarea.abierta .acciones-desliza { visibility: visible; }

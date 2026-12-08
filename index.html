@@ -18,7 +18,7 @@
     try { const a = JSON.parse(localStorage.getItem("apariencia") || "{}");
       for (const k of ["tema", "modo", "fondo"]) if (a[k]) document.documentElement.dataset[k] = a[k]; } catch (e) {}
   </script>
-  <link rel="stylesheet" href="styles.css?v=3.14" />
+  <link rel="stylesheet" href="styles.css?v=3.18" />
 </head>
 <body>
   <div class="fondo-deco"><i></i><i></i><i></i></div>
@@ -59,26 +59,38 @@
         <span id="nombre-app">Tareas</span>
       </div>
       <div class="buscador"><input id="buscar" type="search" placeholder="Buscar tareas…" autocomplete="off" /></div>
-      <nav id="nav-principal">
+      <nav id="nav-principal" class="menu-agrupado">
         <a data-vista="panel"><span class="ico">📊</span>Panel</a>
         <a data-vista="hoy"><span class="ico">☀️</span>Hoy <em class="contador" id="c-hoy"></em></a>
-        <a data-vista="proximo"><span class="ico">📅</span>Próximos 7 días</a>
         <a data-vista="calendario"><span class="ico">🗓️</span>Calendario</a>
-        <a data-vista="todas"><span class="ico">📋</span>Todas mis tareas</a>
-        <a data-vista="programadas"><span class="ico">⏳</span>Programadas <em class="contador" id="c-prog"></em></a>
-        <a data-vista="completadas"><span class="ico">✅</span>Completados</a>
-        <a data-vista="proyectos"><span class="ico">🏗️</span>Proyectos</a>
-        <a data-vista="filtros"><span class="ico">🏷️</span>Filtros y etiquetas</a>
-        <a data-vista="actividad"><span class="ico">🕘</span>Actividad</a>
-        <a data-vista="equipo" class="solo-admin"><span class="ico">👥</span>Equipo</a>
+
+        <details class="grupo-menu" data-grupo="tareas" open>
+          <summary><span class="ico">📋</span>Tareas</summary>
+          <a data-vista="todas"><span class="ico">•</span>Todas mis tareas</a>
+          <a data-vista="proximo"><span class="ico">•</span>Próximos 7 días</a>
+          <a data-vista="programadas"><span class="ico">•</span>Programadas <em class="contador" id="c-prog"></em></a>
+          <a data-vista="completadas"><span class="ico">•</span>Completados</a>
+        </details>
+
+        <details class="grupo-menu" data-grupo="proyectos" open>
+          <summary><span class="ico">🏗️</span>Proyectos<button type="button" class="btn-icono solo-admin" id="btn-nuevo-proyecto" title="Nuevo proyecto">＋</button></summary>
+          <a data-vista="proyectos"><span class="ico">•</span>Todos los proyectos</a>
+          <div id="nav-proyectos" class="sub-lista"></div>
+        </details>
+
+        <details class="grupo-menu" data-grupo="organizar">
+          <summary><span class="ico">🏷️</span>Organizar</summary>
+          <a data-vista="filtros"><span class="ico">•</span>Filtros y etiquetas</a>
+          <div id="sec-filtros" class="sub-titulo">Mis filtros</div>
+          <div id="nav-filtros" class="sub-lista"></div>
+        </details>
+
+        <details class="grupo-menu" data-grupo="equipo">
+          <summary><span class="ico">👥</span>Equipo e historial</summary>
+          <a data-vista="equipo" class="solo-admin"><span class="ico">•</span>Usuarios</a>
+          <a data-vista="actividad"><span class="ico">•</span>Actividad</a>
+        </details>
       </nav>
-      <div class="lateral-seccion" id="sec-filtros"><span>Mis filtros</span></div>
-      <nav id="nav-filtros"></nav>
-      <div class="lateral-seccion">
-        <span>Mis proyectos</span>
-        <button class="btn-icono solo-admin" id="btn-nuevo-proyecto" title="Nuevo proyecto">＋</button>
-      </div>
-      <nav id="nav-proyectos"></nav>
       <div class="lateral-pie">
         <button class="btn avisos" id="btn-avisos">🔕 Activar recordatorios</button>
         <div id="yo" class="yo"></div>
@@ -96,12 +108,14 @@
           <button class="btn primario escritorio no-invitado" id="btn-nueva">＋ Nueva tarea</button>
         </div>
       </header>
+      <div id="estado-red" class="estado-red oculto" role="status"></div>
       <div id="banner-avisos" class="banner-avisos oculto" role="status"></div>
       <form id="rapida" class="rapida buscador-global" autocomplete="off" role="search">
         <div class="rapida-fila">
           <svg class="lupa" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
           <input id="rapida-texto" type="search" enterkeyhint="search" placeholder="Buscar en todo…" aria-label="Buscar en toda la app" />
           <button type="button" class="btn-icono limpiar oculto" id="rapida-limpiar" aria-label="Limpiar búsqueda">✕</button>
+          <button type="button" class="btn-icono mic" id="rapida-mic" aria-label="Dictar una tarea por voz" title="Dictar"><svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
         </div>
         <div class="chips-previa" id="rapida-previa"></div>
       </form>
@@ -124,6 +138,6 @@
   <dialog id="modal"><div id="modal-cuerpo"></div></dialog>
   <div id="aviso" class="aviso"></div>
 
-  <script type="module" src="app.js?v=3.14"></script>
+  <script type="module" src="app.js?v=3.18"></script>
 </body>
 </html>
