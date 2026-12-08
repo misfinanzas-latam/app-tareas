@@ -74,6 +74,13 @@ Los cambios se ven al instante en todos los dispositivos (tiempo real).
 - El servidor revisa Freedcamp cada 15 minutos (tarea programada `sincronizar-integraciones`) y avisa al instante cuando llegan posibles tareas nuevas. También hay botón **🔄 Revisar ahora**.
 - Piezas: `migracion-v3-12.sql` y la función del servidor (`?accion=sincronizar` / `?accion=sincronizar_mio`).
 
+## Novedades v3.24 · Repeticiones a la medida
+- **Repetir** ahora dice: No se repite · Diariamente · De lunes a viernes · Semanalmente · Mensualmente · Anualmente.
+- **Cada N**: cada 2 días, cada 3 semanas, cada 2 meses, cada 2 años…
+- **Termina**: nunca, en una fecha (último día) o después de N veces en total. Una frase resume cómo quedó («Cada 2 días hasta el 31 dic 2026»).
+- Al escribir rápido también entiende «cada 2 días», «cada 3 meses» y «de lunes a viernes».
+- Formularios con textos más claros (Fecha límite, Responsables, Dura 2 h, Empieza el…). Pieza: `migracion-v3-13.sql`.
+
 ---
 
 ## Paso 1 — Preparar la base de datos (Supabase)
