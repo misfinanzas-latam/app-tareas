@@ -819,3 +819,49 @@ label { color: var(--texto); font-weight: 600; font-size: .84rem; }
 .fc-txt small { color: var(--texto-2); font-size: .78rem; display: flex; align-items: center; gap: .3rem; flex-wrap: wrap; }
 .fc-selects select { padding-right: 2rem; }
 @media (max-width: 600px) { .barra-acciones select { padding-right: 1.5rem; background-position: calc(100% - 13px) 52%, calc(100% - 8px) 52%; } }
+.banner-avisos { max-width: 1250px; margin: 0 auto .8rem; display: flex; align-items: center; gap: .8rem; padding: .8rem 1rem; border-radius: 16px;
+  background: color-mix(in srgb, var(--g2) 14%, var(--superficie)); border: 1px solid color-mix(in srgb, var(--g2) 45%, var(--borde)); }
+.banner-avisos > div { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: .15rem; }
+.banner-avisos small { color: var(--texto-2); font-size: .8rem; }
+
+/* ---------- v3.10 · Formulario de tarea plano y sin desbordes ---------- */
+/* Nada se sale de la pantalla (iPhone: los campos de fecha tienen ancho mínimo propio) */
+dialog, .modal-cuerpo, #contenido { overflow-x: hidden; }
+dialog * { min-width: 0; }
+input[type=date], input[type=time], input[type=datetime-local] { -webkit-appearance: none; appearance: none; min-width: 0; max-width: 100%; display: block; min-height: 44px; text-align: left; }
+input[type=date]::-webkit-date-and-time-value, input[type=time]::-webkit-date-and-time-value { text-align: left; }
+.fila { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+.fila.tres { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.fila-agregar input { min-width: 0; }
+
+/* Propiedades en filas: etiqueta a la izquierda, control a la derecha */
+.props { display: flex; flex-direction: column; border-top: 1px solid var(--borde); }
+.prop { display: grid; grid-template-columns: 92px minmax(0, 1fr); gap: .6rem; align-items: center; padding: .65rem 0; border-bottom: 1px solid var(--borde); }
+.prop-l { font-size: .85rem; font-weight: 600; color: var(--texto-2); }
+.prop-c { display: flex; flex-direction: column; gap: .35rem; min-width: 0; }
+.prop-2 { flex-direction: row; gap: .45rem; }
+.prop-2 > * { flex: 1; min-width: 0; }
+.prop select, .prop input:not([type=radio]) { padding: .5rem .7rem; font-size: .92rem; min-height: 40px; }
+.prop .atajos-fecha { align-items: center; }
+.prop .pill { padding: .38rem .75rem; font-size: .84rem; }
+.fecha-chica { width: auto !important; max-width: 160px; display: inline-block; }
+.prop .seg-prioridad { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .3rem; }
+.prop .seg-prioridad .opcion-seg span { padding: .42rem .2rem; font-size: .8rem; border-radius: 10px; background: var(--superficie); border: 1.5px solid var(--borde); }
+.prop .seg-estado { margin: 0; gap: .3rem; }
+.prop .seg-estado .opcion-seg span { padding: .38rem .75rem; font-size: .84rem; background: var(--superficie); border: 1.5px solid var(--borde); color: var(--texto); }
+.prop .seg-estado .opcion-seg input:checked + span { background: var(--primario-suave); border-color: var(--g2); }
+.prop .selector-chips.personas { gap: .3rem; }
+@media (max-width: 420px) { .prop { grid-template-columns: 1fr; gap: .35rem; padding: .6rem 0; } }
+.titulo-grande { font-size: 1.2rem; border-bottom: none; padding: .2rem 0; }
+.desc-suave { border: none; background: var(--superficie-2); min-height: 44px; padding: .6rem .75rem; font-size: .92rem; }
+details.mas-opciones { border: none; padding: 0; }
+details.mas-opciones > summary { cursor: pointer; list-style: none; display: flex; align-items: center; gap: .5rem; padding: .55rem 0; font-weight: 700; font-size: .9rem; color: var(--primario); }
+details.mas-opciones > summary::-webkit-details-marker { display: none; }
+details.mas-opciones > summary::before { content: "▸"; transition: transform .2s; }
+details.mas-opciones[open] > summary::before { transform: rotate(90deg); }
+details.mas-opciones .seccion-modal { margin-top: .8rem; }
+.seccion-modal h4 { font-size: .85rem; color: var(--texto-2); font-weight: 700; }
+/* Radios/casillas ocultos (botones tipo píldora): no deben ocupar ancho y empujar la ventana */
+input[type=radio] { width: auto; }
+.opcion-seg, .opcion-card, .color-op, .interruptor { position: relative; }
+.opcion-seg input, .opcion-card input, .color-op input[type=radio], .interruptor input { width: 1px !important; height: 1px; padding: 0; margin: 0; left: 0; top: 0; clip-path: inset(50%); }

@@ -245,7 +245,7 @@ function suscribirCambios() {
     if (!hiloActual || !c) return;
     if (hiloActual.tarea_id ? c.tarea_id === hiloActual.tarea_id : c.proyecto_id === hiloActual.proyecto_id || !c.tarea_id) cargarHilo(hiloActual);
   }).subscribe();
-  document.addEventListener("visibilitychange", () => { if (!document.hidden) programar(); });
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) { programar(); revisarAvisos(); } });
 }
 
 // Tareas "mías" según el filtro de persona
@@ -1428,18 +1428,39 @@ async function guardarSuscripcion(sub) {
     { onConflict: "endpoint" });
   return error;
 }
+$("#banner-avisos").addEventListener("click", (e) => { if (e.target.closest("[data-accion=avisos]")) activarAvisos(); });
+// Las notificaciones deben estar siempre activas: si hay permiso se suscribe sola;
+// si no, queda un aviso fijo arriba hasta activarlas.
+function bannerAvisos(estado) {
+  const b = $("#banner-avisos"); if (!b) return;
+  const ios = /iPhone|iPad/.test(navigator.userAgent);
+  const textos = {
+    pedir: ["🔔 Activa las notificaciones", "Te avisamos cuando te asignen una tarea, cuando terminen una tarea o etapa y cuando comenten.", "Activar"],
+    bloqueado: ["🔕 Notificaciones bloqueadas", ios ? "Actívalas en Ajustes del iPhone → Notificaciones → Tareas." : "Actívalas desde el candado 🔒 junto a la dirección del navegador → Notificaciones → Permitir.", ""],
+    instalar: ["📲 Instala la app para recibir avisos", "En iPhone: botón Compartir → «Agregar a pantalla de inicio» y abre Tareas desde ese ícono.", ""],
+  };
+  const t = textos[estado];
+  b.classList.toggle("oculto", !t);
+  if (!t) return;
+  b.innerHTML = `<div><strong>${t[0]}</strong><small>${t[1]}</small></div>${t[2] ? `<button class="btn primario chico" data-accion="avisos">${t[2]}</button>` : ""}`;
+}
 async function revisarAvisos() {
   const btn = $("#btn-avisos");
-  if (!btn) return;
-  if (!pushSoportado() || !CONFIG.VAPID_PUBLIC_KEY) { btn.textContent = "🔕 Avisos no disponibles aquí"; return; }
+  if (!pushSoportado() || !CONFIG.VAPID_PUBLIC_KEY) {
+    if (btn) btn.textContent = "🔕 Avisos no disponibles aquí";
+    return bannerAvisos(/iPhone|iPad/.test(navigator.userAgent) ? "instalar" : null);
+  }
   const reg = await navigator.serviceWorker.ready;
-  const sub = await reg.pushManager.getSubscription();
+  let sub = await reg.pushManager.getSubscription();
+  if (Notification.permission === "granted" && !sub) {
+    try { sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64aBytes(CONFIG.VAPID_PUBLIC_KEY) }); } catch {}
+  }
   if (Notification.permission === "granted" && sub) {
-    btn.textContent = "🔔 Recordatorios activos"; btn.classList.add("activo");
-    guardarSuscripcion(sub);
+    if (btn) { btn.textContent = "🔔 Notificaciones activas"; btn.classList.add("activo"); }
+    guardarSuscripcion(sub); bannerAvisos(null);
   } else {
-    btn.textContent = Notification.permission === "denied" ? "🔕 Avisos bloqueados" : "🔕 Activar recordatorios";
-    btn.classList.remove("activo");
+    if (btn) { btn.textContent = Notification.permission === "denied" ? "🔕 Avisos bloqueados" : "🔕 Activar notificaciones"; btn.classList.remove("activo"); }
+    bannerAvisos(Notification.permission === "denied" ? "bloqueado" : "pedir");
   }
 }
 async function activarAvisos() {
@@ -1447,7 +1468,7 @@ async function activarAvisos() {
     const ios = /iPhone|iPad/.test(navigator.userAgent);
     return aviso(ios ? "En iPhone/iPad: primero agrega la app a la pantalla de inicio (Compartir → Agregar a inicio) y ábrela desde ahí." : "Este navegador no permite avisos. Usa Chrome, Edge o Firefox.", true);
   }
-  if ($("#btn-avisos").classList.contains("activo")) {
+  if ($("#btn-avisos")?.classList.contains("activo")) {
     const reg = await navigator.serviceWorker.ready;
     reg.showNotification("🔔 Prueba de recordatorio", { body: "Así te llegarán los avisos de tus tareas.", icon: "icon-192.png", badge: "icon-192.png" });
     return aviso("Te envié una notificación de prueba");
@@ -1460,8 +1481,8 @@ async function activarAvisos() {
       await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64aBytes(CONFIG.VAPID_PUBLIC_KEY) });
     const error = await guardarSuscripcion(sub);
     if (error) throw error;
-    aviso("🔔 Recordatorios activados en este dispositivo");
-    reg.showNotification("🔔 Recordatorios activados", { body: "Recibirás avisos de tareas asignadas y recordatorios.", icon: "icon-192.png" });
+    aviso("🔔 Notificaciones activadas en este dispositivo");
+    reg.showNotification("🔔 Notificaciones activadas", { body: "Te avisaremos de asignaciones, tareas y etapas terminadas, comentarios y recordatorios.", icon: "icon-192.png" });
   } catch (err) {
     aviso("No se pudo activar: " + errorTexto(err) + (navigator.brave ? " (En Brave: Configuración → Privacidad → activa «Usar servicios de Google para mensajes push»)" : ""), true);
   }
@@ -1533,7 +1554,7 @@ function modalTarea(t = null, valores = {}) {
 
   const optsProyecto = `<option value="">📥 Bandeja (sin proyecto)</option>` + E.proyectos.filter((p) => !p.archivado || p.id === def.proyecto_id)
     .map((p) => `<option value="${p.id}" ${p.id === def.proyecto_id ? "selected" : ""}>${esc(p.nombre)}</option>`).join("");
-  const optsSeccion = (pid, sel) => `<option value="">— Sin fase —</option>` + seccionesDe(pid).map((s) => `<option value="${s.id}" ${s.id === sel ? "selected" : ""}>${esc(s.nombre)}</option>`).join("");
+  const optsSeccion = (pid, sel) => `<option value="">Sin etapa</option>` + seccionesDe(pid).map((s) => `<option value="${s.id}" ${s.id === sel ? "selected" : ""}>${esc(s.nombre)}</option>`).join("");
   const opts = (obj, sel) => Object.entries(obj).map(([k, v]) => `<option value="${k}" ${String(k) === String(sel) ? "selected" : ""}>${v}</option>`).join("");
   const optsDur = `<option value="">—</option>` + DURACIONES.map((m) => `<option value="${m}" ${m === def.duracion_min ? "selected" : ""}>${fmtDur(m)}</option>`).join("");
 
@@ -1541,38 +1562,30 @@ function modalTarea(t = null, valores = {}) {
     <form id="form-tarea" class="modal-cuerpo" style="padding:0">
       <input name="titulo" class="titulo-grande" required value="${esc(def.titulo)}" placeholder="¿Qué hay que hacer?" aria-label="Título" />
       <textarea name="descripcion" class="desc-suave" placeholder="Agrega detalles (opcional)" aria-label="Descripción">${esc(def.descripcion)}</textarea>
-      <div class="bloque-campo">
-        <span class="bc-titulo">📅 Fecha</span>
-        <div class="atajos-fecha">${[["hoy", "Hoy", hoy()], ["manana", "Mañana", sumarDias(hoy(), 1)], ["semana", "Próx. lunes", sumarDias(hoy(), ((8 - new Date().getDay()) % 7) || 7)], ["no", "Sin fecha", ""]]
-          .map(([k, v, d]) => `<button type="button" class="pill" data-fecha-rapida="${d}">${v}</button>`).join("")}</div>
-        <div class="fila tres">
-          <label>Día<input type="date" name="fecha_limite" value="${def.fecha_limite || ""}" /></label>
-          <label>Hora<input type="time" name="hora" value="${horaCorta(def.hora)}" /></label>
-          <label>Duración<select name="duracion_min">${optsDur}</select></label>
+      <div class="props">
+        <div class="prop"><span class="prop-l">Fecha</span><div class="prop-c">
+          <div class="atajos-fecha">${[["Hoy", hoy()], ["Mañana", sumarDias(hoy(), 1)], ["Lunes", sumarDias(hoy(), ((8 - new Date().getDay()) % 7) || 7)], ["Sin fecha", ""]]
+            .map(([v, d]) => `<button type="button" class="pill" data-fecha-rapida="${d}">${v}</button>`).join("")}
+            <input type="date" name="fecha_limite" class="fecha-chica" value="${def.fecha_limite || ""}" aria-label="Otra fecha" /></div></div></div>
+        <div class="prop"><span class="prop-l">Personas</span><div class="prop-c"><div class="selector-chips personas" id="sel-personas"></div></div></div>
+        <div class="prop"><span class="prop-l">Prioridad</span><div class="prop-c"><div class="seg-prioridad">${Object.entries(PRIORIDADES).map(([k, v]) =>
+          `<label class="opcion-seg p${k}" title="${v}"><input type="radio" name="prioridad" value="${k}" ${String(k) === String(def.prioridad) ? "checked" : ""}/><span>${v.split(" · ")[1]}</span></label>`).join("")}</div></div></div>
+        <div class="prop"><span class="prop-l">Proyecto</span><div class="prop-c prop-2">
+          <select name="proyecto_id" aria-label="Proyecto">${optsProyecto}</select>
+          <select name="seccion_id" id="campo-fase" aria-label="Etapa" class="${def.proyecto_id && seccionesDe(def.proyecto_id).length ? "" : "oculto"}">${optsSeccion(def.proyecto_id, def.seccion_id)}</select></div></div>
+      </div>
+      <details class="mas-opciones" ${def.repetir !== "no" || def.fecha_inicio || def.hora || (t && (etiquetasDe(t.id).length || recordatoriosDe(t.id).length)) ? "open" : ""}>
+        <summary>Más opciones <span class="ayuda">hora, repetir, etiquetas, recordatorios</span></summary>
+        <div class="props">
+          <div class="prop"><span class="prop-l">Hora</span><div class="prop-c prop-2"><input type="time" name="hora" value="${horaCorta(def.hora)}" aria-label="Hora" />
+            <select name="duracion_min" aria-label="Duración">${optsDur.replace('<option value="">—</option>', '<option value="">Duración</option>')}</select></div></div>
+          <div class="prop"><span class="prop-l">Repetir</span><div class="prop-c"><div class="seg-estado">${Object.entries(REPETIR).map(([k, v]) => `<label class="opcion-seg"><input type="radio" name="repetir" value="${k}" ${k === def.repetir ? "checked" : ""}/><span>${k === "no" ? "No" : v.replace("Cada ", "")}</span></label>`).join("")}</div></div></div>
+          <div class="prop"><span class="prop-l">Empieza</span><div class="prop-c"><input type="date" name="fecha_inicio" class="fecha-chica" value="${def.fecha_inicio || ""}" aria-label="Fecha de inicio" />
+            <small class="ayuda">La tarea aparece desde ese día.</small></div></div>
         </div>
-      </div>
-      <div class="bloque-campo">
-        <span class="bc-titulo">👤 Personas <span class="ayuda">toca para elegir una o varias · ★ = principal</span></span>
-        <div class="selector-chips personas" id="sel-personas"></div>
-      </div>
-      <div class="bloque-campo">
-        <span class="bc-titulo">🚩 Prioridad</span>
-        <div class="seg-prioridad">${Object.entries(PRIORIDADES).map(([k, v]) => `<label class="opcion-seg p${k}"><input type="radio" name="prioridad" value="${k}" ${String(k) === String(def.prioridad) ? "checked" : ""}/><span>${v.replace(" · ", " ")}</span></label>`).join("")}</div>
-      </div>
-      <div class="bloque-campo">
-        <span class="bc-titulo">📁 Proyecto</span>
-        <div class="fila">
-          <label>Proyecto<select name="proyecto_id">${optsProyecto}</select></label>
-          <label id="campo-fase" class="${def.proyecto_id && seccionesDe(def.proyecto_id).length ? "" : "oculto"}">Fase<select name="seccion_id">${optsSeccion(def.proyecto_id, def.seccion_id)}</select></label>
-        </div>
-      </div>
-      <details class="bloque-campo mas-opciones" ${def.repetir !== "no" || def.fecha_inicio ? "open" : ""}>
-        <summary class="bc-titulo">🔁 Repetir e inicio <span class="ayuda">${def.repetir !== "no" ? REPETIR[def.repetir] : "opcional"}</span></summary>
-        <div class="seg-estado">${Object.entries(REPETIR).map(([k, v]) => `<label class="opcion-seg"><input type="radio" name="repetir" value="${k}" ${k === def.repetir ? "checked" : ""}/><span>${v}</span></label>`).join("")}</div>
-        <label>Fecha de inicio <span class="ayuda">(la tarea aparece desde ese día)</span><input type="date" name="fecha_inicio" value="${def.fecha_inicio || ""}" /></label>
+        ${seccionEtiquetas()}
+        ${seccionRecordatorios()}
       </details>
-      ${seccionEtiquetas()}
-      ${seccionRecordatorios()}
       <div class="modal-pie">
         ${puedeBorrar ? `<button type="button" class="btn peligro" id="borrar-tarea">Eliminar</button>` : ""}
         <div class="der"><button type="button" class="btn" data-cerrar>Cancelar</button>
