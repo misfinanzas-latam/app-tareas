@@ -1145,3 +1145,93 @@ a, button, .tarea, summary { -webkit-tap-highlight-color: transparent; }
 /* Cursor: alto de línea fijo (texto y marcador iguales), sin alto forzado */
 .buscador-global input { height: auto !important; line-height: 22px !important; padding: 9px 0 !important; font-size: 16px !important; -webkit-appearance: none; appearance: none; border-radius: 0; }
 .buscador-global input::placeholder { line-height: 22px; font-size: 16px; }
+
+/* =====================================================================
+   v3.21 · App simplificada: Inicio unificado, proyecto en una pantalla,
+   crear en 1 paso, mantenimiento y reporte semanal
+   ===================================================================== */
+@media (max-width: 860px) { .barra-inferior { grid-template-columns: repeat(4, 1fr) !important; } }
+/* Menú lateral simple */
+.menu-simple a { font-size: 1rem !important; padding: .7rem .8rem !important; }
+/* Inicio */
+.chips-lista { display: flex; gap: .4rem; overflow-x: auto; scrollbar-width: none; margin-bottom: .9rem; padding: 2px; }
+.chips-lista::-webkit-scrollbar { display: none; }
+.chips-lista .pill { white-space: nowrap; text-decoration: none; display: inline-flex; align-items: center; gap: .35rem; }
+.chips-lista .pill b { font-size: .74rem; background: rgb(0 0 0 / .08); border-radius: 99px; padding: 0 .4rem; min-width: 1.2rem; text-align: center; }
+.chips-lista .pill.activo b { background: rgb(255 255 255 / .45); }
+.actividad-link { width: 100%; justify-content: space-between; margin-bottom: .8rem; }
+/* Proyecto en una pantalla */
+.sub-seccion { font-size: 1.05rem; margin: 1rem 0 .5rem; }
+.ep-lista.compacta { margin-top: .8rem; gap: .35rem; }
+.ep-lista.compacta .persona-chip { font-size: .8rem; }
+.ep-lista.compacta .persona-chip em { font-size: .6rem; }
+.etapa-det { background: var(--superficie); border: 1px solid color-mix(in srgb, var(--borde) 70%, transparent); border-radius: 20px; padding: 0 1rem; margin-bottom: .7rem; box-shadow: var(--sombra-3d), var(--luz); overflow: hidden; }
+.etapa-det > summary { display: flex; align-items: center; gap: .6rem; padding: .85rem 0 .6rem; cursor: pointer; list-style: none; }
+.etapa-det > summary::-webkit-details-marker { display: none; }
+.etapa-det > summary::after { content: "›"; font-size: 1.4rem; color: var(--texto-2); transition: transform .25s; }
+.etapa-det[open] > summary::after { transform: rotate(90deg); }
+.etapa-det.cerrada { background: color-mix(in srgb, var(--verde) 6%, var(--superficie)); }
+.etapa-det > .progreso { margin: 0 0 .5rem; }
+.agregar-inline { display: flex; gap: .4rem; margin: .4rem 0 .2rem; }
+.agregar-inline input { flex: 1; min-width: 0; background: transparent; border: 1.5px dashed var(--borde); box-shadow: none !important; padding: .55rem .8rem; font-size: .92rem; }
+.agregar-inline input:focus { border-style: solid; border-color: var(--g2); }
+.gantt-det > summary, .mtto-det > summary { cursor: pointer; padding: .3rem 0; list-style: none; display: flex; align-items: center; gap: .5rem; }
+.gantt-det > summary::-webkit-details-marker, .mtto-det > summary::-webkit-details-marker { display: none; }
+.gantt-det[open] > summary, .mtto-det[open] > summary { margin-bottom: .7rem; }
+/* Crear en 1 paso */
+.rapida-1 { gap: .9rem; }
+.r-fila { display: flex; align-items: flex-start; gap: .6rem; }
+.r-l { font-size: 1.15rem; width: 1.6rem; text-align: center; padding-top: .35rem; flex-shrink: 0; }
+.r-fila > :last-child { flex: 1; min-width: 0; }
+.r-personas { display: flex; gap: .45rem; overflow-x: auto; padding: 2px 2px 6px; scrollbar-width: none; }
+.r-personas::-webkit-scrollbar { display: none; }
+.r-personas button { flex-shrink: 0; display: flex; flex-direction: column; align-items: center; gap: .25rem; width: 62px; padding: .35rem .2rem; border-radius: 14px;
+  border: 1.5px solid transparent; background: var(--superficie-2); font: inherit; font-size: .72rem; color: var(--texto); cursor: pointer; }
+.r-personas button .avatar { width: 36px; height: 36px; font-size: .8rem; }
+.r-personas button span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.r-personas button.activo { border-color: var(--g2); background: var(--primario-suave); font-weight: 700; }
+/* Mantenimiento */
+.lista-mtto { display: flex; flex-direction: column; gap: .45rem; }
+.fila-mtto { display: grid; grid-template-columns: minmax(0, 1fr) 130px auto; gap: .4rem; align-items: center; }
+@media (max-width: 480px) { .fila-mtto { grid-template-columns: minmax(0, 1fr) auto; } .fila-mtto select { grid-column: 1; } .fila-mtto .btn-icono { grid-row: 1 / span 2; grid-column: 2; } }
+#mtto-tipos { margin-top: -.4rem; }
+#mtto-tipos .pill { padding: .4rem .75rem; font-size: .82rem; }
+/* Reporte semanal */
+.reporte { position: fixed; inset: 0; z-index: 200; overflow: auto; background: #e9e7e1; -webkit-user-select: text; user-select: text; }
+body.con-reporte { overflow: hidden; }
+.r-barra { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: .5rem; padding: calc(env(safe-area-inset-top) + .6rem) 1rem .6rem; background: rgb(255 255 255 / .85); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); }
+.r-barra .der { margin-left: auto; display: flex; gap: .4rem; }
+.r-hoja { max-width: 820px; margin: 1rem auto 3rem; background: #fff; color: #1f2328; padding: 2rem 2.2rem; border-radius: 6px; box-shadow: 0 6px 30px rgb(0 0 0 / .12); font-size: 13px; line-height: 1.45; }
+.r-hoja header { display: flex; justify-content: space-between; gap: 1rem; border-bottom: 2px solid #1f2328; padding-bottom: .8rem; margin-bottom: 1rem; }
+.r-hoja header small { color: #6b6f76; font-size: 11px; text-transform: uppercase; letter-spacing: .05em; }
+.r-hoja h1 { font-size: 22px; margin: .2rem 0; }
+.r-hoja header p { margin: 0; color: #4b5057; }
+.r-pct { width: 84px; height: 84px; flex-shrink: 0; border-radius: 50%; border: 6px solid var(--c); display: grid; place-content: center; text-align: center; }
+.r-pct strong { font-size: 20px; } .r-pct span { font-size: 10px; color: #6b6f76; }
+.r-kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: .5rem; margin-bottom: 1rem; }
+.r-kpis div { border: 1px solid #ddd; border-radius: 8px; padding: .5rem; text-align: center; }
+.r-kpis strong { display: block; font-size: 18px; } .r-kpis span { font-size: 10.5px; color: #6b6f76; }
+.r-kpis .r-rojo strong { color: #c62828; }
+.r-hoja h2 { font-size: 14px; margin: 1.2rem 0 .4rem; border-bottom: 1px solid #ddd; padding-bottom: .2rem; }
+.r-hoja table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.r-hoja th { text-align: left; background: #f3f2ee; font-weight: 700; padding: .35rem .45rem; }
+.r-hoja td { padding: .35rem .45rem; border-bottom: 1px solid #eee; vertical-align: top; }
+.r-barra-av { display: inline-block; width: 60px; height: 6px; background: #eee; border-radius: 3px; vertical-align: middle; overflow: hidden; }
+.r-barra-av i { display: block; height: 100%; }
+.r-fotos { display: grid; grid-template-columns: repeat(3, 1fr); gap: .5rem; }
+.r-fotos figure { margin: 0; } .r-fotos img { width: 100%; aspect-ratio: 4/3; object-fit: cover; border-radius: 6px; }
+.r-fotos figcaption { font-size: 10px; color: #6b6f76; }
+.r-vacio { color: #8a8f96; font-style: italic; margin: .2rem 0; }
+.r-hoja footer { margin-top: 1.5rem; font-size: 10px; color: #8a8f96; border-top: 1px solid #eee; padding-top: .5rem; }
+@media (max-width: 600px) { .r-hoja { padding: 1.2rem 1rem; margin: .5rem; } .r-kpis { grid-template-columns: repeat(2, 1fr); } .r-fotos { grid-template-columns: repeat(2, 1fr); } .r-hoja table { font-size: 11px; } }
+@media print {
+  body.con-reporte > *:not(#reporte) { display: none !important; }
+  .reporte { position: static; overflow: visible; background: #fff; }
+  .no-imprimir { display: none !important; }
+  .r-hoja { box-shadow: none; margin: 0; max-width: none; padding: 0; }
+  .r-hoja h2, .r-hoja tr, .r-fotos figure { break-inside: avoid; }
+  @page { margin: 14mm; }
+}
+.acciones-proy { display: flex; gap: .45rem; flex-wrap: wrap; margin-top: .8rem; }
+@media (max-width: 420px) { .barra h2 .subt { display: none; } }
+.r-barra .btn { white-space: nowrap; padding: .45rem .8rem; font-size: .88rem; }
