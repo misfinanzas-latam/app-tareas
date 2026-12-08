@@ -36,10 +36,12 @@ Deno.serve(async (req) => {
   try {
     if (accion === "ics") return await calendario(url.searchParams.get("t") ?? "");
     if (accion === "usuarios") return await usuarios(req);
+    if (accion === "sincronizar_mio") return await sincronizarMio(req);
     if (req.headers.get("x-cron-secret") !== Deno.env.get("CRON_SECRET")) {
       return new Response("No autorizado", { status: 401 });
     }
     if (accion === "respaldo") return await respaldo();
+    if (accion === "sincronizar") return Response.json({ resultados: await sincronizarTodo(null, true) });
     return await enviarAvisos();
   } catch (e) {
     return Response.json({ error: String((e as Error).message ?? e) }, { status: 500 });
@@ -72,7 +74,7 @@ async function enviarAvisos() {
     let fallo: string | null = null;
     const payload = JSON.stringify({
       title: n.titulo, body: n.cuerpo, tipo: n.tipo,
-      url: n.tarea_id ? `${APP_URL}#t/${n.tarea_id}` : APP_URL,
+      url: n.tarea_id ? `${APP_URL}#t/${n.tarea_id}` : n.tipo === "sugerencia" ? `${APP_URL}#posibles` : APP_URL,
       tag: n.tarea_id ?? n.id,
     });
     for (const s of subs ?? []) {
@@ -233,4 +235,138 @@ async function usuarios(req: Request) {
     return error ? resp({ error: error.message }, 400) : resp({ ok: true });
   }
   return resp({ error: "Operación desconocida" }, 400);
+}
+
+// ---------------------------------------------------------------------
+// 5) Integraciones: Freedcamp → «Posibles tareas»
+//    La llave de cada persona está cifrada en Vault; solo esta función la lee
+//    (credenciales_integraciones, permitido solo a service_role).
+//    ?accion=sincronizar (cron cada 15 min, con CRON_SECRET) → todas las conexiones
+//    ?accion=sincronizar_mio (POST desde la app con la sesión) → solo las de esa persona
+// ---------------------------------------------------------------------
+const FREEDCAMP = "https://freedcamp.com/api/v1/";
+type Credencial = { llave: string; secreto?: string | null };
+
+async function hmacSha1Hex(clave: string, texto: string) {
+  const k = await crypto.subtle.importKey("raw", new TextEncoder().encode(clave), { name: "HMAC", hash: "SHA-1" }, false, ["sign"]);
+  const firma = await crypto.subtle.sign("HMAC", k, new TextEncoder().encode(texto));
+  return [...new Uint8Array(firma)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+// Llave segura: api_key + timestamp + hash = HMAC-SHA1(api_key + timestamp, api_secret).
+// Llave sin secreto (no segura): solo api_key (Freedcamp las vence a los 30 días).
+async function freedcamp(ruta: string, cred: Credencial, params: Record<string, string> = {}) {
+  const u = new URL(FREEDCAMP + ruta);
+  for (const [k, v] of Object.entries(params)) u.searchParams.append(k, v);
+  u.searchParams.set("api_key", cred.llave);
+  if (cred.secreto) {
+    const ts = String(Math.floor(Date.now() / 1000));
+    u.searchParams.set("timestamp", ts);
+    u.searchParams.set("hash", await hmacSha1Hex(cred.secreto, cred.llave + ts));
+  }
+  const r = await fetch(u, { headers: { "X-API-KEY": cred.llave, Accept: "application/json" } });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok || (j.http_code && j.http_code >= 400)) {
+    const motivo = j.msg || j.error || r.statusText || "sin respuesta";
+    if (r.status === 401 || r.status === 403 || j.http_code === 401) throw new Error(`Freedcamp no aceptó la llave (${motivo}). Revisa que la API key y el secret estén bien copiados.`);
+    throw new Error(`Freedcamp respondió ${r.status}: ${motivo}`);
+  }
+  return j.data ?? j;
+}
+
+const limpiarHtml = (s: unknown) => String(s ?? "")
+  .replace(/<br\s*\/?>/gi, "\n").replace(/<\/(p|div|li)>/gi, "\n").replace(/<[^>]+>/g, "")
+  .replace(/&nbsp;/g, " ").replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">")
+  .replace(/&quot;/g, '"').replace(/&#0?39;/g, "'").replace(/\n{3,}/g, "\n\n").trim();
+// Fecha: usa due_date (AAAA-MM-DD) si viene; si no, el timestamp (segundos) como fecha UTC
+const aFecha = (s: unknown, ts: unknown) =>
+  typeof s === "string" && /^\d{4}-\d{2}-\d{2}/.test(s) ? s.slice(0, 10)
+    : ts && Number(ts) > 0 ? new Date(Number(ts) * 1000).toISOString().slice(0, 10) : null;
+// Prioridad de Freedcamp (3 alta, 2 media, 1 baja, 0 ninguna) → la de la app (2 alta, 3 media, 4 normal)
+const PRIORIDAD_FC: Record<number, number> = { 3: 2, 2: 3 };
+
+async function sincronizarFreedcamp(usuario_id: string, cred: Credencial, alcance: string, avisarNuevas: boolean) {
+  const sesion = await freedcamp("sessions/current", cred);
+  const yo = sesion?.user_id;
+  const proyectos = new Map<string, string>((sesion?.projects ?? []).map((p: Record<string, unknown>) => [String(p.project_id), String(p.project_name ?? "")]));
+  // Solo tareas abiertas: 0 = sin empezar, 2 = en progreso
+  const params: Record<string, string> = { "status[0]": "0", "status[1]": "2", limit: "200" };
+  if (alcance !== "todas" && yo) params["assigned_to_id[0]"] = String(yo);
+  const tareas: Record<string, unknown>[] = [];
+  let completo = false;
+  for (let pagina = 0, offset = 0; pagina < 10; pagina++, offset += 200) {
+    const d = await freedcamp("tasks", cred, { ...params, offset: String(offset) });
+    const lote = (d?.tasks ?? []) as Record<string, unknown>[];
+    tareas.push(...lote);
+    if (!d?.meta?.has_more || lote.length < 200) { completo = true; break; }
+  }
+
+  const { data: previas } = await sb.from("sugerencias").select("id,externo_id,estado")
+    .eq("usuario_id", usuario_id).eq("origen", "freedcamp");
+  const prev = new Map((previas ?? []).map((x) => [x.externo_id, x]));
+  const vistos = new Set<string>();
+  const nuevas: Record<string, unknown>[] = [], cambios: Record<string, unknown>[] = [];
+  const ahora = new Date().toISOString();
+  for (const t of tareas) {
+    const ext = String(t.id ?? ""); if (!ext || vistos.has(ext)) continue;
+    vistos.add(ext);
+    const enlace = typeof t.url === "string" && t.url ? (t.url.startsWith("http") ? t.url : "https://freedcamp.com" + t.url) : null;
+    const fila = {
+      usuario_id, origen: "freedcamp", externo_id: ext,
+      titulo: String(t.title ?? "").trim().slice(0, 300) || "(sin título)",
+      descripcion: limpiarHtml(t.description).slice(0, 1500),
+      fecha_limite: aFecha(t.due_date, t.due_ts), fecha_inicio: aFecha(t.start_date, t.start_ts),
+      prioridad: PRIORIDAD_FC[Number(t.priority)] ?? 4,
+      proyecto_externo: proyectos.get(String(t.project_id)) || null,
+      asignado_externo: (t.assigned_to_fullname as string) || null,
+      enlace, actualizado: ahora,
+    };
+    const p = prev.get(ext);
+    if (!p) nuevas.push(fila);
+    else if (p.estado === "nueva") cambios.push({ ...fila, id: p.id });
+  }
+  if (nuevas.length) { const { error } = await sb.from("sugerencias").insert(nuevas); if (error) throw new Error(error.message); }
+  if (cambios.length) { const { error } = await sb.from("sugerencias").upsert(cambios); if (error) throw new Error(error.message); }
+  // Las que ya se cerraron o borraron en Freedcamp salen de «Posibles tareas»
+  if (completo) {
+    const quitar = (previas ?? []).filter((x) => x.estado === "nueva" && !vistos.has(x.externo_id)).map((x) => x.id);
+    if (quitar.length) await sb.from("sugerencias").delete().in("id", quitar);
+  }
+  await sb.from("integraciones").update({ ultimo_sync: ahora, ultimo_error: null, total: vistos.size })
+    .eq("usuario_id", usuario_id).eq("servicio", "freedcamp");
+  if (avisarNuevas && nuevas.length) {
+    await sb.from("notificaciones").insert({
+      usuario_id, tipo: "sugerencia",
+      titulo: `📥 ${nuevas.length === 1 ? "1 posible tarea nueva" : `${nuevas.length} posibles tareas nuevas`} de Freedcamp`,
+      cuerpo: nuevas.slice(0, 4).map((x) => x.titulo).join(" · ").slice(0, 180),
+    });
+  }
+  return { total: vistos.size, nuevas: nuevas.length };
+}
+
+async function sincronizarTodo(soloUsuario: string | null, avisarNuevas: boolean) {
+  const { data: conexiones, error } = await sb.rpc("credenciales_integraciones", soloUsuario ? { solo_usuario: soloUsuario } : {});
+  if (error) throw new Error(error.message);
+  const resultados: Record<string, unknown>[] = [];
+  for (const c of conexiones ?? []) {
+    try {
+      if (c.servicio === "freedcamp") {
+        resultados.push({ servicio: c.servicio, ...(await sincronizarFreedcamp(c.usuario_id, { llave: c.llave, secreto: c.secreto }, c.alcance, avisarNuevas)) });
+      }
+    } catch (e) {
+      const msg = String((e as Error).message ?? e).slice(0, 300);
+      await sb.from("integraciones").update({ ultimo_sync: new Date().toISOString(), ultimo_error: msg })
+        .eq("usuario_id", c.usuario_id).eq("servicio", c.servicio);
+      resultados.push({ servicio: c.servicio, error: msg });
+    }
+  }
+  return resultados;
+}
+
+// Botón «Sincronizar ahora» y prueba al conectar (con la sesión de la persona)
+async function sincronizarMio(req: Request) {
+  const token = (req.headers.get("authorization") ?? "").replace(/^Bearer\s+/i, "");
+  const { data: quien } = await sb.auth.getUser(token);
+  if (!quien?.user) return resp({ error: "Sesión no válida" }, 401);
+  return resp({ resultados: await sincronizarTodo(quien.user.id, false) });
 }
