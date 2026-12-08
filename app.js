@@ -241,8 +241,9 @@ function suscribirCambios() {
   for (const tabla of ["tareas", "proyectos", "perfiles", "secciones", "proyecto_miembros", "etiquetas", "tarea_etiquetas", "filtros", "plantillas", "tarea_asignados"])
     canal.on("postgres_changes", { event: "*", schema: "public", table: tabla }, programar);
   canal.on("postgres_changes", { event: "*", schema: "public", table: "comentarios" }, (p) => {
-    const tid = p.new?.tarea_id || p.old?.tarea_id;
-    if (tid && modalTareaId === tid) cargarComentarios(tid);
+    const c = p.new?.id ? p.new : p.old;
+    if (!hiloActual || !c) return;
+    if (hiloActual.tarea_id ? c.tarea_id === hiloActual.tarea_id : c.proyecto_id === hiloActual.proyecto_id || !c.tarea_id) cargarHilo(hiloActual);
   }).subscribe();
   document.addEventListener("visibilitychange", () => { if (!document.hidden) programar(); });
 }
@@ -329,9 +330,9 @@ function render() {
     personas.filter((p) => p.id !== E.yo.id).map((p) => `<option value="${p.id}">${esc(p.nombre)}</option>`).join("");
   fp.value = filtro();
   if (!fp.value) fp.value = "todos";
-  fp.classList.toggle("oculto", ["equipo", "proyectos", "panel", "filtros", "actividad", "buscar", "filtro"].includes(E.vista) || (!esAdmin() && !enProy && E.vista !== "calendario"));
+  fp.classList.toggle("oculto", ["equipo", "proyectos", "panel", "filtros", "actividad", "buscar", "filtro", "completadas"].includes(E.vista) || (!esAdmin() && !enProy && E.vista !== "calendario"));
   document.body.classList.toggle("ancho", ["calendario", "proyecto", "proyectos"].includes(E.vista));
-  $("#rapida").classList.toggle("oculto", ["equipo", "filtros", "actividad", "proyectos"].includes(E.vista));
+  $("#rapida").classList.toggle("oculto", ["equipo", "filtros", "actividad", "proyectos", "completadas"].includes(E.vista) || (E.vista === "proyecto" && E.pestañaProy === "comentarios"));
 
   // Menú lateral
   $$("#nav-principal a").forEach((a) => a.classList.toggle("activo", a.dataset.vista === E.vista));
@@ -498,11 +499,69 @@ function vistaProgramadas() {
     vacio("⏳", "No hay tareas programadas a futuro. Al crear una tarea, usa «Fecha de inicio» para que aparezca desde ese día."));
 }
 
+// ---------- Completados: tareas, etapas y proyectos en un solo lugar, con filtros ----------
 function vistaCompletadas() {
-  titulo("Completadas");
-  const lista = tareasDelFiltro().filter(hecha).sort((a, b) => (b.completada_en || "").localeCompare(a.completada_en || "")).slice(0, 200);
-  contenido(lista.length ? `<section class="grupo">${lista.map((t) => filaTarea(t)).join("")}</section>` : vacio("📭", "Aún no hay tareas completadas."));
+  titulo("Completados");
+  const fc = (E.fc ||= { tipo: "todo", persona: "todos", proyecto: "", etapa: "", periodo: "30", texto: "" });
+  const h = hoy();
+  const desde = { "7": sumarDias(h, -6), "30": sumarDias(h, -29), "90": sumarDias(h, -89), todo: "" }[fc.periodo] || "";
+  const diaDe = (ts) => (ts ? isoLocal(new Date(ts)) : "");
+  const okPeriodo = (ts) => !desde || (ts && diaDe(ts) >= desde);
+  const okTexto = (txt) => !fc.texto || norm(txt).includes(norm(fc.texto));
+  const items = [];
+  if (fc.tipo === "todo" || fc.tipo === "tareas")
+    E.tareas.filter((t) => hecha(t) && !t.parent_id && okPeriodo(t.completada_en) && okTexto(t.titulo)
+      && (!fc.proyecto || t.proyecto_id === fc.proyecto) && (!fc.etapa || t.seccion_id === fc.etapa)
+      && (fc.persona === "todos" || asignadaA(t, fc.persona === "yo" ? E.yo.id : fc.persona)))
+      .forEach((t) => items.push({ tipo: "tarea", fecha: t.completada_en, t }));
+  if ((fc.tipo === "todo" || fc.tipo === "etapas") && !fc.etapa)
+    E.secciones.filter((x) => x.completada_en && okPeriodo(x.completada_en) && okTexto(x.nombre) && proyecto(x.proyecto_id)
+      && (!fc.proyecto || x.proyecto_id === fc.proyecto) && (fc.persona === "todos" || x.completada_por === (fc.persona === "yo" ? E.yo.id : fc.persona)))
+      .forEach((x) => items.push({ tipo: "etapa", fecha: x.completada_en, s: x }));
+  if ((fc.tipo === "todo" || fc.tipo === "proyectos") && !fc.etapa)
+    E.proyectos.filter((x) => x.estado === "terminado" && okPeriodo(x.terminado_en || x.creado) && okTexto(x.nombre) && (!fc.proyecto || x.id === fc.proyecto)
+      && (fc.persona === "todos" || x.responsable_id === (fc.persona === "yo" ? E.yo.id : fc.persona)))
+      .forEach((x) => items.push({ tipo: "proyecto", fecha: x.terminado_en, p: x }));
+  items.sort((a, b) => (b.fecha || "").localeCompare(a.fecha || ""));
+  const cuenta = { tarea: 0, etapa: 0, proyecto: 0 }; items.forEach((x) => cuenta[x.tipo]++);
+  const fila = (x) => {
+    if (x.tipo === "tarea") return filaTarea(x.t);
+    if (x.tipo === "etapa") { const a = avanceEtapa(x.s.id), pr = proyecto(x.s.proyecto_id);
+      return `<button class="fila-comp" data-etapa="${x.s.id}"><span class="fc-ico">📂</span><span class="fc-txt"><strong>Etapa: ${esc(x.s.nombre)}</strong>
+        <small><span class="punto" style="background:${esc(pr.color)};margin-left:0"></span>${esc(pr.nombre)} · ${a.hechas}/${a.total} actividades${perfil(x.s.completada_por) ? " · cerró " + esc(perfil(x.s.completada_por).nombre.split(" ")[0]) : ""}</small></span><span class="flecha">›</span></button>`; }
+    const a = avanceProyecto(x.p.id);
+    return `<a class="fila-comp" href="#p/${x.p.id}"><span class="fc-ico">🏁</span><span class="fc-txt"><strong>Proyecto: ${esc(x.p.nombre)}</strong>
+      <small>${a.completadas}/${a.total} tareas · ${seccionesDe(x.p.id).length} etapas${x.p.cliente ? " · " + esc(x.p.cliente) : ""}</small></span><span class="flecha">›</span></a>`;
+  };
+  const porDia = {};
+  items.forEach((x) => (porDia[diaDe(x.fecha) || "sin"] ||= []).push(x));
+  const pill = (k, v, txt) => `<button class="pill ${fc[k] === v ? "activo" : ""}" data-fc="${k}" data-v="${v}">${txt}</button>`;
+  const proys = E.proyectos.filter((x) => tareasVisibles(x.id));
+  const etapas = fc.proyecto ? seccionesDe(fc.proyecto) : [];
+  contenido(`
+    <div class="filtros-comp">
+      <div class="fc-fila">${pill("tipo", "todo", "Todo")}${pill("tipo", "tareas", `☑ Tareas`)}${pill("tipo", "etapas", "📂 Etapas")}${pill("tipo", "proyectos", "🏁 Proyectos")}</div>
+      <div class="fc-fila">${pill("periodo", "7", "7 días")}${pill("periodo", "30", "30 días")}${pill("periodo", "90", "3 meses")}${pill("periodo", "todo", "Siempre")}</div>
+      <div class="fc-selects">
+        <select id="fc-persona" aria-label="Persona"><option value="todos">👥 Todo el equipo</option><option value="yo" ${fc.persona === "yo" ? "selected" : ""}>🙋 Solo yo</option>
+          ${E.perfiles.filter((x) => x.id !== E.yo.id).map((x) => `<option value="${x.id}" ${fc.persona === x.id ? "selected" : ""}>${esc(x.nombre)}</option>`).join("")}</select>
+        <select id="fc-proyecto" aria-label="Proyecto"><option value="">🏗️ Todos los proyectos</option>${proys.map((x) => `<option value="${x.id}" ${fc.proyecto === x.id ? "selected" : ""}>${esc(x.nombre)}</option>`).join("")}</select>
+        ${etapas.length ? `<select id="fc-etapa" aria-label="Etapa"><option value="">📂 Todas las etapas</option>${etapas.map((x) => `<option value="${x.id}" ${fc.etapa === x.id ? "selected" : ""}>${esc(x.nombre)}</option>`).join("")}</select>` : ""}
+        <input id="fc-texto" type="search" placeholder="🔍 Buscar…" value="${esc(fc.texto)}" />
+      </div>
+      <p class="fc-resumen">${cuenta.tarea} ${cuenta.tarea === 1 ? "tarea" : "tareas"} · ${cuenta.etapa} ${cuenta.etapa === 1 ? "etapa" : "etapas"} · ${cuenta.proyecto} ${cuenta.proyecto === 1 ? "proyecto" : "proyectos"}
+        ${fc.proyecto || fc.etapa || fc.persona !== "todos" || fc.texto || fc.tipo !== "todo" ? `<button class="btn texto" data-fc-limpiar>Quitar filtros</button>` : ""}</p>
+    </div>
+    ${items.length ? Object.entries(porDia).map(([d, xs]) => `<section class="grupo"><h3>${d === "sin" ? "Sin fecha" : formatoFecha(d)} <span class="cant">${xs.length}</span></h3>${xs.map(fila).join("")}</section>`).join("")
+      : vacio("📭", "No hay nada completado con estos filtros.")}`);
+  const cambiar = (k, v) => { E.fc = { ...E.fc, [k]: v, ...(k === "proyecto" ? { etapa: "" } : {}) }; render(); };
+  $("#fc-persona").onchange = (e) => cambiar("persona", e.target.value);
+  $("#fc-proyecto").onchange = (e) => cambiar("proyecto", e.target.value);
+  $("#fc-etapa")?.addEventListener("change", (e) => cambiar("etapa", e.target.value));
+  let tt; $("#fc-texto").oninput = (e) => { clearTimeout(tt); tt = setTimeout(() => { cambiar("texto", e.target.value); const i = $("#fc-texto"); i.focus(); i.setSelectionRange(i.value.length, i.value.length); }, 350); };
+  $("[data-fc-limpiar]")?.addEventListener("click", () => { E.fc = { tipo: "todo", persona: "todos", proyecto: "", etapa: "", periodo: fc.periodo, texto: "" }; render(); });
 }
+const tareasVisibles = (pid) => E.tareas.some((t) => t.proyecto_id === pid) || E.secciones.some((x) => x.proyecto_id === pid) || proyecto(pid);
 
 // ---------- Calendario: mes y semana (bloques de tiempo) ----------
 // Tareas: por fecha límite (o fecha de inicio si no tiene límite)
@@ -788,6 +847,7 @@ function vistaProyecto() {
   const p = proyecto(E.proyectoId);
   if (!p) { location.hash = "proyectos"; return; }
   const ed = esEncargado(p.id);
+  const borradorCom = !modal.open ? $("#contenido #form-comentario textarea")?.value : "";
   titulo(`<span class="punto" style="background:${esc(p.color)};margin-left:0"></span><span class="titulo-txt">${esc(p.nombre)}</span>
     ${ed ? `<button class="btn chico" id="editar-proyecto" title="Configurar proyecto">⚙️ <span class="solo-ancho">Configurar</span></button>` : ""}`);
   $("#editar-proyecto")?.addEventListener("click", () => modalProyecto(p));
@@ -798,7 +858,8 @@ function vistaProyecto() {
   const info = [p.cliente && chipInfo(`🏢 ${esc(p.cliente)}`, "general"), p.ubicacion && chipInfo(`📍 ${esc(p.ubicacion)}`, "general"),
     chipInfo(p.fecha_inicio || p.fecha_fin ? `📅 ${fechaCorta(p.fecha_inicio) || "…"} → ${fechaCorta(p.fecha_fin) || "…"}` : "📅 Sin fechas", "general"),
     ed ? `<select class="chip-select estado-proy ${p.estado}" data-estado-proy="${p.id}" title="Cambiar estado">${Object.entries(ESTADOS_PROY).map(([k, v]) => `<option value="${k}" ${p.estado === k ? "selected" : ""}>${v}</option>`).join("")}</select>`
-       : `<span class="estado-proy ${p.estado}">${ESTADOS_PROY[p.estado]}</span>`].filter(Boolean);
+       : `<span class="estado-proy ${p.estado}">${ESTADOS_PROY[p.estado]}</span>`,
+    seccionesDe(p.id).length && `<span class="chip-info">📂 ${seccionesDe(p.id).filter(etapaCerrada).length}/${seccionesDe(p.id).length} etapas completadas</span>`].filter(Boolean);
   const enc = new Set(encargadosDe(p.id).map((x) => x.id));
   const equipoHtml = `<div class="equipo-proy">
       <div class="ep-cab"><strong>👥 Equipo</strong><span class="suave">${ms.length} ${ms.length === 1 ? "persona" : "personas"}</span>
@@ -809,22 +870,39 @@ function vistaProyecto() {
   let cuerpo = "";
   const sinFase = (t) => !t.seccion_id || !seccion(t.seccion_id);
   if (E.pestañaProy === "lista") {
-    const bloque = (tit, ts, sid, siempre) => {
+    const verComp = (n, sid) => n ? `<button class="link-comp" data-ver-completados="${p.id}|${sid || ""}">✓ ${n} ${n === 1 ? "completada" : "completadas"} · ver en Completados ›</button>` : "";
+    const bloque = (s, ts, siempre) => {
+      const sid = s?.id || "";
       const abiertas = raiz(ts.filter((t) => !hecha(t))), cerradas = raiz(ts.filter(hecha));
       if (!ts.length && !siempre) return "";
-      const btn = `<button class="btn texto no-invitado" data-nueva-seccion="${sid ?? ""}" style="margin-left:auto">＋ Tarea</button>`;
-      return `<section class="grupo"><h3>${tit} <span class="cant">${abiertas.length}</span>${btn}</h3>
-        ${conSubtareas(abiertas, { sinProyecto: true })}
-        ${cerradas.length ? `<details><summary class="suave">Completadas (${cerradas.length})</summary>${cerradas.map((t) => filaTarea(t, { sinProyecto: true })).join("")}</details>` : ""}
-      </section>`;
+      if (s) {
+        const a = avanceEtapa(s.id), cerrada = etapaCerrada(s);
+        return `<section class="grupo etapa ${cerrada ? "cerrada" : ""}">
+          <button class="etapa-cab" data-etapa="${s.id}">
+            <span class="ec-titulo"><strong>${cerrada ? "✅" : "📂"} ${esc(s.nombre)}</strong>
+              <small>${s.fecha_inicio || s.fecha_fin ? `${fechaCorta(s.fecha_inicio) || "…"} → ${fechaCorta(s.fecha_fin) || "…"}` : "Sin fechas"} · ${a.hechas}/${a.total} actividades${cerrada ? " · Completada" : ""}</small></span>
+            <span class="ec-pct">${a.total ? a.pct + "%" : ""}</span><span class="flecha">›</span>
+          </button>${a.total ? barra(a.pct, cerrada ? "var(--verde)" : p.color) : ""}
+          ${cerrada ? "" : conSubtareas(abiertas, { sinProyecto: true })}
+          <div class="etapa-pie">${cerrada ? "" : `<button class="btn texto no-invitado" data-nueva-seccion="${sid}">＋ Actividad</button>`}
+            <button class="btn texto" data-etapa="${s.id}" data-tab="comentarios">💬 Comentarios</button>${verComp(cerradas.length, sid)}</div>
+        </section>`;
+      }
+      return `<section class="grupo"><h3>${fases.length ? "Sin etapa" : "Tareas"} <span class="cant">${abiertas.length}</span><button class="btn texto no-invitado" data-nueva-seccion="" style="margin-left:auto">＋ Tarea</button></h3>
+        ${conSubtareas(abiertas, { sinProyecto: true })}${verComp(cerradas.length, "")}</section>`;
     };
-    cuerpo = fases.map((s) => bloque(`📂 ${esc(s.nombre)}${s.fecha_inicio || s.fecha_fin ? ` <span class="subt">${fechaCorta(s.fecha_inicio)} → ${fechaCorta(s.fecha_fin)}</span>` : ""}`, lista.filter((t) => t.seccion_id === s.id), s.id, true)).join("")
-      + bloque(fases.length ? "Sin fase" : "Tareas", lista.filter(sinFase), "", !fases.length);
+    cuerpo = fases.map((s) => bloque(s, lista.filter((t) => t.seccion_id === s.id), true)).join("")
+      + bloque(null, lista.filter(sinFase), !fases.length);
     if (!lista.length && !fases.length) cuerpo = vacio("📂", "Este proyecto no tiene tareas aún.") + `<p style="text-align:center"><button class="btn primario no-invitado" data-nueva-seccion="">＋ Primera tarea</button></p>`;
+  } else if (E.pestañaProy === "comentarios") {
+    cuerpo = `<section class="grupo"><h3>💬 Comentarios del proyecto</h3>
+      <p class="ayuda" style="margin-bottom:.6rem">Avances, acuerdos, problemas y fotos de la obra. Aquí también ves lo comentado en cada etapa.</p>
+      ${esInvitado() && false ? "" : formComentarioHTML("Escribe un avance, acuerdo o problema del proyecto…")}
+      <div id="lista-comentarios" style="margin-top:1rem"><div class="spinner chico"></div></div></section>`;
   } else if (E.pestañaProy === "tablero") {
     const col = (tit, ts, sid) => {
       const abiertas = raiz(ts.filter((t) => !hecha(t))), cerr = raiz(ts.filter(hecha)).length;
-      return `<div class="columna" data-col="${sid}"><h4>${tit} <span class="cant">${abiertas.length}</span>
+      return `<div class="columna ${sid && etapaCerrada(seccion(sid)) ? "cerrada" : ""}" data-col="${sid}"><h4>${sid ? `<button class="col-titulo" data-etapa="${sid}">${etapaCerrada(seccion(sid)) ? "✅ " : ""}${tit}</button>` : tit} <span class="cant">${abiertas.length}</span>
         <button class="btn-icono no-invitado" data-nueva-seccion="${sid}" title="Agregar tarea">＋</button></h4>
         ${abiertas.map(tarjetaTablero).join("")}
         ${cerr ? `<p class="suave" style="margin:.3rem">✓ ${cerr} completadas</p>` : ""}</div>`;
@@ -836,7 +914,7 @@ function vistaProyecto() {
     for (const s of [...fases, null]) {
       const ts = raiz(lista.filter((t) => (s ? t.seccion_id === s.id : sinFase(t))));
       const fs = ts.flatMap((t) => [t.fecha_inicio, t.fecha_limite]).filter(Boolean).sort();
-      if (s) items.push({ tipo: "fase", label: s.nombre, color: p.color, inicio: s.fecha_inicio || fs[0], fin: s.fecha_fin || fs.at(-1) });
+      if (s) items.push({ tipo: "fase", label: (etapaCerrada(s) ? "✅ " : "") + s.nombre, color: etapaCerrada(s) ? "#1d7a43" : p.color, inicio: s.fecha_inicio || fs[0], fin: s.fecha_fin || fs.at(-1) });
       else if (ts.length && fases.length) items.push({ tipo: "fase", label: "Sin fase", color: "#9ca3af" });
       ts.forEach((t) => items.push({ id: t.id, tipo: "tarea", label: t.titulo, color: p.color, inicio: t.fecha_inicio || t.fecha_limite, fin: t.fecha_limite || t.fecha_inicio, hecha: hecha(t), persona: perfil(t.asignado_a)?.nombre }));
     }
@@ -855,8 +933,11 @@ function vistaProyecto() {
     ${equipoHtml}
     <div class="pestañas"><button data-pest="lista" class="${E.pestañaProy === "lista" ? "activo" : ""}">📋 Lista</button>
       <button data-pest="tablero" class="${E.pestañaProy === "tablero" ? "activo" : ""}">🗂️ Tablero</button>
-      <button data-pest="gantt" class="${E.pestañaProy === "gantt" ? "activo" : ""}">📊 Cronograma</button></div>
+      <button data-pest="gantt" class="${E.pestañaProy === "gantt" ? "activo" : ""}">📊 Cronograma</button>
+      <button data-pest="comentarios" class="${E.pestañaProy === "comentarios" ? "activo" : ""}">💬 Comentarios</button></div>
     ${cuerpo}`);
+  if (borradorCom) { const ta = $("#form-comentario textarea"); if (ta) ta.value = borradorCom; }
+  if (E.pestañaProy === "comentarios") activarHilo({ proyecto_id: p.id, seccion_id: null, todos: true });
 }
 function tarjetaTablero(t) {
   const h = hoy(), subs = subtareasDe(t.id);
@@ -1241,6 +1322,9 @@ $("#contenido").addEventListener("click", async (e) => {
   const q = (s) => e.target.closest(s);
   let el;
   if ((el = q("[data-equipo]"))) { e.preventDefault(); e.stopPropagation(); return hojaEquipo(el.dataset.equipo); }
+  if ((el = q("[data-etapa]"))) { e.stopPropagation(); return hojaEtapa(el.dataset.etapa, el.dataset.tab || "actividades"); }
+  if ((el = q("[data-ver-completados]"))) { const [pid, sid] = el.dataset.verCompletados.split("|"); E.fc = { ...E.fc, proyecto: pid, etapa: sid || "", tipo: "todo", periodo: "todo" }; location.hash = "completadas"; return; }
+  if ((el = q("[data-fc]"))) { E.fc = { ...E.fc, [el.dataset.fc]: el.dataset.v }; return render(); }
   if ((el = q("[data-editar-proy]"))) { e.preventDefault(); e.stopPropagation(); return modalProyecto(proyecto(el.dataset.editarProy), el.dataset.tab || "general"); }
   if ((el = q("[data-check]"))) { e.stopPropagation(); return alternarCompleta(el.dataset.check); }
   if ((el = q("[data-gestionar]")) && !q("[data-ver]")) return modalGestionar(el.dataset.gestionar);
@@ -1390,10 +1474,30 @@ async function activarAvisos() {
 // =====================================================================
 const modal = $("#modal");
 let modalTareaId = null;
+// Hilo de comentarios abierto: { tarea_id } o { proyecto_id, seccion_id } (seccion_id null = proyecto general)
+let hiloActual = null;
+const claveHilo = (r) => r ? (r.tarea_id ? "t:" + r.tarea_id : `p:${r.proyecto_id}:${r.seccion_id || ""}`) : "";
+const formComentarioHTML = (ph = "Escribe un comentario o avance…") => `<form class="nuevo-comentario" id="form-comentario">
+      <textarea name="texto" placeholder="${ph}" style="min-height:60px"></textarea>
+      <div id="previa" class="oculto"></div>
+      <div class="acciones"><label class="adjuntar">📎 Adjuntar foto o archivo<input type="file" name="archivo" /></label><button class="btn primario chico" type="submit">Enviar</button></div>
+    </form>`;
+function activarHilo(ref) {
+  hiloActual = ref;
+  cargarHilo(ref);
+  const fc = $("#form-comentario"); if (!fc) return;
+  fc.archivo.addEventListener("change", () => {
+    const file = fc.archivo.files[0], pv = $("#previa");
+    if (!file) return pv.classList.add("oculto");
+    pv.classList.remove("oculto");
+    pv.innerHTML = file.type.startsWith("image/") ? `<img class="vista-previa" src="${URL.createObjectURL(file)}" alt="" />` : `<span class="archivo">📄 ${esc(file.name)} <small>${fmtTam(file.size)}</small></span>`;
+  });
+  fc.addEventListener("submit", (e) => { e.preventDefault(); enviarComentario(ref, fc); });
+}
 function abrirModal(html) { $("#modal-cuerpo").innerHTML = html; if (!modal.open) modal.showModal(); }
 function cerrarModal() { modal.close(); }
 // El evento "close" llega después; si ya se abrió otro modal, no se borra
-modal.addEventListener("close", () => { if (!modal.open) { modalTareaId = null; $("#modal-cuerpo").innerHTML = ""; } });
+modal.addEventListener("close", () => { if (!modal.open) { modalTareaId = null; hiloActual = null; $("#modal-cuerpo").innerHTML = ""; } });
 modal.addEventListener("click", (e) => { if (e.target === modal) cerrarModal(); });
 const PALETA = ["#ffb300", "#f97316", "#ef4444", "#ec4899", "#8b5cf6", "#3b82f6", "#06b6d4", "#10b981", "#84cc16", "#64748b"];
 const selectorColor = (valor = "#ffb300") => `<div class="colores">${PALETA.map((c) => `<label class="color-op" style="--c:${c}"><input type="radio" name="color_op" value="${c}" ${valor.toLowerCase() === c ? "checked" : ""}/><span></span></label>`).join("")}
@@ -1505,11 +1609,7 @@ function modalTarea(t = null, valores = {}) {
   const subtareas = nueva || t.parent_id ? "" : `<div class="seccion-modal"><h4>☑ Subtareas <span class="cant suave" id="subs-cant"></span></h4><div id="lista-subs"></div>
     ${esInvitado() ? "" : `<form class="fila-agregar" id="form-sub" style="margin-top:.4rem"><input name="titulo" placeholder="Agregar subtarea…" /><button class="btn chico">＋</button></form>`}</div>`;
   const comentarios = nueva ? "" : `<div class="comentarios"><h4>💬 Comentarios y archivos</h4><div id="lista-comentarios"><div class="spinner chico"></div></div>
-    <form class="nuevo-comentario" id="form-comentario">
-      <textarea name="texto" placeholder="Escribe un comentario o avance…" style="min-height:60px"></textarea>
-      <div id="previa" class="oculto"></div>
-      <div class="acciones"><label class="adjuntar">📎 Adjuntar foto o archivo<input type="file" name="archivo" /></label><button class="btn primario chico" type="submit">Enviar</button></div>
-    </form></div>`;
+    ${formComentarioHTML()}</div>`;
   const historial = nueva ? "" : `<details id="historial"><summary><strong>🕘 Historial</strong></summary><div id="lista-hist"><div class="spinner chico"></div></div></details>`;
 
   abrirModal(cabezaModal(nueva ? "Nueva tarea" : t.parent_id ? "Subtarea" : "Tarea", nueva ? "" : (proyecto(t.proyecto_id)?.nombre || "📥 Bandeja")) + `<div class="modal-cuerpo">${estado}${formulario}${subtareas}${comentarios}${historial}</div>`);
@@ -1687,15 +1787,7 @@ function modalTarea(t = null, valores = {}) {
       E.tareas.push(data); e.target.reset(); pintarSubs(); render();
     });
     // Comentarios
-    cargarComentarios(t.id);
-    const fc = $("#form-comentario");
-    fc.archivo.addEventListener("change", () => {
-      const file = fc.archivo.files[0], pv = $("#previa");
-      if (!file) return pv.classList.add("oculto");
-      pv.classList.remove("oculto");
-      pv.innerHTML = file.type.startsWith("image/") ? `<img class="vista-previa" src="${URL.createObjectURL(file)}" alt="" />` : `<span class="archivo">📄 ${esc(file.name)} <small>${fmtTam(file.size)}</small></span>`;
-    });
-    fc.addEventListener("submit", (e) => { e.preventDefault(); enviarComentario(t.id, fc); });
+    activarHilo({ tarea_id: t.id });
     // Historial
     $("#historial").addEventListener("toggle", async (e) => {
       if (!e.target.open) return;
@@ -1705,10 +1797,14 @@ function modalTarea(t = null, valores = {}) {
   }
 }
 
-async function cargarComentarios(tareaId) {
+const cargarComentarios = (tareaId) => cargarHilo({ tarea_id: tareaId });
+async function cargarHilo(ref) {
   const cont = $("#lista-comentarios");
-  if (!cont) return;
-  const { data, error } = await sb.from("comentarios").select("*").eq("tarea_id", tareaId).order("creado");
+  if (!cont || !ref) return;
+  let q = sb.from("comentarios").select("*");
+  if (ref.tarea_id) q = q.eq("tarea_id", ref.tarea_id);
+  else { q = q.eq("proyecto_id", ref.proyecto_id).is("tarea_id", null); q = ref.seccion_id ? q.eq("seccion_id", ref.seccion_id) : ref.todos ? q : q.is("seccion_id", null); }
+  const { data, error } = await q.order("creado", { ascending: !!ref.tarea_id });
   if (error) { cont.innerHTML = `<p class="msg">${esc(errorTexto(error))}</p>`; return; }
   const rutas = data.filter((c) => c.foto_path).map((c) => c.foto_path);
   const urls = {};
@@ -1716,18 +1812,18 @@ async function cargarComentarios(tareaId) {
     const { data: firmadas } = await sb.storage.from("fotos").createSignedUrls(rutas, 3600);
     (firmadas || []).forEach((f) => { if (f.signedUrl) urls[f.path] = f.signedUrl; });
   }
-  if (modalTareaId !== tareaId) return;
+  if (claveHilo(hiloActual) !== claveHilo(ref) || !document.contains(cont)) return;
   cont.innerHTML = data.length ? data.map((c) => {
     const a = perfil(c.autor_id), u = urls[c.foto_path];
     const esImg = c.foto_path && (!c.archivo_tipo || c.archivo_tipo.startsWith("image/"));
     const borrar = c.autor_id === E.yo.id || esAdmin() ? `<a data-borrar-com="${c.id}" data-ruta="${esc(c.foto_path || "")}" style="margin-left:auto;color:var(--texto-2)">Eliminar</a>` : "";
     return `<div class="comentario">${avatar(a)}<div class="c-cuerpo">
-      <div class="c-cab"><strong style="color:var(--texto)">${esc(a?.nombre || "—")}</strong>${fechaHora(c.creado)}${borrar}</div>
+      <div class="c-cab"><strong style="color:var(--texto)">${esc(a?.nombre || "—")}</strong>${fechaHora(c.creado)}${ref.todos && c.seccion_id && seccion(c.seccion_id) ? ` · <span class="chip-mini">📂 ${esc(seccion(c.seccion_id).nombre)}</span>` : ""}${borrar}</div>
       ${c.texto ? `<p>${esc(c.texto)}</p>` : ""}
       ${u && esImg ? `<img src="${u}" alt="Foto adjunta" loading="lazy" data-abrir="${u}" />` : ""}
       ${u && !esImg ? `<a class="archivo" href="${u}" target="_blank" rel="noopener">📄 ${esc(c.archivo_nombre || "archivo")} <small>${fmtTam(c.archivo_tamano)}</small></a>` : ""}
     </div></div>`;
-  }).join("") : `<p class="suave">Sin comentarios todavía.</p>`;
+  }).join("") : `<p class="suave">${ref.tarea_id ? "Sin comentarios todavía." : "Aún no hay comentarios. Escribe avances, acuerdos o problemas y adjunta fotos."}</p>`;
 }
 $("#modal-cuerpo").addEventListener("click", async (e) => {
   const img = e.target.closest("[data-abrir]");
@@ -1737,7 +1833,7 @@ $("#modal-cuerpo").addEventListener("click", async (e) => {
   if (b.dataset.ruta) await sb.storage.from("fotos").remove([b.dataset.ruta]);
   const { error } = await sb.from("comentarios").delete().eq("id", b.dataset.borrarCom);
   if (error) return aviso(errorTexto(error), true);
-  cargarComentarios(modalTareaId);
+  cargarHilo(hiloActual);
 });
 async function comprimirFoto(file, max = 1600, calidad = 0.8) {
   try {
@@ -1749,19 +1845,20 @@ async function comprimirFoto(file, max = 1600, calidad = 0.8) {
     return await new Promise((r) => c.toBlob(r, "image/jpeg", calidad));
   } catch { return file; }
 }
-async function enviarComentario(tareaId, f) {
+async function enviarComentario(ref, f) {
   const texto = f.texto.value.trim(), archivo = f.archivo.files[0];
   if (!texto && !archivo) return;
   if (archivo && archivo.size > 10 * 1048576) return aviso("El archivo pesa más de 10 MB (máximo permitido).", true);
   const btn = f.querySelector("[type=submit]");
   btn.disabled = true; btn.textContent = archivo ? "Subiendo…" : "Enviando…";
   try {
-    const fila = { tarea_id: tareaId, autor_id: E.yo.id, texto };
+    const fila = { ...(ref.tarea_id ? { tarea_id: ref.tarea_id } : { proyecto_id: ref.proyecto_id, seccion_id: ref.seccion_id || null }), autor_id: E.yo.id, texto };
+    const carpeta = ref.tarea_id || ref.proyecto_id;
     if (archivo) {
       const esImg = /^image\/(jpeg|png|webp|heic|heif)/.test(archivo.type);
       const blob = esImg ? await comprimirFoto(archivo) : archivo;
       const nombre = esImg ? "foto.jpg" : archivo.name.replace(/[^\w.\-]+/g, "_").slice(-80);
-      fila.foto_path = `${tareaId}/${Date.now()}-${Math.random().toString(36).slice(2, 7)}-${nombre}`;
+      fila.foto_path = `${carpeta}/${Date.now()}-${Math.random().toString(36).slice(2, 7)}-${nombre}`;
       const tipo = esImg ? "image/jpeg" : archivo.type || "application/octet-stream";
       const { error } = await sb.storage.from("fotos").upload(fila.foto_path, blob, { contentType: tipo });
       if (error) throw error;
@@ -1770,7 +1867,7 @@ async function enviarComentario(tareaId, f) {
     const { error } = await sb.from("comentarios").insert(fila);
     if (error) throw error;
     f.reset(); $("#previa").classList.add("oculto");
-    cargarComentarios(tareaId);
+    cargarHilo(ref);
   } catch (err) { aviso(errorTexto(err), true); }
   finally { btn.disabled = false; btn.textContent = "Enviar"; }
 }
@@ -1822,6 +1919,103 @@ function activarEquipo(cont, pid, roles, respId) {
     if (pid) render();
   };
 }
+// ---------- Etapa (fase): actividades, comentarios, datos y cierre ----------
+const etapaCerrada = (s) => !!s?.completada_en;
+function avanceEtapa(sid) {
+  const ts = raiz(E.tareas.filter((t) => t.seccion_id === sid));
+  const h = ts.filter(hecha).length;
+  return { total: ts.length, hechas: h, pendientes: ts.length - h, pct: ts.length ? Math.round((h / ts.length) * 100) : 0 };
+}
+function hojaEtapa(sid, tabIni = "actividades") {
+  const s = seccion(sid); if (!s) return;
+  const p = proyecto(s.proyecto_id); if (!p) return;
+  const ed = esEncargado(p.id);
+  const cerrada = etapaCerrada(s);
+  abrirModal(cabezaModal(`📂 ${esc(s.nombre)}`, p.nombre) + `
+    <div class="modal-cuerpo">
+      <div class="etapa-estado ${cerrada ? "cerrada" : ""}">
+        <div class="ee-info">
+          <strong>${cerrada ? "✅ Etapa completada" : "🟡 Etapa en curso"}</strong>
+          <small>${cerrada ? `Cerrada el ${fechaHora(s.completada_en)}${perfil(s.completada_por) ? " por " + esc(perfil(s.completada_por).nombre) : ""}`
+            : (s.fecha_inicio || s.fecha_fin ? `📅 ${fechaCorta(s.fecha_inicio) || "…"} → ${fechaCorta(s.fecha_fin) || "…"}` : "Sin fechas")}</small>
+          <div id="et-avance"></div>
+        </div>
+        ${ed ? `<button type="button" class="btn ${cerrada ? "" : "primario"}" id="et-cerrar">${cerrada ? "↺ Reabrir" : "✓ Cerrar etapa"}</button>` : ""}
+      </div>
+      <div class="tabs-modal">${[["actividades", "☑ Actividades"], ["comentarios", "💬 Comentarios"], ...(ed ? [["datos", "📝 Datos"]] : [])].map(([k, v]) => `<button type="button" data-tab-m="${k}">${v}</button>`).join("")}</div>
+      <section class="tab-m" data-panel="actividades">
+        ${esInvitado() || cerrada ? "" : `<form class="fila-agregar" id="et-nueva"><input name="titulo" placeholder="＋ Nueva actividad…" autocomplete="off" /><button class="btn primario chico">Agregar</button></form>`}
+        <div class="lista-act" id="et-lista"></div>
+        <p class="ayuda">Toca una actividad para asignarla, ponerle fecha o comentarla. Marca el círculo cuando esté hecha.</p>
+      </section>
+      <section class="tab-m" data-panel="comentarios">
+        <div id="lista-comentarios"><div class="spinner chico"></div></div>
+        ${formComentarioHTML("Escribe un avance, acuerdo o problema de esta etapa…")}
+      </section>
+      ${ed ? `<form class="tab-m" data-panel="datos" id="et-datos">
+        <label>Nombre de la etapa<input name="nombre" required value="${esc(s.nombre)}" /></label>
+        <div class="fila"><label>Inicio<input type="date" name="fecha_inicio" value="${s.fecha_inicio || ""}" /></label>
+          <label>Fin<input type="date" name="fecha_fin" value="${s.fecha_fin || ""}" /></label></div>
+        <label>Notas / alcance de la etapa<textarea name="descripcion" placeholder="Qué incluye, criterios para darla por terminada…">${esc(s.descripcion || "")}</textarea></label>
+        <div class="modal-pie"><div class="der"><button type="button" class="btn" data-cerrar>Cancelar</button><button class="btn primario">Guardar</button></div></div>
+      </form>` : ""}
+    </div>`);
+  const c = $("#modal-cuerpo");
+  const verTab = (k) => { $$("[data-tab-m]", c).forEach((b) => b.classList.toggle("activo", b.dataset.tabM === k)); $$(".tab-m", c).forEach((x) => (x.hidden = x.dataset.panel !== k)); };
+  verTab(tabIni);
+  $(".tabs-modal", c).onclick = (e) => { const b = e.target.closest("[data-tab-m]"); if (b) verTab(b.dataset.tabM); };
+  const pintar = () => {
+    const l = raiz(E.tareas.filter((t) => t.seccion_id === sid)).sort((a, b) => hecha(a) - hecha(b) || (a.fecha_limite || "9").localeCompare(b.fecha_limite || "9"));
+    const a = avanceEtapa(sid);
+    $("#et-avance").innerHTML = l.length ? `${barra(a.pct, p.color)}<small>${a.hechas} de ${a.total} actividades hechas (${a.pct}%)</small>` : "";
+    $("#et-lista").innerHTML = l.map((t) => `<div class="act-fila ${hecha(t) ? "hecha" : ""}">
+        <button type="button" class="check p${t.prioridad} ${hecha(t) ? "hecho" : ""}" ${puedeEditar(t) ? `data-act-check="${t.id}"` : "disabled"} aria-label="Marcar">✓</button>
+        <button type="button" class="act-txt" data-act-abrir="${t.id}"><span>${esc(t.titulo)}</span>
+          <small>${[t.fecha_limite && `📅 ${formatoFecha(t.fecha_limite)}`, subtareasDe(t.id).length && `☑ ${subtareasDe(t.id).filter(hecha).length}/${subtareasDe(t.id).length}`, !asignadosDe(t).length && "Sin asignar"].filter(Boolean).join(" · ")}</small></button>
+        ${avatares(t, 2)}</div>`).join("") || `<p class="suave" style="text-align:center;padding:1rem 0">Aún no hay actividades en esta etapa.</p>`;
+  };
+  pintar();
+  activarHilo({ proyecto_id: p.id, seccion_id: sid });
+  $("#et-lista").onclick = async (e) => {
+    const ck = e.target.closest("[data-act-check]");
+    if (ck) { await alternarCompleta(ck.dataset.actCheck); return pintar(); }
+    const ab = e.target.closest("[data-act-abrir]");
+    if (ab) modalTarea(tarea(ab.dataset.actAbrir));
+  };
+  $("#et-nueva")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const titulo = e.target.titulo.value.trim(); if (!titulo) return;
+    const { data, error } = await sb.from("tareas").insert({ titulo, proyecto_id: p.id, seccion_id: sid, prioridad: 4, creado_por: E.yo.id, asignado_a: null }).select().single();
+    if (error) return aviso(errorTexto(error), true);
+    E.tareas.push(data); e.target.reset(); e.target.titulo.focus(); pintar(); render();
+  });
+  $("#et-cerrar")?.addEventListener("click", async () => {
+    const a = avanceEtapa(sid);
+    if (!cerrada && a.pendientes && !confirm(`Quedan ${a.pendientes} actividades pendientes en «${s.nombre}».\n\n¿Cerrar la etapa de todos modos? Las pendientes seguirán abiertas.`)) return;
+    const cambios = cerrada ? { completada_en: null, completada_por: null } : { completada_en: new Date().toISOString(), completada_por: E.yo.id };
+    const { error } = await sb.from("secciones").update(cambios).eq("id", sid);
+    if (error) return aviso(errorTexto(error), true);
+    Object.assign(s, cambios);
+    aviso(cerrada ? "↺ Etapa reabierta" : "✅ Etapa completada");
+    const todas = seccionesDe(p.id);
+    if (!cerrada && todas.length && todas.every(etapaCerrada) && p.estado !== "terminado" &&
+        confirm(`Todas las etapas de «${p.nombre}» están completadas.\n\n¿Marcar el proyecto como Terminado?`)) {
+      const r = await sb.from("proyectos").update({ estado: "terminado" }).eq("id", p.id);
+      if (r.error) aviso(errorTexto(r.error), true); else aviso("🏁 Proyecto terminado");
+    }
+    await recargar(); hojaEtapa(sid);
+  });
+  $("#et-datos")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const f = e.target;
+    const d = { nombre: f.nombre.value.trim(), fecha_inicio: f.fecha_inicio.value || null, fecha_fin: f.fecha_fin.value || null, descripcion: f.descripcion.value.trim() };
+    if (d.fecha_inicio && d.fecha_fin && d.fecha_inicio > d.fecha_fin) { f.fecha_fin.classList.add("campo-error"); return aviso("La etapa termina antes de empezar. Revisa el año de las fechas.", true); }
+    const { error } = await sb.from("secciones").update(d).eq("id", sid);
+    if (error) return aviso(errorTexto(error), true);
+    Object.assign(s, d); aviso("Etapa actualizada"); render(); hojaEtapa(sid, "datos");
+  });
+}
+
 function hojaEquipo(pid) {
   const p = proyecto(pid); if (!p) return;
   abrirModal(cabezaModal(`👥 Equipo`, p.nombre) + `
