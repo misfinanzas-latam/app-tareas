@@ -1270,3 +1270,18 @@ body.con-reporte { overflow: hidden; }
   display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .posible-acciones { display: flex; flex-wrap: wrap; gap: .4rem; margin-top: .2rem; }
 .pasos-fc { margin: 0 0 .9rem; padding-left: 1.2rem; display: flex; flex-direction: column; gap: .35rem; font-size: .92rem; line-height: 1.4; }
+
+/* ===== v3.24 · Repeticiones a la medida y formularios más claros ===== */
+.prop { grid-template-columns: 104px minmax(0, 1fr); }
+@media (max-width: 420px) { .prop { grid-template-columns: 1fr; } }
+.rep-detalle { margin-top: .55rem; padding: .7rem .8rem; border-radius: 14px; background: var(--superficie-2); display: flex; flex-direction: column; gap: .55rem; }
+.rep-fila { display: flex; align-items: center; flex-wrap: wrap; gap: .45rem; font-size: .9rem; }
+.rep-l { min-width: 4.6rem; font-weight: 600; color: var(--texto-2); font-size: .85rem; }
+.rep-fila .ayuda { flex-basis: 100%; margin: -.2rem 0 0 calc(4.6rem + .45rem); }
+@media (max-width: 420px) { .rep-fila .ayuda { margin-left: 0; } }
+.num-chico { width: 4.6rem !important; text-align: center; padding: .45rem .4rem !important; }
+.rep-fin { margin: 0 !important; }
+.rep-detalle .opcion-seg span { background: var(--superficie); border-color: var(--borde); }
+.rep-resumen { margin: .1rem 0 0; font-size: .88rem; line-height: 1.45; color: var(--texto); }
+.rep-resumen small { color: var(--texto-2); }
+#r-mas small { font-weight: 500; color: var(--texto-2); }
