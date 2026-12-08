@@ -81,6 +81,16 @@ Los cambios se ven al instante en todos los dispositivos (tiempo real).
 - Al escribir rápido también entiende «cada 2 días», «cada 3 meses» y «de lunes a viernes».
 - Formularios con textos más claros (Fecha límite, Responsables, Dura 2 h, Empieza el…). Pieza: `migracion-v3-13.sql`.
 
+## Novedades v3.25 · Ventanas con submenús
+- **Nueva tarea / Tarea**: arriba quedan Fecha límite, Responsables y Prioridad. Lo demás va en submenús que se despliegan al tocarlos y muestran lo elegido aunque estén cerrados: 📁 Proyecto (proyecto y etapa) · 🕒 Hora y duración · 🔁 Repetición · ⏰ Recordatorios · 🏷️ Etiquetas · 👁 Mostrar desde. En una tarea existente también: ☑ Subtareas · 💬 Comentarios · 🕘 Historial.
+- **🔁 Repetición** tiene tres campos fijos, siempre a la vista: **Comienza** (la primera vez; es la misma fecha límite) · **Cada cuánto** (número + días, días hábiles, semanas, meses o años) · **Termina** (en blanco = sin fecha de finalización; con fecha, la serie termina ese día). Un resumen dice cuántas veces caen y cuál es la última.
+- «Después de N veces» desaparece: las tareas que lo tenían muestran la fecha de su última vez en **Termina**.
+- Las demás ventanas también van por submenús en lugar de pestañas: Mi perfil, Usuario, Nuevo usuario, Proyecto, Etapa, Plan de mantenimiento (ahora con «Cada [n] [unidad]» por actividad y fecha de fin opcional), Filtro y Conectar Freedcamp.
+- **Adjuntos y comentarios arreglados**: al abrir una tarea o etapa desde la pantalla del proyecto había dos cajas de comentarios con el mismo nombre interno; la de la ventana recargaba la página (`?texto=…&archivo=…`) y la del proyecto subía doble o se quedaba en «Subiendo…». Ahora cada caja trabaja con lo suyo, la caja del proyecto no se borra al redibujar la pantalla, el botón muestra el **% de subida** y hay tiempo límite con mensaje claro si se cae la señal. BMP y PNG se suben como PNG nítido (planos); fotos como JPG liviano.
+- **Más rápido**: la ventana de la tarea se cierra apenas se guarda; personas, etiquetas y recordatorios terminan por detrás. Las recargas ya no se amontonan y las fotos de los comentarios no se vuelven a descargar cada vez.
+- El buscador «dormido» ya no deja ver encimado el texto de abajo.
+- Solo cambia la app (no hay migración).
+
 ---
 
 ## Paso 1 — Preparar la base de datos (Supabase)
