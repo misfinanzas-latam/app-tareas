@@ -865,3 +865,48 @@ details.mas-opciones .seccion-modal { margin-top: .8rem; }
 input[type=radio] { width: auto; }
 .opcion-seg, .opcion-card, .color-op, .interruptor { position: relative; }
 .opcion-seg input, .opcion-card input, .color-op input[type=radio], .interruptor input { width: 1px !important; height: 1px; padding: 0; margin: 0; left: 0; top: 0; clip-path: inset(50%); }
+
+/* ---------- v3.11 · Barra inferior de cristal (estilo iPhone) ---------- */
+@media (max-width: 860px) {
+  .barra-inferior {
+    position: fixed; isolation: isolate; padding: 6px; gap: 0;
+    background: linear-gradient(180deg, rgb(255 255 255 / .22), rgb(255 255 255 / .08));
+    backdrop-filter: blur(24px) saturate(190%) brightness(1.06); -webkit-backdrop-filter: blur(24px) saturate(190%) brightness(1.06);
+    border: 1px solid rgb(255 255 255 / .55);
+    box-shadow: 0 10px 34px rgb(0 0 0 / .16), 0 1px 2px rgb(0 0 0 / .06), inset 0 1px 1px rgb(255 255 255 / .75), inset 0 -1px 1px rgb(255 255 255 / .18);
+  }
+  /* Reflejo superior del cristal */
+  .barra-inferior::before { content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; z-index: -1;
+    background: radial-gradient(120% 90% at 50% -30%, rgb(255 255 255 / .45), transparent 60%); }
+  .barra-inferior a, .barra-inferior a.activo { position: relative; z-index: 1; background: none !important; border: none !important; box-shadow: none !important;
+    color: color-mix(in srgb, var(--texto) 55%, transparent); transition: color .3s, transform .2s; }
+  .barra-inferior a.activo { color: color-mix(in srgb, var(--acento) 85%, #000); }
+  .barra-inferior a:active { transform: scale(.9); }
+  .barra-inferior a.activo svg { transform: scale(1.08); }
+  .barra-inferior svg { transition: transform .35s cubic-bezier(.34, 1.56, .64, 1); }
+  /* Lente que se desliza entre pestañas con rebote suave */
+  .bi-indicador { position: absolute; top: 6px; bottom: 6px; left: 0; border-radius: 999px; z-index: 0; pointer-events: none; opacity: 0;
+    background: linear-gradient(180deg, rgb(255 255 255 / .75), rgb(255 255 255 / .35));
+    border: 1px solid rgb(255 255 255 / .9);
+    box-shadow: 0 4px 14px rgb(0 0 0 / .12), inset 0 1px 1px #fff, inset 0 -2px 6px rgb(255 255 255 / .35);
+    backdrop-filter: blur(6px) saturate(160%); -webkit-backdrop-filter: blur(6px) saturate(160%);
+    transition: transform .5s cubic-bezier(.34, 1.45, .55, 1), width .5s cubic-bezier(.34, 1.45, .55, 1), opacity .2s; }
+  /* Modo oscuro: cristal ahumado */
+  :root[data-modo="oscuro"] .barra-inferior { background: linear-gradient(180deg, rgb(40 40 46 / .42), rgb(20 20 24 / .30)); border-color: rgb(255 255 255 / .16);
+    box-shadow: 0 10px 34px rgb(0 0 0 / .45), inset 0 1px 1px rgb(255 255 255 / .18); }
+  :root[data-modo="oscuro"] .barra-inferior::before { background: radial-gradient(120% 90% at 50% -30%, rgb(255 255 255 / .14), transparent 60%); }
+  :root[data-modo="oscuro"] .bi-indicador { background: linear-gradient(180deg, rgb(255 255 255 / .22), rgb(255 255 255 / .08)); border-color: rgb(255 255 255 / .28);
+    box-shadow: 0 4px 14px rgb(0 0 0 / .35), inset 0 1px 1px rgb(255 255 255 / .35); }
+  :root[data-modo="oscuro"] .barra-inferior a.activo { color: var(--acento-o, #fff); }
+}
+@media (max-width: 860px) and (prefers-color-scheme: dark) {
+  :root[data-modo="auto"] .barra-inferior { background: linear-gradient(180deg, rgb(40 40 46 / .42), rgb(20 20 24 / .30)); border-color: rgb(255 255 255 / .16); }
+  :root[data-modo="auto"] .bi-indicador { background: linear-gradient(180deg, rgb(255 255 255 / .22), rgb(255 255 255 / .08)); border-color: rgb(255 255 255 / .28); }
+  :root[data-modo="auto"] .barra-inferior a.activo { color: var(--acento-o, #fff); }
+}
+@media (prefers-reduced-motion: reduce) { .bi-indicador, .barra-inferior svg { transition: none; } }
+@media (max-width: 860px) {
+  .barra-inferior { background: linear-gradient(180deg, rgb(255 255 255 / .16), rgb(255 255 255 / .04));
+    backdrop-filter: blur(10px) saturate(150%); -webkit-backdrop-filter: blur(10px) saturate(150%); }
+  :root[data-modo="oscuro"] .barra-inferior { background: linear-gradient(180deg, rgb(40 40 46 / .30), rgb(20 20 24 / .18)); }
+}

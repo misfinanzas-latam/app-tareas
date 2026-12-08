@@ -295,7 +295,19 @@ function leerRuta() {
 }
 window.addEventListener("hashchange", () => E.iniciado && leerRuta());
 
-$("#barra-inferior").onclick = (e) => { const a = e.target.closest("a[data-tab]"); if (a) { if (location.hash === "#" + a.dataset.tab) render(); else location.hash = a.dataset.tab; window.scrollTo({ top: 0, behavior: "smooth" }); } };
+// Indicador de cristal que se desliza a la pestaña activa (estilo iPhone)
+function moverIndicador() {
+  const nav = $("#barra-inferior"); if (!nav) return;
+  let ind = nav.querySelector(".bi-indicador");
+  if (!ind) { ind = document.createElement("span"); ind.className = "bi-indicador"; nav.prepend(ind); }
+  const a = nav.querySelector("a.activo");
+  if (!a || !nav.offsetWidth) { ind.style.opacity = "0"; return; }
+  ind.style.opacity = "1";
+  ind.style.width = a.offsetWidth + "px";
+  ind.style.transform = `translateX(${a.offsetLeft}px)`;
+}
+addEventListener("resize", moverIndicador);
+$("#barra-inferior").onclick = (e) => { const a = e.target.closest("a[data-tab]"); if (a) { $$("#barra-inferior a").forEach((x) => x.classList.toggle("activo", x === a)); moverIndicador(); if (location.hash === "#" + a.dataset.tab) render(); else location.hash = a.dataset.tab; window.scrollTo({ top: 0, behavior: "smooth" }); } };
 $("#nav-principal").onclick = (e) => { const a = e.target.closest("a[data-vista]"); if (a) { location.hash = a.dataset.vista; cerrarMenu(); } };
 $("#nav-proyectos").onclick = (e) => { const a = e.target.closest("a[data-proyecto]"); if (a) { location.hash = "p/" + a.dataset.proyecto; cerrarMenu(); } };
 $("#nav-filtros").onclick = (e) => { const a = e.target.closest("a[data-filtro]"); if (a) { location.hash = "f/" + a.dataset.filtro; cerrarMenu(); } };
@@ -338,6 +350,7 @@ function render() {
   $$("#nav-principal a").forEach((a) => a.classList.toggle("activo", a.dataset.vista === E.vista));
   const tabActiva = E.vista === "proyecto" ? "proyectos" : E.vista;
   $$("#barra-inferior a").forEach((a) => a.classList.toggle("activo", a.dataset.tab === tabActiva));
+  moverIndicador();
   const base = mias(), h = hoy();
   $("#c-hoy").textContent = base.filter((t) => !hecha(t) && yaInicio(t) && t.fecha_limite && t.fecha_limite <= h).length || "";
   $("#bi-hoy").textContent = $("#c-hoy").textContent;
@@ -2359,7 +2372,7 @@ function modalNuevaClave() {
 if ("serviceWorker" in navigator) {
   navigator.serviceWorker.register("sw.js", { updateViaCache: "none" }).then((r) => r.update()).catch(() => {});
   // Busca versión nueva al volver a la app y cada 10 min; si la hay, recarga sola
-  const VERSION_APP = "3.11";
+  const VERSION_APP = "3.12";
   const revisarVersion = async () => {
     try {
       const html = await (await fetch("index.html?nc=" + Date.now(), { cache: "no-store" })).text();
