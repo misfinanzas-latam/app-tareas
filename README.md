@@ -91,6 +91,14 @@ Los cambios se ven al instante en todos los dispositivos (tiempo real).
 - El buscador «dormido» ya no deja ver encimado el texto de abajo.
 - Solo cambia la app (no hay migración).
 
+## Novedades v3.26 · Colores por estado, días hábiles, feriados y seguimiento
+- **Color completo de la tarea según cómo va**: 🔵 en proceso, 🔴 atrasada (con «Atrasada N días»), 🟢 terminada. Aplica en listas, tarjetas del tablero, actividades de las etapas y calendario.
+- **💬 y 📎** con su número en cada tarea que tenga comentarios o archivos/fotos.
+- **🔁 Repetición → «Días que cuentan»** (L M M J V S D, con atajos «Lun a vie» y «Lun a sáb») y **«Saltar feriados del equipo»**. En días, solo cuentan los días marcados (cada 2 días de lunes a viernes: viernes → martes). En semanas, meses y años, si cae en un día sin marcar o en feriado pasa al siguiente día marcado, sin correr las siguientes. El plan de mantenimiento también los tiene.
+- **📅 Feriados y días no laborables** (Equipo): lista, agregar un día y botón para cargar los asuetos de El Salvador del año (Código de Trabajo, art. 190; Semana Santa calculada; 3 y 5 de agosto opcionales para San Salvador).
+- **👁 Seguimiento** (solo admin, en el menú): quién está 🟢 en línea ahora, última conexión, dispositivo, versión y avisos; y **lectura de tareas**: quién abrió cada tarea asignada y si ya vio el último cambio. En la ventana de la tarea, el admin o quien la creó ve «👁 Lectura: Daniel ✓✓ 8 dic 15:20 · Esteban sin leer».
+- Pieza de base de datos: `migracion-v3-14.sql` (columnas `repetir_dias`, `repetir_feriados`, `repetir_base`, `cambiado`; tablas `feriados` y `lecturas`; vista `conteo_comentarios`; funciones `siguiente_repeticion`, `marcar_leida`).
+
 ---
 
 ## Paso 1 — Preparar la base de datos (Supabase)
