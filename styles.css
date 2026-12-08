@@ -1235,3 +1235,14 @@ body.con-reporte { overflow: hidden; }
 .acciones-proy { display: flex; gap: .45rem; flex-wrap: wrap; margin-top: .8rem; }
 @media (max-width: 420px) { .barra h2 .subt { display: none; } }
 .r-barra .btn { white-space: nowrap; padding: .45rem .8rem; font-size: .88rem; }
+
+/* ===== v3.22 · Avisos al instante y actualización sencilla ===== */
+.ok-t { color: #15803d; }
+.persona .estado-app { display: block; margin-top: .15rem; }
+.aviso-equipo { margin: 0 0 .7rem; padding: .65rem .85rem; border-radius: 14px; font-size: .9rem; line-height: 1.4;
+  background: color-mix(in srgb, var(--rojo) 9%, var(--superficie)); border: 1px solid color-mix(in srgb, var(--rojo) 30%, transparent); }
+.btn-actualizar { width: 100%; justify-content: center; gap: .4rem; }
+.btn-actualizar small { color: var(--texto-2); font-weight: 500; }
+.actividad-link { display: flex; align-items: center; }  /* era «inline» y quedaba encimado */
+/* El botón ＋ ya no tapa el texto de ayuda del final de la lista */
+@media (max-width: 860px) { .tip-deslizar { padding-inline: 0 74px; text-align: left; } }
