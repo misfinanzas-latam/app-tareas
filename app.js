@@ -2783,7 +2783,7 @@ function modalNuevaClave() {
 if ("serviceWorker" in navigator) {
   navigator.serviceWorker.register("sw.js", { updateViaCache: "none" }).then((r) => r.update()).catch(() => {});
   // Busca versión nueva al volver a la app y cada 10 min; si la hay, recarga sola
-  const VERSION_APP = "3.19";
+  const VERSION_APP = "3.20";
   const revisarVersion = async () => {
     try {
       const html = await (await fetch("index.html?nc=" + Date.now(), { cache: "no-store" })).text();

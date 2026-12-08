@@ -18,7 +18,7 @@
     try { const a = JSON.parse(localStorage.getItem("apariencia") || "{}");
       for (const k of ["tema", "modo", "fondo"]) if (a[k]) document.documentElement.dataset[k] = a[k]; } catch (e) {}
   </script>
-  <link rel="stylesheet" href="styles.css?v=3.19" />
+  <link rel="stylesheet" href="styles.css?v=3.20" />
 </head>
 <body>
   <div class="fondo-deco"><i></i><i></i><i></i></div>
@@ -113,7 +113,7 @@
       <form id="rapida" class="rapida buscador-global" autocomplete="off" role="search">
         <div class="rapida-fila">
           <svg class="lupa" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
-          <input id="rapida-texto" type="search" enterkeyhint="search" placeholder="Buscar en todo…" aria-label="Buscar en toda la app" />
+          <input id="rapida-texto" type="text" inputmode="search" enterkeyhint="search" autocomplete="off" autocorrect="off" spellcheck="false" placeholder="Buscar en todo…" aria-label="Buscar en toda la app" />
           <button type="button" class="btn-icono limpiar oculto" id="rapida-limpiar" aria-label="Limpiar búsqueda">✕</button>
           <button type="button" class="btn-icono mic" id="rapida-mic" aria-label="Dictar una tarea por voz" title="Dictar"><svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
         </div>
@@ -138,6 +138,6 @@
   <dialog id="modal"><div id="modal-cuerpo"></div></dialog>
   <div id="aviso" class="aviso"></div>
 
-  <script type="module" src="app.js?v=3.19"></script>
+  <script type="module" src="app.js?v=3.20"></script>
 </body>
 </html>
