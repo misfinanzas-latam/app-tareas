@@ -250,6 +250,18 @@ async function entrar(sesion) {
   suscribirCambios();
   revisarAvisos();
   vaciarCola();
+  enviarBorradosPend();
+  registrarUso();
+}
+// La app anota qué versión y qué dispositivo usa cada persona (el admin lo ve en Equipo)
+const dispositivoCorto = () => { const u = navigator.userAgent;
+  return (/iPhone/.test(u) ? "iPhone" : /iPad/.test(u) ? "iPad" : /Android/.test(u) ? "Android" : /Windows/.test(u) ? "PC" : /Mac/.test(u) ? "Mac" : "Otro")
+    + (matchMedia("(display-mode: standalone)").matches || navigator.standalone === true ? " · app instalada" : " · navegador"); };
+let usoRegistrado = 0;
+async function registrarUso() {
+  if (!E.yo || Date.now() - usoRegistrado < 30 * 60000) return;
+  usoRegistrado = Date.now();
+  try { await sb.rpc("registrar_uso", { version_: VERSION_APP, dispositivo_: dispositivoCorto() }); } catch { /* base sin v3.11 */ }
 }
 
 // =====================================================================
@@ -284,7 +296,8 @@ async function cargarTodo() {
   leerCola().forEach((op) => { if (op.tabla !== "tareas") return;
     if (op.tipo === "update") op.ids.forEach((id) => { const t = E.tareas.find((x) => x.id === id); if (t) Object.assign(t, op.datos); });
     else if (!E.tareas.some((x) => x.id === op.datos.id)) E.tareas.push({ ...op.datos, estado: "pendiente", creado: new Date().toISOString() }); });
-  if (borrando.size) E.tareas = E.tareas.filter((t) => !borrando.has(t.id));
+  const pendBorrar = new Set(leerBorrados());
+  if (borrando.size || pendBorrar.size) E.tareas = E.tareas.filter((t) => !borrando.has(t.id) && !pendBorrar.has(t.id));
   if (!err) { guardarCacheDatos(); if (E.offline && !leerCola().length) marcarOffline(false); }
   E.yo = perfil(E.yo.id) || E.yo;
   document.body.classList.toggle("es-admin", esAdmin());
@@ -327,7 +340,7 @@ function marcarOffline(v) {
   b.classList.toggle("oculto", !v);
   b.innerHTML = `📴 <strong>Sin conexión</strong> · ${n ? `${n} ${n === 1 ? "cambio" : "cambios"} por enviar` : "mostrando datos guardados"}`;
 }
-addEventListener("online", () => { vaciarCola(); recargar(); });
+addEventListener("online", () => { vaciarCola(); enviarBorradosPend(); recargar(); });
 addEventListener("offline", () => marcarOffline(true));
 
 let recargaPendiente;
@@ -341,7 +354,7 @@ function suscribirCambios() {
     if (!hiloActual || !c) return;
     if (hiloActual.tarea_id ? c.tarea_id === hiloActual.tarea_id : c.proyecto_id === hiloActual.proyecto_id || !c.tarea_id) cargarHilo(hiloActual);
   }).subscribe();
-  document.addEventListener("visibilitychange", () => { if (!document.hidden) { programar(); revisarAvisos(); } });
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) { programar(); revisarAvisos(); registrarUso(); } });
 }
 
 // Tareas "mías" según el filtro de persona
@@ -560,6 +573,16 @@ async function abrirReporte(pid) {
   $("#r-coms").innerHTML = textos.length ? `<table><tr><th>Fecha</th><th>Quién</th><th>Dónde</th><th>Comentario</th></tr>${textos.map((c) => `<tr><td>${fechaCorta(isoLocal(new Date(c.creado)))}</td><td>${esc(perfil(c.autor_id)?.nombre || "—")}</td><td>${esc(donde(c) || "")}</td><td>${esc(c.texto)}</td></tr>`).join("")}</table>` : `<p class="r-vacio">Sin comentarios esta semana.</p>`;
 }
 
+// Fecha a más de un año (p. ej. 2029 por un error al escribir el año): hay que confirmarla con un segundo toque
+function confirmarFechaLejana(form, ...fechas) {
+  const lejos = (f) => f && Math.abs(new Date(f + "T12:00") - new Date(hoy() + "T12:00")) > 366 * 864e5;
+  const f = fechas.find(lejos);
+  if (!f || form.dataset.okFecha === f) return true;
+  form.dataset.okFecha = f;
+  aviso(`⚠️ La fecha ${f.split("-").reverse().join("/")} es del año ${f.slice(0, 4)}. Si está bien, presiona otra vez para guardar.`, true);
+  return false;
+}
+
 // ---------- Crear tarea en 1 paso: título, fecha y persona. Lo demás, en «Más detalles» ----------
 function modalRapida() {
   if (esInvitado()) return;
@@ -597,6 +620,7 @@ function modalRapida() {
   f.addEventListener("submit", async (e) => {
     e.preventDefault();
     const titulo = f.titulo.value.trim(); if (!titulo) return;
+    if (!confirmarFechaLejana(f, st.fecha)) return;
     const btn = f.querySelector(".primario"); btn.disabled = true;
     const datos = { titulo, fecha_limite: st.fecha || null, proyecto_id: f.proyecto_id.value || null, prioridad: 4, creado_por: E.yo.id, asignado_a: st.personas[0] || null };
     try {
@@ -706,26 +730,56 @@ async function archivarConDeshacer(id, archivar = true) {
   a.querySelector(".deshacer").onclick = () => { a.className = "aviso"; archivarConDeshacer(id, false); };
   clearTimeout(aviso.t); aviso.t = setTimeout(() => (a.className = "aviso"), 5000);
 }
+// Borrados que esperan el «Deshacer»: quedan anotados en el teléfono hasta llegar al servidor,
+// así no se pierden si la app se cierra o se queda sin señal antes de los 5 segundos
+const leerBorrados = () => { try { return JSON.parse(localStorage.getItem("borrados-pend") || "[]"); } catch { return []; } };
+const guardarBorrados = (l) => { try { localStorage.setItem("borrados-pend", JSON.stringify([...new Set(l)])); } catch {} };
+async function borrarEnServidor(id) {
+  const { data: archivos } = await sb.from("comentarios").select("foto_path").eq("tarea_id", id).not("foto_path", "is", null);
+  if (archivos?.length) await sb.storage.from("fotos").remove(archivos.map((x) => x.foto_path));
+  const { error } = await sb.from("tareas").delete().eq("id", id);
+  if (error) throw error;
+  guardarBorrados(leerBorrados().filter((x) => x !== id));
+}
+// Al salir de la app (o al abrirla, si quedó algo pendiente) se envían de una vez
+async function enviarBorradosPend() {
+  if (!navigator.onLine || !E.yo) return;
+  for (const id of leerBorrados()) {
+    try { await borrarEnServidor(id); }
+    catch (err) { if (!esErrorRed(err)) guardarBorrados(leerBorrados().filter((x) => x !== id)); }
+  }
+}
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden || !leerBorrados().length) return;
+  $("#aviso").className = "aviso";  // ya no se puede deshacer: se envía ahora
+  enviarBorradosPend();
+});
+addEventListener("pagehide", () => { enviarBorradosPend(); });
 // Eliminar con «Deshacer» durante 5 segundos
 async function eliminarConDeshacer(id) {
   const t = tarea(id); if (!t) return;
   const quitadas = E.tareas.filter((x) => x.id === id || x.parent_id === id);
   quitadas.forEach((x) => borrando.add(x.id));
+  guardarBorrados([...leerBorrados(), id]);
   E.tareas = E.tareas.filter((x) => !quitadas.includes(x)); render();
   let deshecho = false;
   const a = $("#aviso");
   a.innerHTML = `🗑 Tarea eliminada <button class="deshacer">Deshacer</button>`;
   a.className = "aviso visible con-accion";
-  a.querySelector(".deshacer").onclick = () => { deshecho = true; quitadas.forEach((x) => borrando.delete(x.id)); E.tareas.push(...quitadas); render(); a.className = "aviso"; aviso("Tarea recuperada"); };
+  a.querySelector(".deshacer").onclick = () => {
+    if (!leerBorrados().includes(id)) { a.className = "aviso"; return aviso("Ya se había eliminado", true); }
+    deshecho = true; guardarBorrados(leerBorrados().filter((x) => x !== id));
+    quitadas.forEach((x) => borrando.delete(x.id)); E.tareas.push(...quitadas); render(); a.className = "aviso"; aviso("Tarea recuperada");
+  };
   clearTimeout(aviso.t); aviso.t = setTimeout(() => (a.className = "aviso"), 5000);
   setTimeout(async () => {
-    if (deshecho) return;
-    try {
-      const { data: archivos } = await sb.from("comentarios").select("foto_path").eq("tarea_id", id).not("foto_path", "is", null);
-      if (archivos?.length) await sb.storage.from("fotos").remove(archivos.map((x) => x.foto_path));
-      const { error } = await sb.from("tareas").delete().eq("id", id);
-      if (error) throw error;
-    } catch (err) { E.tareas.push(...quitadas); render(); aviso("No se pudo eliminar: " + errorTexto(err), true); }
+    if (deshecho || !leerBorrados().includes(id)) return;  // se deshizo, o ya se envió al salir de la app
+    try { await borrarEnServidor(id); }
+    catch (err) {
+      if (esErrorRed(err)) return aviso("📴 Sin señal: la tarea se eliminará al volver la conexión");
+      guardarBorrados(leerBorrados().filter((x) => x !== id));
+      E.tareas.push(...quitadas); render(); aviso("No se pudo eliminar: " + errorTexto(err), true);
+    }
     finally { setTimeout(() => quitadas.forEach((x) => borrando.delete(x.id)), 3000); }
   }, 5200);
 }
@@ -1595,6 +1649,22 @@ async function vistaEquipo() {
   $("#nuevo-usuario")?.addEventListener("click", () => modalUsuario());
   const h = hoy();
   let cuentas = {};
+  const est = E.estadoEquipo || {};
+  // Avisos activos y versión de la app de cada persona (el admin ve a todos; cada uno, lo suyo)
+  const lineaEstado = (p) => {
+    const x = est[p.id]; if (!x) return "";
+    const vieja = x.version && x.version.localeCompare(VERSION_APP, undefined, { numeric: true }) < 0;
+    return `<small class="estado-app">${x.avisos ? `<span class="ok-t">🔔 Avisos activos${x.avisos > 1 ? ` en ${x.avisos} dispositivos` : ""}</span>` : `<span class="rojo-t">🔕 Sin avisos</span>`}
+      · ${x.version ? `<span class="${vieja ? "rojo-t" : ""}">📱 v${esc(x.version)}${vieja ? " (desactualizada)" : ""}</span>${x.dispositivo ? ` · ${esc(x.dispositivo)}` : ""} · ${fechaHora(x.visto)}`
+        : `<span class="suave">no ha abierto la versión nueva</span>`}</small>`;
+  };
+  const pintarResumen = () => {
+    const r = $("#resumen-equipo"); if (!r || !adm) return;
+    const sin = E.perfiles.filter((p) => est[p.id] && !est[p.id].avisos && p.rol !== "invitado");
+    const viejos = E.perfiles.filter((p) => est[p.id] && (!est[p.id].version || est[p.id].version.localeCompare(VERSION_APP, undefined, { numeric: true }) < 0));
+    r.innerHTML = (sin.length ? `<p class="aviso-equipo">🔕 <strong>Sin avisos:</strong> ${esc(sin.map((p) => p.nombre.split(" ")[0]).join(", "))}. Pídeles abrir la app en su teléfono y tocar <b>Activar</b> en el aviso de arriba; en iPhone, primero instalarla («Agregar a pantalla de inicio»).</p>` : "")
+      + (viejos.length ? `<p class="aviso-equipo">📱 <strong>Sin la versión ${VERSION_APP}:</strong> ${esc(viejos.map((p) => p.nombre.split(" ")[0]).join(", "))}. Se actualiza sola al abrir la app; si no, menú ☰ → <b>🔄 Actualizar app</b>.</p>` : "");
+  };
   const pintar = () => {
     const filas = E.perfiles.map((p) => {
       const suyas = E.tareas.filter((t) => t.asignado_a === p.id && !hecha(t));
@@ -1606,16 +1676,23 @@ async function vistaEquipo() {
       return `<div class="persona ${adm ? "tocable" : ""}" ${adm ? `data-gestionar="${p.id}"` : ""}>${avatar(p)}
         <div class="info"><strong>${esc(p.nombre)}</strong>${p.id === E.yo.id ? " (tú)" : ""} <span class="rol-chip rol-${p.rol}">${ROLES[p.rol]}</span>
           ${adm ? `<small>${esc(p.email)} ${estado}</small>` : ""}
-          <small>${adm ? `<a data-ver="${p.id}">${suyas.length} pendientes</a>` : `${suyas.length} pendientes`}${venc ? ` · <span class="rojo-t">${venc} vencidas</span>` : ""}${proys.length ? ` · 🏗️ ${esc(proys.join(", "))}` : ""}</small></div>
+          <small>${adm ? `<a data-ver="${p.id}">${suyas.length} pendientes</a>` : `${suyas.length} pendientes`}${venc ? ` · <span class="rojo-t">${venc} vencidas</span>` : ""}${proys.length ? ` · 🏗️ ${esc(proys.join(", "))}` : ""}</small>
+          ${lineaEstado(p)}</div>
         ${adm ? `<span class="flecha">›</span>` : ""}</div>`;
     }).join("");
     $("#lista-equipo").innerHTML = filas;
   };
   contenido(`<a class="btn actividad-link" href="#actividad">🕑 Ver actividad reciente del equipo ›</a>
+    <div id="resumen-equipo"></div>
     ${adm ? `<p class="ayuda">Toca a una persona para cambiar su rol, sus proyectos, su foto o su contraseña.</p>` : ""}
     <section class="grupo" id="lista-equipo"></section>
     ${adm ? `<details class="grupo"><summary><strong>💾 Respaldos automáticos</strong> <span class="subt">uno por día, se guardan 30</span></summary><div id="lista-respaldos"><div class="spinner chico"></div></div></details>` : ""}`);
-  pintar();
+  pintar(); pintarResumen();
+  sb.rpc("estado_equipo").then(({ data, error }) => {
+    if (error || !data) return;  // base sin v3.11
+    data.forEach((x) => (est[x.usuario_id] = x)); E.estadoEquipo = est;
+    if (E.vista === "equipo" && $("#lista-equipo")) { pintar(); pintarResumen(); }
+  });
   if (!adm) return;
   llamarUsuarios("listar").then((r) => { r.usuarios.forEach((u) => (cuentas[u.id] = u)); if (E.vista === "equipo" && $("#lista-equipo")) pintar(); E.cuentas = cuentas; })
     .catch((e) => aviso("No se pudo leer el estado de las cuentas: " + errorTexto(e), true));
@@ -2028,7 +2105,8 @@ async function alternarCompleta(id) {
   try { res = await escribir({ tabla: "tareas", tipo: "update", ids: [id], datos: { estado: t.estado } }); }
   catch (error) { t.estado = antes; render(); return aviso(errorTexto(error), true); }
   aviso((hecha(t) ? (t.repetir !== "no" && !res.enCola ? "✓ Completada · se programó la siguiente 🔁" : "✓ Tarea completada") : "Tarea reabierta") + (res.enCola ? " · se enviará al volver la señal" : ""));
-  if (t.repetir !== "no" && !res.enCola) recargar();
+  // Al reabrir, la base quita la repetición que se había programado: se recarga para verlo
+  if (!res.enCola && (t.repetir !== "no" || !hecha(t))) recargar();
 }
 
 // =====================================================================
@@ -2052,7 +2130,7 @@ function bannerAvisos(estado) {
   const b = $("#banner-avisos"); if (!b) return;
   const ios = /iPhone|iPad/.test(navigator.userAgent);
   const textos = {
-    pedir: ["🔔 Activa las notificaciones", "Te avisamos cuando te asignen una tarea, cuando terminen una tarea o etapa y cuando comenten.", "Activar"],
+    pedir: ["🔔 Activa las notificaciones", "Te avisamos al instante cuando te asignen una tarea, cuando cambien algo de tus tareas (fecha, hora, etapa…), cuando las terminen y cuando comenten.", "Activar"],
     bloqueado: ["🔕 Notificaciones bloqueadas", ios ? "Actívalas en Ajustes del iPhone → Notificaciones → Tareas." : "Actívalas desde el candado 🔒 junto a la dirección del navegador → Notificaciones → Permitir.", ""],
     instalar: ["📲 Instala la app para recibir avisos", "En iPhone: botón Compartir → «Agregar a pantalla de inicio» y abre Tareas desde ese ícono.", ""],
     ios_viejo: ["🔕 Tu iPhone no permite avisos todavía", `Tienes iOS ${versionIOS().join(".")}. Los avisos de apps web necesitan iOS 16.4 o más nuevo: Ajustes → General → Actualización de software.`, ""],
@@ -2391,6 +2469,7 @@ function modalTarea(t = null, valores = {}) {
     if (!datos.titulo) return;
     if (datos.repetir !== "no" && !datos.fecha_limite) return aviso("Para repetir una tarea ponle una fecha límite.", true);
     if (datos.fecha_inicio && datos.fecha_limite && datos.fecha_inicio > datos.fecha_limite) return aviso("La fecha de inicio no puede ser posterior a la fecha límite.", true);
+    if (!confirmarFechaLejana(f, datos.fecha_limite, datos.fecha_inicio)) return;
     btn.disabled = true;
     const r = nueva ? await sb.from("tareas").insert({ ...datos, creado_por: E.yo.id }).select().single() : await sb.from("tareas").update(datos).eq("id", t.id).select().single();
     if (r.error) { btn.disabled = false; return aviso(errorTexto(r.error), true); }
@@ -3014,22 +3093,47 @@ function modalNuevaClave() {
 // =====================================================================
 //  ARRANQUE
 // =====================================================================
+const VERSION_APP = "3.22";
+// Versión nueva instalada: se borran los datos guardados de la anterior.
+// La sesión, el tema y los cambios sin enviar se conservan (nadie tiene que volver a entrar).
+try {
+  if (localStorage.getItem("version-app") !== VERSION_APP) { localStorage.removeItem("cache-datos"); localStorage.setItem("version-app", VERSION_APP); }
+} catch { /* sin almacenamiento */ }
+// Actualizar la app: borra archivos y datos guardados en el teléfono (no la sesión, los avisos
+// ni los cambios sin enviar) y abre la última versión desde internet.
+let actualizando = false;
+async function actualizarApp(version) {
+  if (!navigator.onLine) return aviso("Necesitas internet para actualizar la app.", true);
+  actualizando = true;
+  aviso("🔄 Actualizando la app…");
+  try { await enviarBorradosPend(); await vaciarCola(); } catch { /* se reintenta al abrir */ }
+  try { localStorage.removeItem("cache-datos"); localStorage.removeItem("version-app"); } catch {}
+  try { if ("caches" in window) for (const k of await caches.keys()) await caches.delete(k); } catch {}
+  try { const reg = await navigator.serviceWorker?.getRegistration(); await reg?.update(); } catch {}
+  location.replace(location.pathname + "?v=" + encodeURIComponent(version || Date.now()) + location.hash);
+}
+$("#btn-actualizar").onclick = () => actualizarApp();
+$("#version-app").textContent = "v" + VERSION_APP;
 if ("serviceWorker" in navigator) {
   navigator.serviceWorker.register("sw.js", { updateViaCache: "none" }).then((r) => r.update()).catch(() => {});
-  // Busca versión nueva al volver a la app y cada 10 min; si la hay, recarga sola
-  const VERSION_APP = "3.21";
+  // Busca versión nueva al abrir, al volver a la app y cada 10 min; si la hay, se actualiza sola
   const revisarVersion = async () => {
+    if (actualizando) return;
     try {
       const html = await (await fetch("index.html?nc=" + Date.now(), { cache: "no-store" })).text();
       const v = html.match(/app\.js\?v=([\w.]+)/)?.[1];
-      if (v && v.localeCompare(VERSION_APP, undefined, { numeric: true }) > 0) { if (!modal.open) location.reload(); else aviso("Hay una versión nueva: se actualizará al cerrar esta ventana"); }
-    } catch {}
+      if (v && v.localeCompare(VERSION_APP, undefined, { numeric: true }) > 0) {
+        if (modal.open) return aviso("Hay una versión nueva: se actualizará al cerrar esta ventana");
+        actualizarApp(v);
+      }
+    } catch { /* sin conexión */ }
   };
+  setTimeout(revisarVersion, 3000);
   document.addEventListener("visibilitychange", () => { if (!document.hidden) revisarVersion(); });
   setInterval(revisarVersion, 600000);
   modal.addEventListener("close", () => setTimeout(revisarVersion, 300));
   let recargado = false;
-  navigator.serviceWorker.addEventListener("controllerchange", () => { if (!recargado && !modal.open) { recargado = true; location.reload(); } });
+  navigator.serviceWorker.addEventListener("controllerchange", () => { if (!recargado && !modal.open && !actualizando) { recargado = true; location.reload(); } });
 }
 matchMedia("(prefers-color-scheme: dark)").addEventListener?.("change", () => aplicarApariencia());
 iniciar();
