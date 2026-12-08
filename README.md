@@ -59,6 +59,14 @@ Los cambios se ven al instante en todos los dispositivos (tiempo real).
 - `migracion-v3.sql`: ejecutar después de `migracion-v2.sql`.
 - Actualizar el código de la Edge Function con `funcion-enviar-notificaciones.ts` y desactivar **Verify JWT** (el enlace de calendario no lleva sesión; la función se protege con `x-cron-secret` y el token privado).
 - Cron diario: `...functions/v1/<función>?accion=respaldo` con el encabezado `x-cron-secret`.
+- Las migraciones siguientes (v3-1 a v3-11) ya están aplicadas en la base de datos del proyecto; todas se pueden volver a ejecutar sin problema.
+
+## Novedades v3.22
+- **Avisos al instante** (`migracion-v3-11.sql` + función de envío actualizada): cada cambio que afecta a una persona le llega en segundos —asignación, cambio de fecha/hora/nombre/prioridad/etapa/descripción, en progreso, reabrir, archivar, eliminar, quitarla de una tarea o de un proyecto, comentarios y tareas completadas—. Ya no se espera el minuto del cron ni los 2 minutos de agrupación.
+- **Repeticiones sin copias sueltas**: si marcas y desmarcas una tarea repetitiva, la siguiente se quita sola; ya no se duplica.
+- **Equipo** (admin): quién tiene avisos activos y qué versión de la app usa cada persona.
+- **🔄 Actualizar app** (menú ☰): borra lo guardado en el dispositivo y abre la última versión, sin cerrar la sesión ni perder cambios sin enviar. La app también se actualiza sola al abrirla.
+- Aviso al guardar fechas a más de un año (evita errores de año, como 2029).
 
 ---
 
