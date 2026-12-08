@@ -346,7 +346,9 @@ function suscribirCambios() {
 
 // Tareas "mías" según el filtro de persona
 const filtro = () => (E.vista === "proyecto" ? E.personaProy : E.vista === "calendario" ? E.personaCal : E.persona);
-function tareasDelFiltro() {
+const visible = (t) => !t.archivada;
+function tareasDelFiltro() { return tareasDelFiltroTodas().filter(visible); }
+function tareasDelFiltroTodas() {
   const f = filtro();
   if (E.vista === "calendario") return f === "todos" ? E.tareas : f === "yo" ? mias() : E.tareas.filter((t) => asignadaA(t, f));
   if (E.vista === "proyecto") return f === "todos" ? E.tareas : E.tareas.filter((t) => asignadaA(t, f === "yo" ? E.yo.id : f));
@@ -354,7 +356,7 @@ function tareasDelFiltro() {
   if (f === "todos") return E.tareas;
   return E.tareas.filter((t) => asignadaA(t, f === "yo" ? E.yo.id : f));
 }
-const mias = () => E.tareas.filter((t) => asignadaA(t, E.yo.id) || (!t.asignado_a && t.creado_por === E.yo.id && !extrasDe(t.id).length));
+const mias = () => E.tareas.filter((t) => visible(t) && asignadaA(t, E.yo.id) || (!t.asignado_a && t.creado_por === E.yo.id && !extrasDe(t.id).length));
 const ordenar = (lista) => [...lista].sort((a, b) =>
   (a.fecha_limite || "9999").localeCompare(b.fecha_limite || "9999") || (a.hora || "99").localeCompare(b.hora || "99") ||
   a.prioridad - b.prioridad || a.creado.localeCompare(b.creado));
@@ -520,6 +522,21 @@ function filaTarea(t, opc = {}) {
 }
 const borrando = new Set();
 const puedeBorrarT = (t) => esAdmin() || t.creado_por === E.yo.id || esEncargado(t.proyecto_id);
+// Archivar: la tarea sale de todas las listas y queda en Completados → Archivadas
+async function archivarConDeshacer(id, archivar = true) {
+  const t = tarea(id); if (!t) return;
+  const datos = { archivada: archivar, archivada_en: archivar ? new Date().toISOString() : null };
+  Object.assign(t, datos); render();
+  let r;
+  try { r = await escribir({ tabla: "tareas", tipo: "update", ids: [id], datos }); }
+  catch (err) { t.archivada = !archivar; render(); return aviso(errorTexto(err), true); }
+  if (!archivar) return aviso("📤 Tarea restaurada");
+  const a = $("#aviso");
+  a.innerHTML = `🗄 Tarea archivada${r.enCola ? " (sin conexión)" : ""} <button class="deshacer">Deshacer</button>`;
+  a.className = "aviso visible con-accion";
+  a.querySelector(".deshacer").onclick = () => { a.className = "aviso"; archivarConDeshacer(id, false); };
+  clearTimeout(aviso.t); aviso.t = setTimeout(() => (a.className = "aviso"), 5000);
+}
 // Eliminar con «Deshacer» durante 5 segundos
 async function eliminarConDeshacer(id) {
   const t = tarea(id); if (!t) return;
@@ -639,7 +656,7 @@ function vistaHoy() {
     <div class="hoy-opciones"><div class="segmentado mini">${[["fecha", "Por fecha"], ["proyecto", "Por proyecto"]].map(([k, v]) => `<button data-hoy-agrupar="${k}" class="${modo === k ? "activo" : ""}">${v}</button>`).join("")}</div>
 </div>
     ${cuerpo || vacio("🎉", "No tienes tareas para hoy.")}
-    ${pend.length ? `<p class="ayuda tip-deslizar">Desliza una tarea → para completarla · ← para pasarla a mañana o eliminarla</p>` : ""}`);
+    ${pend.length ? `<p class="ayuda tip-deslizar">Desliza una tarea → para archivarla · ← para pasarla a mañana o eliminarla</p>` : ""}`);
 }
 // Pasa tareas a hoy (0) o mañana (1) — también sin conexión
 async function posponer(ids, dias) {
@@ -724,8 +741,12 @@ function vistaCompletadas() {
   const okPeriodo = (ts) => !desde || (ts && diaDe(ts) >= desde);
   const okTexto = (txt) => !fc.texto || norm(txt).includes(norm(fc.texto));
   const items = [];
+  if (fc.tipo === "archivadas")
+    E.tareas.filter((t) => t.archivada && !t.parent_id && okTexto(t.titulo) && (!fc.proyecto || t.proyecto_id === fc.proyecto) && (!fc.etapa || t.seccion_id === fc.etapa)
+      && (fc.persona === "todos" || asignadaA(t, fc.persona === "yo" ? E.yo.id : fc.persona)))
+      .forEach((t) => items.push({ tipo: "archivada", fecha: t.archivada_en || t.completada_en || t.creado, t }));
   if (fc.tipo === "todo" || fc.tipo === "tareas")
-    E.tareas.filter((t) => hecha(t) && !t.parent_id && okPeriodo(t.completada_en) && okTexto(t.titulo)
+    E.tareas.filter((t) => hecha(t) && !t.archivada && !t.parent_id && okPeriodo(t.completada_en) && okTexto(t.titulo)
       && (!fc.proyecto || t.proyecto_id === fc.proyecto) && (!fc.etapa || t.seccion_id === fc.etapa)
       && (fc.persona === "todos" || asignadaA(t, fc.persona === "yo" ? E.yo.id : fc.persona)))
       .forEach((t) => items.push({ tipo: "tarea", fecha: t.completada_en, t }));
@@ -738,9 +759,10 @@ function vistaCompletadas() {
       && (fc.persona === "todos" || x.responsable_id === (fc.persona === "yo" ? E.yo.id : fc.persona)))
       .forEach((x) => items.push({ tipo: "proyecto", fecha: x.terminado_en, p: x }));
   items.sort((a, b) => (b.fecha || "").localeCompare(a.fecha || ""));
-  const cuenta = { tarea: 0, etapa: 0, proyecto: 0 }; items.forEach((x) => cuenta[x.tipo]++);
+  const cuenta = { tarea: 0, etapa: 0, proyecto: 0, archivada: 0 }; items.forEach((x) => cuenta[x.tipo]++);
   const fila = (x) => {
     if (x.tipo === "tarea") return filaTarea(x.t);
+    if (x.tipo === "archivada") return `<div class="fila-archivada">${filaTarea(x.t)}${puedeEditar(x.t) ? `<button class="btn chico" data-restaurar="${x.t.id}">📤 Restaurar</button>` : ""}</div>`;
     if (x.tipo === "etapa") { const a = avanceEtapa(x.s.id), pr = proyecto(x.s.proyecto_id);
       return `<button class="fila-comp" data-etapa="${x.s.id}"><span class="fc-ico">📂</span><span class="fc-txt"><strong>Etapa: ${esc(x.s.nombre)}</strong>
         <small><span class="punto" style="background:${esc(pr.color)};margin-left:0"></span>${esc(pr.nombre)} · ${a.hechas}/${a.total} actividades${perfil(x.s.completada_por) ? " · cerró " + esc(perfil(x.s.completada_por).nombre.split(" ")[0]) : ""}</small></span><span class="flecha">›</span></button>`; }
@@ -755,7 +777,7 @@ function vistaCompletadas() {
   const etapas = fc.proyecto ? seccionesDe(fc.proyecto) : [];
   contenido(`
     <div class="filtros-comp">
-      <div class="fc-fila">${pill("tipo", "todo", "Todo")}${pill("tipo", "tareas", `☑ Tareas`)}${pill("tipo", "etapas", "📂 Etapas")}${pill("tipo", "proyectos", "🏁 Proyectos")}</div>
+      <div class="fc-fila">${pill("tipo", "todo", "Todo")}${pill("tipo", "tareas", `☑ Tareas`)}${pill("tipo", "etapas", "📂 Etapas")}${pill("tipo", "proyectos", "🏁 Proyectos")}${pill("tipo", "archivadas", "🗄 Archivadas")}</div>
       <div class="fc-fila">${pill("periodo", "7", "7 días")}${pill("periodo", "30", "30 días")}${pill("periodo", "90", "3 meses")}${pill("periodo", "todo", "Siempre")}</div>
       <div class="fc-selects">
         <select id="fc-persona" aria-label="Persona"><option value="todos">👥 Todo el equipo</option><option value="yo" ${fc.persona === "yo" ? "selected" : ""}>🙋 Solo yo</option>
@@ -764,7 +786,7 @@ function vistaCompletadas() {
         ${etapas.length ? `<select id="fc-etapa" aria-label="Etapa"><option value="">📂 Todas las etapas</option>${etapas.map((x) => `<option value="${x.id}" ${fc.etapa === x.id ? "selected" : ""}>${esc(x.nombre)}</option>`).join("")}</select>` : ""}
         <input id="fc-texto" type="search" placeholder="🔍 Buscar…" value="${esc(fc.texto)}" />
       </div>
-      <p class="fc-resumen">${cuenta.tarea} ${cuenta.tarea === 1 ? "tarea" : "tareas"} · ${cuenta.etapa} ${cuenta.etapa === 1 ? "etapa" : "etapas"} · ${cuenta.proyecto} ${cuenta.proyecto === 1 ? "proyecto" : "proyectos"}
+      <p class="fc-resumen">${fc.tipo === "archivadas" ? `${cuenta.archivada} archivadas · ` : ""}${cuenta.tarea} ${cuenta.tarea === 1 ? "tarea" : "tareas"} · ${cuenta.etapa} ${cuenta.etapa === 1 ? "etapa" : "etapas"} · ${cuenta.proyecto} ${cuenta.proyecto === 1 ? "proyecto" : "proyectos"}
         ${fc.proyecto || fc.etapa || fc.persona !== "todos" || fc.texto || fc.tipo !== "todo" ? `<button class="btn texto" data-fc-limpiar>Quitar filtros</button>` : ""}</p>
     </div>
     ${items.length ? Object.entries(porDia).map(([d, xs]) => `<section class="grupo"><h3>${d === "sin" ? "Sin fecha" : formatoFecha(d)} <span class="cant">${xs.length}</span></h3>${xs.map(fila).join("")}</section>`).join("")
@@ -1207,6 +1229,7 @@ function gantt(items) {
 function aplicarFiltro(cfg = {}) {
   const h = hoy(), lim = sumarDias(h, 6), txt = norm(cfg.texto || "");
   let base = cfg.persona === "todos" && esAdmin() ? E.tareas : cfg.persona && !["yo", "todos"].includes(cfg.persona) ? E.tareas.filter((t) => t.asignado_a === cfg.persona) : cfg.persona === "todos" ? E.tareas : mias();
+  base = base.filter(visible);
   return ordenar(base.filter((t) => {
     if (cfg.estado !== "todas" && (cfg.estado === "completadas" ? !hecha(t) : hecha(t))) return false;
     if (cfg.proyectos?.length && !cfg.proyectos.includes(t.proyecto_id || "bandeja")) return false;
@@ -1266,10 +1289,11 @@ function vistaBuscar() {
   const proys = E.proyectos.filter((p) => coincide(p.nombre, p.cliente, p.ubicacion, p.descripcion));
   const etapas = E.secciones.filter((x) => proyecto(x.proyecto_id) && coincide(x.nombre, x.descripcion));
   const personas = E.perfiles.filter((p) => coincide(p.nombre, p.email));
-  const pend = ordenar(tareas.filter((t) => !hecha(t)));
+  const pend = ordenar(tareas.filter((t) => !hecha(t) && !t.archivada));
   const venc = pend.filter((t) => t.fecha_limite && t.fecha_limite < h), hoyL = pend.filter((t) => t.fecha_limite === h),
     futuras = pend.filter((t) => t.fecha_limite && t.fecha_limite > h), sinF = pend.filter((t) => !t.fecha_limite);
-  const comp = tareas.filter(hecha).sort((a, b) => (b.completada_en || "").localeCompare(a.completada_en || "")).slice(0, 60);
+  const archivadas = tareas.filter((t) => t.archivada);
+  const comp = tareas.filter((t) => hecha(t) && !t.archivada).sort((a, b) => (b.completada_en || "").localeCompare(a.completada_en || "")).slice(0, 60);
   const r = parsear(texto);
   const crear = esInvitado() ? "" : `<button class="crear-desde-busqueda" id="crear-busqueda"><span class="cb-mas">＋</span>
     <span class="cb-txt"><strong>Crear tarea: «${esc(r.titulo || texto)}»</strong><small>${[r.fecha && "📅 " + formatoFecha(r.fecha) + (r.hora ? " " + r.hora : ""), r.prioridad && PRIORIDADES[r.prioridad], r.proyecto && "📁 " + r.proyecto, r.personas.length && "👤 " + r.personas.join(", ")].filter(Boolean).join(" · ") || "Tip: escribe «mañana 9am», «p1», «#Proyecto» o «+Nombre»"}</small></span></button>`;
@@ -1285,7 +1309,7 @@ function vistaBuscar() {
     ${sec("🏗️ Proyectos", proys, filaProy)}${sec("📂 Etapas", etapas, filaEtapa)}
     ${grupo("Vencidas", venc, {}, "vencido")}${grupo("Hoy", hoyL)}${grupo("Próximas", futuras)}${grupo("Sin fecha", sinF)}
     ${sec("👥 Personas", personas, filaPersona)}
-    ${grupo("✅ Completadas", comp)}
+    ${grupo("✅ Completadas", comp)}${grupo("🗄 Archivadas", archivadas)}
     <div id="res-comentarios"></div>
     ${total ? "" : vacio("🔎", "No encontré nada con ese texto en tareas, proyectos, etapas ni personas.")}`);
   $("#crear-busqueda")?.addEventListener("click", crearRapida);
@@ -1641,7 +1665,7 @@ function cerrarBandejas(excepto) {
     f.style.transition = "transform .3s cubic-bezier(.34,1.3,.6,1)";
     setTimeout(() => { f.style.transition = ""; f.classList.remove("desliza-der", "listo"); if (!f.classList.contains("abierta")) f.classList.remove("moviendo"); }, 320);
     if (!t || !puedeEditar(t)) { f.style.transform = ""; f.classList.remove("abierta"); return; }
-    if (total > 90) { f.style.transform = ""; f.classList.remove("abierta"); navigator.vibrate?.(15); return alternarCompleta(t.id); }
+    if (total > 90) { f.style.transform = ""; f.classList.remove("abierta"); navigator.vibrate?.(15); return archivarConDeshacer(t.id); }
     if (total < -70) { cerrarBandejas(f); f.classList.add("abierta"); f.style.transform = "translateX(-176px)"; navigator.vibrate?.(8); return; }
     f.style.transform = ""; f.classList.remove("abierta");
   });
@@ -1658,6 +1682,7 @@ $("#contenido").addEventListener("click", async (e) => {
   if ((el = q("[data-etapa]"))) { e.stopPropagation(); return hojaEtapa(el.dataset.etapa, el.dataset.tab || "actividades"); }
   if ((el = q("[data-ver-completados]"))) { const [pid, sid] = el.dataset.verCompletados.split("|"); E.fc = { ...E.fc, proyecto: pid, etapa: sid || "", tipo: "todo", periodo: "todo" }; location.hash = "completadas"; return; }
   if ((el = q("[data-fc]"))) { E.fc = { ...E.fc, [el.dataset.fc]: el.dataset.v }; return render(); }
+  if ((el = q("[data-restaurar]"))) { e.stopPropagation(); return archivarConDeshacer(el.dataset.restaurar, false); }
   if ((el = q("[data-hoy-agrupar]"))) { try { localStorage.setItem("hoy-agrupar", el.dataset.hoyAgrupar); } catch {} return render(); }
   if ((el = q("[data-resumen-dia]"))) return modalResumenDia();
   if ((el = q("[data-posponer-vencidas]"))) {
@@ -2360,7 +2385,7 @@ function hojaEtapa(sid, tabIni = "actividades") {
   verTab(tabIni);
   $(".tabs-modal", c).onclick = (e) => { const b = e.target.closest("[data-tab-m]"); if (b) verTab(b.dataset.tabM); };
   const pintar = () => {
-    const l = raiz(E.tareas.filter((t) => t.seccion_id === sid)).sort((a, b) => hecha(a) - hecha(b) || (a.fecha_limite || "9").localeCompare(b.fecha_limite || "9"));
+    const l = raiz(E.tareas.filter((t) => t.seccion_id === sid && visible(t))).sort((a, b) => hecha(a) - hecha(b) || (a.fecha_limite || "9").localeCompare(b.fecha_limite || "9"));
     const a = avanceEtapa(sid);
     $("#et-avance").innerHTML = l.length ? `${barra(a.pct, p.color)}<small>${a.hechas} de ${a.total} actividades hechas (${a.pct}%)</small>` : "";
     $("#et-lista").innerHTML = l.map((t) => `<div class="act-fila ${hecha(t) ? "hecha" : ""}">
@@ -2758,7 +2783,7 @@ function modalNuevaClave() {
 if ("serviceWorker" in navigator) {
   navigator.serviceWorker.register("sw.js", { updateViaCache: "none" }).then((r) => r.update()).catch(() => {});
   // Busca versión nueva al volver a la app y cada 10 min; si la hay, recarga sola
-  const VERSION_APP = "3.18";
+  const VERSION_APP = "3.19";
   const revisarVersion = async () => {
     try {
       const html = await (await fetch("index.html?nc=" + Date.now(), { cache: "no-store" })).text();

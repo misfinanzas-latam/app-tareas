@@ -1116,3 +1116,25 @@ a, button, .tarea, summary { -webkit-tap-highlight-color: transparent; }
 .tarea-meta .m-rep { opacity: .7; }
 .tarea-meta .m-proy { color: var(--texto-2); }
 .acciones-desliza { visibility: hidden; } .tarea.moviendo .acciones-desliza, .tarea.abierta .acciones-desliza { visibility: visible; }
+
+/* ---------- v3.19 · Proyectos en cuadrícula, cursor del buscador, archivadas ---------- */
+/* Cursor alineado en el buscador (iPhone): alto fijo y línea normal */
+.buscador-global input { height: 40px; line-height: 40px; padding: 0; margin: 0; font-size: 16px; caret-color: var(--g2); }
+.buscador-global .rapida-fila { align-items: center; min-height: 44px; }
+@supports (-webkit-touch-callout: none) { .buscador-global input { line-height: normal; } }
+
+/* Proyectos: cuadrícula de 2 columnas en el celular, tarjetas compactas */
+@media (max-width: 700px) {
+  .grid-proy { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .6rem; }
+  .tarjeta-proy { padding: .75rem .8rem; border-radius: 18px; gap: .3rem; }
+  .tarjeta-proy .tp-cab { flex-wrap: wrap; font-size: .9rem; gap: .3rem; }
+  .tarjeta-proy .tp-cab strong { flex: 1 1 100%; order: 2; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; line-height: 1.25; }
+  .tarjeta-proy .tp-cab .estado-proy { order: 1; font-size: .66rem; }
+  .tarjeta-proy .tp-cab .tp-config { order: 1; margin: -.3rem -.4rem 0 auto; }
+  .tarjeta-proy > small { font-size: .72rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .tarjeta-proy .tp-avance { font-size: .74rem; }
+  .tarjeta-proy .tp-pie { flex-direction: column; align-items: flex-start; gap: .35rem; font-size: .74rem; }
+  .tarjeta-proy .avatar { width: 24px; height: 24px; font-size: .55rem; }
+}
+.fila-archivada { display: flex; align-items: center; gap: .5rem; }
+.fila-archivada .tarea { flex: 1; min-width: 0; opacity: .75; }
