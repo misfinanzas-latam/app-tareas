@@ -18,7 +18,7 @@
     try { const a = JSON.parse(localStorage.getItem("apariencia") || "{}");
       for (const k of ["tema", "modo", "fondo"]) if (a[k]) document.documentElement.dataset[k] = a[k]; } catch (e) {}
   </script>
-  <link rel="stylesheet" href="styles.css?v=3.21" />
+  <link rel="stylesheet" href="styles.css?v=3.22" />
 </head>
 <body>
   <div class="fondo-deco"><i></i><i></i><i></i></div>
@@ -69,6 +69,7 @@
       <div class="lateral-pie">
         <button class="btn avisos" id="btn-avisos">🔕 Activar recordatorios</button>
         <div id="yo" class="yo"></div>
+        <button class="btn texto btn-actualizar" id="btn-actualizar" title="Borra lo guardado en este dispositivo y abre la última versión (no cierra tu sesión)">🔄 Actualizar app <small id="version-app"></small></button>
         <button class="btn texto" id="btn-salir">Cerrar sesión</button>
       </div>
     </aside>
@@ -112,6 +113,6 @@
   <dialog id="modal"><div id="modal-cuerpo"></div></dialog>
   <div id="aviso" class="aviso"></div>
 
-  <script type="module" src="app.js?v=3.21"></script>
+  <script type="module" src="app.js?v=3.22"></script>
 </body>
 </html>
