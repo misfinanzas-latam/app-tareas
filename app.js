@@ -2358,6 +2358,18 @@ function modalNuevaClave() {
 // =====================================================================
 if ("serviceWorker" in navigator) {
   navigator.serviceWorker.register("sw.js", { updateViaCache: "none" }).then((r) => r.update()).catch(() => {});
+  // Busca versión nueva al volver a la app y cada 10 min; si la hay, recarga sola
+  const VERSION_APP = "3.11";
+  const revisarVersion = async () => {
+    try {
+      const html = await (await fetch("index.html?nc=" + Date.now(), { cache: "no-store" })).text();
+      const v = html.match(/app\.js\?v=([\w.]+)/)?.[1];
+      if (v && v.localeCompare(VERSION_APP, undefined, { numeric: true }) > 0) { if (!modal.open) location.reload(); else aviso("Hay una versión nueva: se actualizará al cerrar esta ventana"); }
+    } catch {}
+  };
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) revisarVersion(); });
+  setInterval(revisarVersion, 600000);
+  modal.addEventListener("close", () => setTimeout(revisarVersion, 300));
   let recargado = false;
   navigator.serviceWorker.addEventListener("controllerchange", () => { if (!recargado && !modal.open) { recargado = true; location.reload(); } });
 }
