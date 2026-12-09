@@ -159,12 +159,17 @@ const errorTexto = (e) => (e?.message || String(e)).replace(/new row violates ro
 const TEMAS = { sol: "Sol", oceano: "Océano", coral: "Coral" };
 const MODOS = { auto: "Automático", claro: "Claro", oscuro: "Oscuro" };
 const FONDOS = { liso: "Liso", burbujas: "Burbujas", degradado: "Degradado" };
-function apariencia() { try { return { tema: "sol", modo: "auto", fondo: "burbujas", ...JSON.parse(localStorage.getItem("apariencia") || "{}") }; } catch { return { tema: "sol", modo: "auto", fondo: "burbujas" }; } }
+const ESTILOS_CHAT = { whatsapp: "WhatsApp", iphone: "iPhone", moderno: "Moderno" };   // cómo se ve el chat (cada quien elige)
+function apariencia() {
+  const base = { tema: "sol", modo: "auto", fondo: "burbujas", chat: "whatsapp" };
+  try { const a = { ...base, ...JSON.parse(localStorage.getItem("apariencia") || "{}") }; if (!ESTILOS_CHAT[a.chat]) a.chat = "whatsapp"; return a; } catch { return base; }
+}
 function aplicarApariencia(cambios = {}) {
   const a = { ...apariencia(), ...cambios };
   try { localStorage.setItem("apariencia", JSON.stringify(a)); } catch { /* sin almacenamiento */ }
   const r = document.documentElement;
   r.dataset.tema = a.tema; r.dataset.modo = a.modo; r.dataset.fondo = a.fondo;
+  document.querySelectorAll("dialog.chat").forEach((d) => (d.dataset.estilo = a.chat));
   const oscuro = a.modo === "oscuro" || (a.modo === "auto" && matchMedia("(prefers-color-scheme: dark)").matches);
   $('meta[name="theme-color"]')?.setAttribute("content", oscuro ? "#121211" : "#f4f4f0");
 }
@@ -1973,16 +1978,19 @@ async function vistaEquipo() {
   };
   const pintar = () => {
     const filas = E.perfiles.map((p) => {
-      const suyas = E.tareas.filter((t) => t.asignado_a === p.id && !hecha(t));
+      // Pendientes: las que tiene como responsable o como una de las personas de la tarea (igual que al tocar «pendientes»)
+      const suyas = E.tareas.filter((t) => asignadaA(t, p.id) && visible(t) && !hecha(t));
       const venc = suyas.filter((t) => t.fecha_limite && t.fecha_limite < h).length;
       const c = cuentas[p.id];
+      // Último ingreso: la última vez que abrió la app (la sesión queda abierta, así que la fecha de iniciar sesión casi no cambia)
+      const ultima = [c?.ultimo, est[p.id]?.visto].filter(Boolean).sort((a, b) => Date.parse(a) - Date.parse(b)).pop();
       const estado = !c ? "" : !c.confirmado ? `<span class="etiqueta-estado" style="background:#fde68a">Correo sin confirmar</span>`
-        : c.ultimo ? `<span class="suave">último ingreso ${fechaHora(c.ultimo)}</span>` : `<span class="suave">nunca ha entrado</span>`;
+        : ultima ? `<span class="suave">último ingreso ${fechaHora(ultima)}</span>` : `<span class="suave">nunca ha entrado</span>`;
       const proys = E.miembros.filter((m) => m.usuario_id === p.id).map((m) => proyecto(m.proyecto_id)?.nombre).filter(Boolean);
       return `<div class="persona ${adm ? "tocable" : ""}" ${adm ? `data-gestionar="${p.id}"` : ""}>${avatar(p)}
         <div class="info"><strong>${esc(p.nombre)}</strong>${p.id === E.yo.id ? " (tú)" : ""} <span class="rol-chip rol-${p.rol}">${ROLES[p.rol]}</span>
           ${adm ? `<small>${esc(p.email)} ${estado}</small>` : ""}
-          <small>${adm ? `<a data-ver="${p.id}">${suyas.length} pendientes</a>` : `${suyas.length} pendientes`}${venc ? ` · <span class="rojo-t">${venc} vencidas</span>` : ""}${proys.length ? ` · 🏗️ ${esc(proys.join(", "))}` : ""}</small>
+          <small>${adm ? `<a data-ver="${p.id}">${suyas.length} ${suyas.length === 1 ? "pendiente" : "pendientes"}</a>` : `${suyas.length} ${suyas.length === 1 ? "pendiente" : "pendientes"}`}${venc ? ` · <span class="rojo-t">${venc} ${venc === 1 ? "vencida" : "vencidas"}</span>` : ""}${proys.length ? ` · 🏗️ ${esc(proys.join(", "))}` : ""}</small>
           ${lineaEstado(p)}</div>
         ${adm ? `<span class="flecha">›</span>` : ""}</div>`;
     }).join("");
@@ -3393,6 +3401,23 @@ const conEnlaces = (s) => esc(s).replace(/https?:\/\/[^\s<]+/g, (u) => `<a href=
 const etiquetaDia = (iso) => { const h = hoy(); return iso === h ? "Hoy" : iso === sumarDias(h, -1) ? "Ayer" : mayus(fecha(iso).toLocaleDateString("es", { weekday: "long", day: "numeric", month: "long" })); };
 const horaMsg = (ts) => new Date(ts).toLocaleTimeString("es", { hour: "2-digit", minute: "2-digit" });
 const urlsDe = (lista) => Object.fromEntries(lista.filter((c) => c.foto_path).map((c) => [c.foto_path, urlsFirmadas.get(c.foto_path)?.url]));
+// Íconos del chat (trazos de Lucide, licencia ISC)
+const svgChat = (d, cls = "") => `<svg class="${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+const ICO_CHAT = {
+  atras: svgChat('<path d="m12 19-7-7 7-7"/><path d="M19 12H5"/>'),
+  tarea: svgChat('<rect width="8" height="4" x="8" y="2" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><path d="m9 14 2 2 4-4"/>'),
+  clip: svgChat('<path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/>'),
+  camara: svgChat('<path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/><circle cx="12" cy="13" r="3"/>'),
+  enviar: '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M3.714 3.048a.498.498 0 0 0-.683.627l2.843 7.627a2 2 0 0 1 0 1.396l-2.842 7.627a.498.498 0 0 0 .682.627l18-8.5a.5.5 0 0 0 0-.904z"/></svg>',
+  abajo: svgChat('<path d="m6 9 6 6 6-6"/>'),
+  visto: svgChat('<path d="M20 6 9 17l-5-5"/>', "tick"),
+  reloj: svgChat('<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>', "tick"),
+};
+const extArchivo = (n) => (String(n || "").match(/\.([a-z0-9]{1,5})$/i)?.[1] || "").toLowerCase();
+const COLOR_TIPO = { pdf: "#e5484d", doc: "#2b6cb0", docx: "#2b6cb0", xls: "#16a34a", xlsx: "#16a34a", csv: "#16a34a", ppt: "#ea580c", pptx: "#ea580c", zip: "#a16207", rar: "#a16207", dwg: "#7c3aed", dxf: "#7c3aed" };
+const htmlArchivo = (u, nombre, tam, sub) => { const e = extArchivo(nombre);
+  return `<${u ? `a href="${u}" target="_blank" rel="noopener"` : "span"} class="archivo"><span class="arch-ico" style="--tipo:${COLOR_TIPO[e] || "#64748b"}">${esc((e || "doc").slice(0, 4).toUpperCase())}</span>`
+    + `<span class="arch-txt"><b>${esc(nombre || "archivo")}</b><small>${sub || [fmtTam(tam), e.toUpperCase()].filter(Boolean).join(" · ")}</small></span></${u ? "a" : "span"}>`; };
 const firmaChat = (lista, urls) => lista.map((c) => c.id + (c.foto_path ? ":" + (urls[c.foto_path] || "") : "")).join(",");
 // Un mensaje (con su separador de día si cambia); «ant» es el mensaje de arriba
 function htmlMensaje(c, ant, urls) {
@@ -3402,17 +3427,20 @@ function htmlMensaje(c, ant, urls) {
   const sep = d !== dAnt ? `<div class="chat-dia"><span>${esc(etiquetaDia(d))}</span></div>` : "";
   const esImg = c._local ? true : c.foto_path && (!c.archivo_tipo || c.archivo_tipo.startsWith("image/"));
   const puede = !c._estado && (mio || esAdmin());
-  const marca = c._estado === "enviando" ? "🕓" : mio ? "✓" : "";
+  const marca = c._estado === "enviando" ? `<span class="marca" title="Enviando" aria-label="Enviando">${ICO_CHAT.reloj}</span>`
+    : mio ? `<span class="marca" title="Enviado" aria-label="Enviado">${ICO_CHAT.visto}</span>` : "";
+  const foto = !!u && esImg;
+  const clases = ["burbuja", c.texto && "con-texto", foto && "con-foto", foto && !c.texto && "solo-foto"].filter(Boolean).join(" ");
   return sep + `<div class="cmsg ${mio ? "mio" : ""} ${seguido ? "seguido" : ""} ${c._estado || ""}" data-id="${esc(c.id)}" ${puede ? "data-puede" : ""}>
-    ${mio ? "" : seguido ? `<span class="avatar-hueco"></span>` : avatar(a)}
-    <div class="burbuja">${!mio && !seguido ? `<div class="quien" style="--c:${colorDe(c.autor_id)}">${esc(a?.nombre || "—")}</div>` : ""}
-      ${u && esImg ? `<img src="${u}" alt="Foto" ${c._local ? "" : `loading="lazy"`} data-ver="${u}" />` : ""}
-      ${u && !esImg ? `<a class="archivo" href="${u}" target="_blank" rel="noopener">📄 ${esc(c.archivo_nombre || "archivo")} <small>${fmtTam(c.archivo_tamano)}</small></a>` : ""}
-      ${c._archivo ? `<span class="archivo">📄 ${esc(c._archivo)}</span>` : ""}
+    ${mio ? "" : avatar(a)}
+    <div class="cmsg-cuerpo"><div class="${clases}">${!mio && !seguido ? `<div class="quien" style="--c:${colorDe(c.autor_id)}">${esc(a?.nombre || "—")}</div>` : ""}
+      ${foto ? `<img src="${u}" alt="Foto" ${c._local ? "" : `loading="lazy"`} data-ver="${u}" />` : ""}
+      ${u && !esImg ? htmlArchivo(u, c.archivo_nombre, c.archivo_tamano) : ""}
+      ${c._archivo ? htmlArchivo("", c._archivo, 0, "Subiendo…") : ""}
       ${c.foto_path && !u ? `<span class="suave">📎 Archivo no disponible</span>` : ""}
       ${c.texto ? `<p>${conEnlaces(c.texto)}</p>` : ""}
-      <span class="hora">${c._estado === "enviando" && (c._local || c._archivo) ? `<b class="avance">0%</b>` : ""}${horaMsg(c.creado)}${marca ? `<span class="marca">${marca}</span>` : ""}${puede ? `<button type="button" class="chat-borrar" data-borrar-com="${c.id}" data-ruta="${esc(c.foto_path || "")}">Eliminar</button>` : ""}</span>
-    </div></div>`;
+      <span class="hora">${c._estado === "enviando" && (c._local || c._archivo) ? `<b class="avance">0%</b>` : ""}${horaMsg(c.creado)}${marca}</span>
+    </div>${puede ? `<div class="cmsg-acciones"><button type="button" class="chat-borrar" data-borrar-com="${c.id}" data-ruta="${esc(c.foto_path || "")}">Eliminar</button></div>` : ""}</div></div>`;
 }
 const htmlChat = (lista, urls) => !lista.length
   ? `<div class="chat-vacio"><span aria-hidden="true">💬</span><p><b>Aún no hay mensajes.</b><br>Escribe avances, dudas o acuerdos, o manda una foto del trabajo.</p></div>`
@@ -3421,25 +3449,29 @@ const htmlChat = (lista, urls) => !lista.length
 // ---------- La ventana del chat (se crea una sola vez) ----------
 document.body.insertAdjacentHTML("beforeend", `<dialog id="chat" class="chat" aria-labelledby="chat-titulo">
   <div class="chat-cab">
-    <button type="button" class="btn-icono chat-cerrar" data-chat-cerrar aria-label="Cerrar el chat">←</button>
+    <button type="button" class="chat-cerrar" data-chat-cerrar aria-label="Cerrar el chat">${ICO_CHAT.atras}</button>
+    <span class="chat-avatar" id="chat-avatar" aria-hidden="true">${ICO_CHAT.tarea}</span>
     <button type="button" class="chat-tarea" id="chat-tarea" title="Ver la tarea completa"><strong id="chat-titulo"></strong><small id="chat-sub"></small></button>
     <span id="chat-personas"></span>
   </div>
   <div class="chat-cuerpo">
     <div class="lista-comentarios chat-lista" id="chat-lista" aria-live="polite"></div>
-    <button type="button" class="chat-bajar oculto" id="chat-bajar" aria-label="Ir al último mensaje">↓<span></span></button>
+    <button type="button" class="chat-bajar oculto" id="chat-bajar" aria-label="Ir al último mensaje">${ICO_CHAT.abajo}<span></span></button>
   </div>
   <form class="nuevo-comentario chat-redactar" id="chat-form" autocomplete="off" novalidate>
     <div class="previa oculto"></div>
     <div class="chat-barra">
-      <label class="chat-adjuntar" title="Adjuntar archivo o foto de la galería"><span aria-hidden="true">📎</span><input type="file" name="archivo" aria-label="Adjuntar archivo o foto" /></label>
-      <textarea name="texto" rows="1" placeholder="Mensaje" aria-label="Mensaje"></textarea>
-      <label class="chat-adjuntar chat-camara" title="Tomar una foto"><span aria-hidden="true">📷</span><input type="file" name="camara" accept="image/*" capture="environment" aria-label="Tomar una foto" /></label>
-      <button type="submit" class="chat-enviar" aria-label="Enviar">➤</button>
+      <div class="chat-caja">
+        <label class="chat-adjuntar" title="Adjuntar archivo o foto de la galería">${ICO_CHAT.clip}<input type="file" name="archivo" aria-label="Adjuntar archivo o foto" /></label>
+        <textarea name="texto" rows="1" placeholder="Mensaje" aria-label="Mensaje"></textarea>
+        <label class="chat-adjuntar chat-camara" title="Tomar una foto">${ICO_CHAT.camara}<input type="file" name="camara" accept="image/*" capture="environment" aria-label="Tomar una foto" /></label>
+      </div>
+      <button type="submit" class="chat-enviar" aria-label="Enviar">${ICO_CHAT.enviar}</button>
     </div>
   </form>
   <div class="chat-visor oculto" id="chat-visor" role="dialog" aria-label="Foto"><img alt="Foto" /><button type="button" class="btn-icono" aria-label="Cerrar la foto">✕</button></div>
 </dialog>`);
+$("#chat").dataset.estilo = apariencia().chat;
 const chatDlg = $("#chat"), chatForm = $("#chat-form"), chatLista = $("#chat-lista"), chatBajar = $("#chat-bajar"), chatVisor = $("#chat-visor");
 let chatRef = null, chatDatos = [], adjuntoChat = null, nuevosAbajo = 0;
 const chatCache = new Map();   // tarea → mensajes ya cargados (para abrir al instante)
@@ -3449,7 +3481,7 @@ const crecerTexto = (ta) => { ta.style.height = "auto"; ta.style.height = Math.m
 const confirmados = () => chatDatos.filter((c) => !c._estado);
 
 function textoSubChat(t) {
-  return [proyecto(t.proyecto_id)?.nombre || "📥 Bandeja", t.fecha_limite && `📅 ${formatoFecha(t.fecha_limite)}`, hecha(t) ? "✓ Completada" : ESTADOS[t.estado]].filter(Boolean).join(" · ");
+  return [proyecto(t.proyecto_id)?.nombre || "Bandeja", t.fecha_limite && formatoFecha(t.fecha_limite), hecha(t) ? "Completada" : ESTADOS[t.estado]].filter(Boolean).join(" · ");
 }
 // Quién participa (sin ti), con punto verde si está en línea
 function pintarPersonasChat() {
@@ -3485,6 +3517,7 @@ function abrirChat(t) {
   chatRef = { tarea_id: t.id };
   escribiendo.forEach((x) => clearTimeout(x)); escribiendo.clear();
   $("#chat-titulo").textContent = t.titulo;
+  $("#chat-avatar").style.setProperty("--pc", proyecto(t.proyecto_id)?.color || "#2563eb");
   pintarSubChat(); pintarPersonasChat();
   chatLista.hilo = chatRef; chatLista.dataset.hilo = claveHilo(chatRef);
   // Abre al instante con lo que ya se había cargado; luego se actualiza solo
@@ -3495,7 +3528,11 @@ function abrirChat(t) {
   chatLista.dataset.firma = cache ? firmaChat(chatDatos, urls) : ""; chatLista.dataset.cargado = cache ? "1" : "";
   chatForm.texto.value = borradores.get(t.id) || ""; ponerAdjunto(null);
   chatDlg.style.transform = ""; chatDlg.classList.remove("arrastrando");
-  if (!chatDlg.open) { chatDlg.showModal(); pistaSalirChat(); }
+  if (!chatDlg.open) {
+    chatDlg.showModal(); pistaSalirChat();
+    // En la computadora se puede escribir de una vez; en el celular no se abre el teclado solo
+    if (tecladoFisico()) chatForm.texto.focus({ preventScroll: true }); else document.activeElement?.blur?.();
+  }
   crecerTexto(chatForm.texto); ajustarChat(); bajarChat();
   cargarHilo(chatRef, chatLista);
   marcarChatVisto(t.id);
@@ -3574,6 +3611,7 @@ chatLista.addEventListener("click", (e) => {
   const m = e.target.closest(".cmsg[data-puede]");
   $$(".cmsg.sel", chatLista).forEach((x) => x !== m && x.classList.remove("sel"));
   m?.classList.toggle("sel");
+  if (m?.classList.contains("sel")) $(".cmsg-acciones", m)?.scrollIntoView({ block: "nearest", behavior: "smooth" });
 });
 const cerrarVisor = () => { chatVisor.classList.add("oculto"); $("img", chatVisor).removeAttribute("src"); };
 chatVisor.addEventListener("click", cerrarVisor);
@@ -3596,7 +3634,7 @@ function ponerAdjunto(file) {
   if (!adjuntoChat) { pv.classList.add("oculto"); pv.innerHTML = ""; }
   else {
     pv.classList.remove("oculto");
-    pv.innerHTML = (adjuntoChat.type.startsWith("image/") ? `<img class="vista-previa" src="${URL.createObjectURL(adjuntoChat)}" alt="" />` : `<span class="archivo">📄 ${esc(adjuntoChat.name)} <small>${fmtTam(adjuntoChat.size)}</small></span>`)
+    pv.innerHTML = (adjuntoChat.type.startsWith("image/") ? `<img class="vista-previa" src="${URL.createObjectURL(adjuntoChat)}" alt="" />` : htmlArchivo("", adjuntoChat.name, adjuntoChat.size))
       + `<button type="button" class="btn-icono chat-quitar" title="Quitar" aria-label="Quitar el adjunto">✕</button>`;
   }
   chatForm.classList.toggle("con-adjunto", !!adjuntoChat);
@@ -3793,19 +3831,20 @@ function pintarBotonChats(pulso = false) {
 // ---------- Lista de chats: los que tienen mensajes sin leer arriba, luego los recientes ----------
 document.body.insertAdjacentHTML("beforeend", `<dialog id="bandeja-chats" class="chat bandeja-chats" aria-labelledby="bc-titulo">
   <div class="chat-cab">
-    <button type="button" class="btn-icono chat-cerrar" data-bc-cerrar aria-label="Cerrar">←</button>
-    <div class="bc-tit"><strong id="bc-titulo">💬 Chats</strong><small id="bc-sub"></small></div>
+    <button type="button" class="chat-cerrar" data-bc-cerrar aria-label="Cerrar">${ICO_CHAT.atras}</button>
+    <div class="bc-tit"><strong id="bc-titulo">Chats</strong><small id="bc-sub"></small></div>
     <button type="button" class="btn texto chico" id="bc-leer-todo">Marcar todo leído</button>
   </div>
   <div class="bc-lista" id="bc-lista"></div>
 </dialog>`);
 const bandejaDlg = $("#bandeja-chats");
+bandejaDlg.dataset.estilo = apariencia().chat;
 deslizarParaCerrar(bandejaDlg);
 bandejaDlg.addEventListener("click", (e) => { if (e.target === bandejaDlg || e.target.closest("[data-bc-cerrar]")) bandejaDlg.close(); });
 let recientesChats = [];
 async function abrirBandeja() {
   bandejaDlg.style.transform = "";
-  if (!bandejaDlg.open) bandejaDlg.showModal();
+  if (!bandejaDlg.open) { bandejaDlg.showModal(); if (!tecladoFisico()) document.activeElement?.blur?.(); }
   pintarBandeja();
   // Recientes: chats con movimiento en los últimos 14 días (con su último mensaje)
   const hace14 = Date.now() - 14 * 864e5;
@@ -3825,7 +3864,7 @@ function filaBandeja(id, c, n) {
     : `${quien}: ${c.texto || (/\.(jpe?g|png|gif|webp|heic)$/i.test(c.foto_path || "") ? "📷 Foto" : "📎 Archivo")}`;
   const d = new Date(fecha), cuando = isoLocal(d) === hoy() ? horaMsg(fecha) : isoLocal(d) === sumarDias(hoy(), -1) ? "Ayer" : fechaCorta(isoLocal(d));
   return `<button type="button" class="bc-fila ${n ? "nuevo" : ""}" data-chat-abrir="${id}">
-    ${avatar(a) || `<span class="avatar">💬</span>`}
+    <span class="chat-avatar" style="--pc:${esc(proyecto(t.proyecto_id)?.color || "#2563eb")}" aria-hidden="true">${ICO_CHAT.tarea}</span>
     <span class="bc-txt"><b>${esc(t.titulo)}</b><small>${esc(queDice)}</small><span class="bc-proy">${esc(proyecto(t.proyecto_id)?.nombre || "📥 Bandeja")}</span></span>
     <span class="bc-der"><time>${esc(cuando)}</time>${n ? `<span class="bc-n">${n > 99 ? "99+" : n}</span>` : ""}</span></button>`;
 }
@@ -4263,7 +4302,7 @@ function modalEtiqueta(x = null) {
 function modalMiPerfil() {
   const a = apariencia();
   const muestra = { sol: "linear-gradient(135deg,#ffe600,#ffb300)", oceano: "linear-gradient(135deg,#38bdf8,#6366f1)", coral: "linear-gradient(135deg,#ff8a5b,#ff3d77)" };
-  const resAp = () => { const x = apariencia(); return `${TEMAS[x.tema] || ""} · ${MODOS[x.modo] || ""} · Fondo ${(FONDOS[x.fondo] || "").toLowerCase()}`; };
+  const resAp = () => { const x = apariencia(); return `${TEMAS[x.tema] || ""} · ${MODOS[x.modo] || ""} · Fondo ${(FONDOS[x.fondo] || "").toLowerCase()} · Chat ${ESTILOS_CHAT[x.chat]}`; };
   abrirModal(cabezaModal("Mi perfil", `${E.yo.nombre} · ${E.yo.email}`) + `
     <div class="modal-cuerpo"><div class="submenus">
       ${seccionD("datos", "📝 Mis datos", `<form id="form-perfil" class="form-col">
@@ -4278,7 +4317,9 @@ function modalMiPerfil() {
       <div class="fila apilar">
         <div><label style="margin-bottom:.35rem">Modo (claro u oscuro)</label><div class="segmentado" style="margin:0">${Object.entries(MODOS).map(([k, v]) => `<button type="button" data-modo="${k}" class="${a.modo === k ? "activo" : ""}">${v}</button>`).join("")}</div></div>
         <div><label style="margin-bottom:.35rem">Fondo de pantalla</label><div class="segmentado" style="margin:0">${Object.entries(FONDOS).map(([k, v]) => `<button type="button" data-fondo="${k}" class="${a.fondo === k ? "activo" : ""}">${v}</button>`).join("")}</div></div>
-      </div><p class="ayuda">Los cambios de apariencia se aplican al instante en este dispositivo.</p>`, { resumen: resAp() })}
+      </div>
+      <div style="margin-top:.8rem"><label style="margin-bottom:.35rem">💬 Estilo del chat</label><div class="segmentado" style="margin:0">${Object.entries(ESTILOS_CHAT).map(([k, v]) => `<button type="button" data-chat-estilo="${k}" class="${a.chat === k ? "activo" : ""}">${v}</button>`).join("")}</div></div>
+      <p class="ayuda">Los cambios de apariencia se aplican al instante en este dispositivo.</p>`, { resumen: resAp() })}
       ${seccionD("calendario", "📆 Calendario", `<p class="ayuda">Ver mis tareas en Google Calendar u Outlook.</p>
         <div id="cal-feed"><button type="button" class="btn primario" id="cal-generar">Generar mi enlace privado</button></div>`, { resumen: "Google / Outlook" })}
     </div></div>`);
@@ -4286,11 +4327,12 @@ function modalMiPerfil() {
   activarBloqueFoto($("#form-perfil"));
   $("#form-perfil").addEventListener("click", (e) => { const b = e.target.closest("[data-meta]"); if (!b) return; const i = $("#form-perfil").meta; i.value = Math.min(50, Math.max(1, (+i.value || 5) + +b.dataset.meta)); });
   c.addEventListener("click", (e) => {
-    const t = e.target.closest("button[data-tema]"), m = e.target.closest("button[data-modo]"), fo = e.target.closest("button[data-fondo]");
+    const t = e.target.closest("button[data-tema]"), m = e.target.closest("button[data-modo]"), fo = e.target.closest("button[data-fondo]"), ce = e.target.closest("button[data-chat-estilo]");
     if (t) { aplicarApariencia({ tema: t.dataset.tema }); $$(".tema-op", c).forEach((x) => x.classList.toggle("activo", x === t)); }
     if (m) { aplicarApariencia({ modo: m.dataset.modo }); $$("button[data-modo]", c).forEach((x) => x.classList.toggle("activo", x === m)); }
     if (fo) { aplicarApariencia({ fondo: fo.dataset.fondo }); $$("button[data-fondo]", c).forEach((x) => x.classList.toggle("activo", x === fo)); }
-    if (t || m || fo) resumenSec("apariencia", resAp());
+    if (ce) { aplicarApariencia({ chat: ce.dataset.chatEstilo }); $$("button[data-chat-estilo]", c).forEach((x) => x.classList.toggle("activo", x === ce)); }
+    if (t || m || fo || ce) resumenSec("apariencia", resAp());
   });
   $("#form-perfil").addEventListener("submit", async (e) => {
     e.preventDefault();
@@ -4332,7 +4374,7 @@ function modalNuevaClave() {
 // =====================================================================
 //  ARRANQUE
 // =====================================================================
-const VERSION_APP = "3.29";
+const VERSION_APP = "3.30";
 // Versión nueva instalada: se borran los datos guardados de la anterior.
 // La sesión, el tema y los cambios sin enviar se conservan (nadie tiene que volver a entrar).
 try {
