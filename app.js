@@ -174,7 +174,7 @@ aplicarApariencia();
 const E = {
   yo: null, perfiles: [], proyectos: [], tareas: [], miembros: [], secciones: [],
   etiquetas: [], tareaEtiquetas: [], coasig: [], filtros: [], plantillas: [], recordatorios: [],
-  feriados: [], conteos: [], enLinea: new Map(),
+  feriados: [], conteos: [], enLinea: new Map(), misLecturas: new Map(),
   vista: "hoy", proyectoId: null, pestañaProy: "lista", verTerminados: false,
   persona: "yo", personaProy: "todos",
   calModo: "mes", personaCal: "todos", calRangos: true, calMes: hoy().slice(0, 7), calDia: hoy(), calSemana: lunesDe(hoy()),
@@ -339,8 +339,9 @@ async function cargarTodo() {
   // Feriados y conteo de comentarios/adjuntos: si la base aún no los tiene, la app sigue igual
   const extras = Promise.all([
     sb.from("feriados").select("fecha,nombre").order("fecha"),
-    sb.from("conteo_comentarios").select("tarea_id,comentarios,adjuntos").limit(20000),
-  ]).catch(() => [{}, {}]);
+    sb.from("conteo_comentarios").select("tarea_id,comentarios,adjuntos,ultimo").limit(20000),
+    sb.from("lecturas").select("tarea_id,visto").eq("usuario_id", E.yo.id).limit(20000),
+  ]).catch(() => [{}, {}, {}]);
   const r = await Promise.all(consultas);
   const err = r.find((x) => x.error)?.error;
   if (err && esErrorRed(err)) {
@@ -352,7 +353,8 @@ async function cargarTodo() {
   }
   if (err) aviso("Error al cargar: " + errorTexto(err), true);
   [E.perfiles, E.proyectos, E.tareas, E.miembros, E.secciones, E.etiquetas, E.tareaEtiquetas, E.filtros, E.plantillas, E.recordatorios, E.coasig] = r.map((x) => x.data || []);
-  const [fe, co] = await extras;
+  const [fe, co, le] = await extras;
+  if (le?.data && !le.error) E.misLecturas = new Map(le.data.map((x) => [x.tarea_id, x.visto]));
   if (fe?.data && !fe.error) E.feriados = fe.data;
   if (co?.data && !co.error) E.conteos = co.data;
   indexarFeriados(); indexarConteos();
@@ -384,7 +386,7 @@ let conteosMap = new Map();
 const indexarConteos = () => (conteosMap = new Map((E.conteos || []).map((x) => [x.tarea_id, x])));
 let recargaConteos;
 const refrescarConteos = () => { clearTimeout(recargaConteos); recargaConteos = setTimeout(async () => {
-  const { data, error } = await sb.from("conteo_comentarios").select("tarea_id,comentarios,adjuntos").limit(20000);
+  const { data, error } = await sb.from("conteo_comentarios").select("tarea_id,comentarios,adjuntos,ultimo").limit(20000);
   if (!error && data) { E.conteos = data; indexarConteos(); render(); } }, 800); };
 const esErrorRed = (err) => !navigator.onLine || /Failed to fetch|NetworkError|Load failed|network|fetch/i.test(err?.message || String(err || ""));
 function guardarCacheDatos() {
@@ -434,15 +436,27 @@ function suscribirCambios() {
       clearTimeout(recargaPosibles); recargaPosibles = setTimeout(() => cargarIntegraciones().then(render), 600); });
   // Feriados (cambian las repeticiones) y lecturas (página de seguimiento del admin)
   canal.on("postgres_changes", { event: "*", schema: "public", table: "feriados" }, () => recargarFeriados().then(() => render()));
-  canal.on("postgres_changes", { event: "*", schema: "public", table: "lecturas" }, () => E.recargarLecturas?.());
+  canal.on("postgres_changes", { event: "*", schema: "public", table: "lecturas" }, (p) => {
+    const x = p.new; if (x?.usuario_id && x.usuario_id === E.yo?.id) { E.misLecturas.set(x.tarea_id, x.visto); pintarPuntosChat(x.tarea_id); }
+    E.recargarLecturas?.();
+  });
   // Comentario nuevo o borrado: se actualizan las cajas abiertas de ese hilo (página y ventana) y los conteos 💬 📎
   canal.on("postgres_changes", { event: "*", schema: "public", table: "comentarios" }, (p) => {
     refrescarConteos();
     const c = p.new?.id ? p.new : p.old; if (!c) return;
     for (const l of $$(".lista-comentarios")) {
-      const r = l.hilo; if (!r) continue;
+      const r = l.hilo; if (!r || l === chatLista) continue;
       if (r.tarea_id ? c.tarea_id === r.tarea_id || (!c.tarea_id && !c.proyecto_id) : !c.tarea_id && (!c.proyecto_id || c.proyecto_id === r.proyecto_id)) cargarHilo(r, l);
     }
+    // Chat abierto: el mensaje se agrega (o se quita) al instante, sin recargar todo
+    if (chatDlg.open && chatRef) {
+      if (p.eventType === "INSERT" && p.new?.tarea_id === chatRef.tarea_id) chatAgregar(p.new);
+      else if (p.eventType === "DELETE") chatQuitar(p.old?.id);
+      else if (p.eventType === "UPDATE" && p.new?.tarea_id === chatRef.tarea_id) cargarHilo(chatRef, chatLista);
+    }
+    // Si ese chat está abierto, el mensaje que llega ya se vio
+    if (p.eventType === "INSERT" && chatDlg.open && chatRef?.tarea_id === c.tarea_id && c.autor_id !== E.yo.id) {
+      clearTimeout(marcarChatVisto.t); marcarChatVisto.t = setTimeout(() => marcarChatVisto(c.tarea_id), 1200); }
   }).subscribe();
   document.addEventListener("visibilitychange", () => { if (!document.hidden) { programar(); revisarAvisos(); registrarUso(); } });
 }
@@ -485,6 +499,7 @@ function leerRuta() {
   if (h.startsWith("p/")) { E.vista = "proyecto"; E.proyectoId = h.slice(2); }
 
   else if (h.startsWith("t/")) { abrir = h.slice(2); E.vista = "inicio"; }
+  else if (h.startsWith("chat/")) { abrir = "chat:" + h.slice(5); E.vista = "inicio"; }
   else if (h.startsWith("hecha/")) { const t = tarea(h.slice(6)); history.replaceState(null, "", "#inicio"); E.vista = "inicio";
     if (t && !hecha(t) && puedeEditar(t)) setTimeout(() => alternarCompleta(t.id), 300); else if (!t) aviso("No se encontró la tarea", true); }
   else if (h === "buscar-ya") { history.replaceState(null, "", "#inicio"); E.vista = "inicio"; setTimeout(() => $("#rapida-texto").focus(), 400); }
@@ -494,6 +509,7 @@ function leerRuta() {
   else E.vista = "inicio";
   render();
   if (abrir === "nueva") { history.replaceState(null, "", "#inicio"); if (!esInvitado()) modalTarea(); }
+  else if (abrir?.startsWith("chat:")) { history.replaceState(null, "", "#inicio"); abrirChat(tarea(abrir.slice(5))); }
   else if (abrir) {
     history.replaceState(null, "", "#inicio");
     const t = tarea(abrir);
@@ -832,8 +848,8 @@ const chipEtq = (x) => `<span class="etq" style="--c:${esc(x.color)}">@${esc(x.n
 // Color de la tarea según cómo va: en proceso (azul), atrasada (rojo), terminada (verde)
 const claseEstado = (t) => hecha(t) ? "est-hecha" : t.fecha_limite && t.fecha_limite < hoy() ? "est-atrasada" : t.estado === "en_progreso" ? "est-proceso" : "";
 // Comentarios y adjuntos de la tarea, bien visibles
-const marcasCom = (t) => { const c = conteosMap.get(t.id); if (!c) return [];
-  return [c.comentarios && `<span class="m-com" title="${c.comentarios} ${c.comentarios === 1 ? "comentario" : "comentarios"}">💬 ${c.comentarios}</span>`,
+const marcasCom = (t, { sinCom = false } = {}) => { const c = conteosMap.get(t.id); if (!c) return [];
+  return [!sinCom && c.comentarios && `<span class="m-com" title="${c.comentarios} ${c.comentarios === 1 ? "comentario" : "comentarios"}">💬 ${c.comentarios}</span>`,
     c.adjuntos && `<span class="m-adj" title="${c.adjuntos} ${c.adjuntos === 1 ? "archivo o foto" : "archivos o fotos"}">📎 ${c.adjuntos}</span>`].filter(Boolean); };
 // Fila de tarea simplificada: fecha, proyecto, avance de subtareas y etiquetas. Las personas se ven en las fotos/avatares.
 function metaTarea(t, { sinProyecto = false, padre = true } = {}) {
@@ -848,7 +864,7 @@ function metaTarea(t, { sinProyecto = false, padre = true } = {}) {
   if (subs.length) meta.push(`<span>☑ ${subs.filter(hecha).length}/${subs.length}</span>`);
   if (!hecha(t) && t.fecha_limite && t.fecha_limite < h) { const n = difDias(t.fecha_limite, h); meta.push(`<span class="etiqueta-estado atrasada">Atrasada ${n} ${n === 1 ? "día" : "días"}</span>`); }
   if (t.estado === "en_progreso" && !hecha(t)) meta.push(`<span class="etiqueta-estado en-proceso">En proceso</span>`);
-  meta.push(...marcasCom(t));
+  meta.push(...marcasCom(t, { sinCom: true }));
   if (padre && t.parent_id && tarea(t.parent_id)) meta.push(`<span>↳ ${esc(tarea(t.parent_id).titulo)}</span>`);
   if (p && !sinProyecto) meta.push(`<span class="m-proy"><span class="punto" style="background:${esc(p.color)};margin-left:0"></span>${esc(p.nombre)}</span>`);
   return meta;
@@ -859,7 +875,7 @@ function filaTarea(t, opc = {}) {
   return `<div class="tarea ${hecha(t) ? "completa" : ""} ${opc.sub ? "sub" : ""} ${claseEstado(t)}" data-id="${t.id}">
     <button class="check p${t.prioridad} ${hecha(t) ? "hecho" : ""}" ${puedeMarcar ? `data-check="${t.id}"` : "disabled"} title="${hecha(t) ? "Reabrir" : "Completar"}">✓</button>
     <div class="tarea-cuerpo"><div class="tarea-titulo">${esc(t.titulo)}</div>${meta.length ? `<div class="tarea-meta">${meta.join("")}</div>` : ""}</div>
-    ${avatares(t)}
+    ${avatares(t)}${botonChat(t)}
     ${puedeMarcar ? `<div class="acciones-desliza"><button data-desliza="manana" aria-label="Pasar a mañana"><span>→</span>Mañana</button>${puedeBorrarT(t) ? `<button data-desliza="eliminar" class="rojo" aria-label="Eliminar"><span>🗑</span>Eliminar</button>` : ""}</div>` : ""}
   </div>`;
 }
@@ -1626,8 +1642,8 @@ function tarjetaTablero(t) {
   const fechaTxt = t.fecha_limite ? `<span class="${t.fecha_limite < h ? "rojo-t" : t.fecha_limite === h ? "hoy" : ""}">📅 ${formatoFecha(t.fecha_limite)}${t.hora ? " " + horaCorta(t.hora) : ""}</span>` : "";
   return `<div class="tarjeta-t ${claseEstado(t)}" draggable="${esAdmin() || t.creado_por === E.yo.id || esEncargado(t.proyecto_id)}" data-id="${t.id}">
     <div class="tt-cab"><button class="check p${t.prioridad}" ${puedeMarcar ? `data-check="${t.id}"` : "disabled"}>✓</button><div class="tarea-titulo">${esc(t.titulo)}</div></div>
-    <div class="tarea-meta">${etiquetasDe(t.id).map(chipEtq).join("")}${t.estado === "en_progreso" && !hecha(t) ? `<span class="etiqueta-estado en-proceso">En proceso</span>` : ""}${marcasCom(t).join("")}</div>
-    <div class="tt-pie"><span class="tarea-meta" style="margin:0">${fechaTxt}${subs.length ? `<span>☑ ${subs.filter(hecha).length}/${subs.length}</span>` : ""}</span>${avatares(t, 2)}</div>
+    <div class="tarea-meta">${etiquetasDe(t.id).map(chipEtq).join("")}${t.estado === "en_progreso" && !hecha(t) ? `<span class="etiqueta-estado en-proceso">En proceso</span>` : ""}${marcasCom(t, { sinCom: true }).join("")}</div>
+    <div class="tt-pie"><span class="tarea-meta" style="margin:0">${fechaTxt}${subs.length ? `<span>☑ ${subs.filter(hecha).length}/${subs.length}</span>` : ""}</span><span class="tt-der">${botonChat(t)}${avatares(t, 2)}</span></div>
   </div>`;
 }
 
@@ -1763,7 +1779,7 @@ function vistaBuscar() {
     const { data } = await sb.from("comentarios").select("id,texto,tarea_id,proyecto_id,seccion_id,autor_id,creado").ilike("texto", `%${texto.replace(/[%_]/g, "")}%`).order("creado", { ascending: false }).limit(20);
     const cont = $("#res-comentarios"); if (!cont || E.vista !== "buscar" || E.busqueda.trim() !== texto || !data?.length) return;
     cont.innerHTML = `<section class="grupo"><h3>💬 Comentarios <span class="cant">${data.length}</span></h3>${data.map((c) => {
-      const dest = c.tarea_id ? `data-abrir-tarea="${c.tarea_id}"` : c.seccion_id ? `data-etapa="${c.seccion_id}" data-tab="comentarios"` : `href="#p/${c.proyecto_id}"`;
+      const dest = c.tarea_id ? `data-chat-abrir="${c.tarea_id}"` : c.seccion_id ? `data-etapa="${c.seccion_id}" data-tab="comentarios"` : `href="#p/${c.proyecto_id}"`;
       const donde = c.tarea_id ? tarea(c.tarea_id)?.titulo : c.seccion_id ? "Etapa " + (seccion(c.seccion_id)?.nombre || "") : proyecto(c.proyecto_id)?.nombre;
       return `<a class="fila-comp" ${dest}>${avatar(perfil(c.autor_id))}<span class="fc-txt"><strong>${esc(c.texto.slice(0, 120))}</strong><small>${esc(perfil(c.autor_id)?.nombre || "—")} · ${esc(donde || "")} · ${fechaHora(c.creado)}</small></span></a>`;
     }).join("")}</section>`;
@@ -2076,8 +2092,9 @@ function iniciarPresencia() {
   canalPresencia.on?.("presence", { event: "sync" }, () => {
     const st = canalPresencia.presenceState?.() || {};
     E.enLinea = new Map(Object.entries(st).filter(([, v]) => v?.length).map(([k, v]) => [k, v[0]]));
-    E.repintarEquipo?.(); E.repintarSeguimiento?.();
+    E.repintarEquipo?.(); E.repintarSeguimiento?.(); if (chatDlg.open) pintarPersonasChat();
   });
+  canalPresencia.on?.("broadcast", { event: "escribiendo" }, (m) => mostrarEscribiendo(m?.payload));
   canalPresencia.subscribe?.((s) => { if (s === "SUBSCRIBED" && !document.hidden) canalPresencia.track?.(yo()); });
   // Con la app en segundo plano deja de contar como «en línea»
   document.addEventListener("visibilitychange", () => { if (!canalPresencia) return; document.hidden ? canalPresencia.untrack?.() : canalPresencia.track?.(yo()); });
@@ -2460,6 +2477,8 @@ $("#contenido").addEventListener("click", async (e) => {
   if (accD) { e.stopPropagation(); const id = accD.closest(".tarea").dataset.id; cerrarBandejas();
     return accD.dataset.desliza === "eliminar" ? eliminarConDeshacer(id) : posponer([id], 1); }
   if ($(".tarea.abierta")) { cerrarBandejas(); return; }
+  const ch = q("[data-chat]");
+  if (ch) { e.stopPropagation(); return abrirChat(tarea(ch.dataset.chat)); }
   let el;
   if ((el = q("[data-equipo]"))) { e.preventDefault(); e.stopPropagation(); return hojaEquipo(el.dataset.equipo); }
   if ((el = q("[data-etapa]"))) { e.stopPropagation(); return hojaEtapa(el.dataset.etapa, el.dataset.tab || "actividades"); }
@@ -2852,14 +2871,14 @@ function modalTarea(t = null, valores = {}) {
   const subtareas = nueva || t.parent_id ? "" : seccionD("subtareas", "☑ Subtareas", `<div id="lista-subs"></div>
     ${esInvitado() ? "" : `<form class="fila-agregar" id="form-sub"><input name="titulo" placeholder="Agregar subtarea…" aria-label="Nueva subtarea" /><button class="btn chico">＋</button></form>`}`,
     { abierta: subtareasDe(t.id).length > 0 });
-  const comentarios = nueva ? "" : seccionD("comentarios", "💬 Comentarios y archivos", `${listaComentariosHTML()}${formComentarioHTML()}`, { abierta: true });
+  const lanzadorChat = nueva ? "" : lanzadorChatHTML(t);
   const historial = nueva ? "" : seccionD("historial", "🕘 Historial", `<div id="lista-hist"><div class="spinner chico"></div></div>`, { resumen: "Quién cambió qué" });
 
-  abrirModal(cabezaModal(nueva ? "Nueva tarea" : t.parent_id ? "Subtarea" : "Tarea", nueva ? "" : (proyecto(t.proyecto_id)?.nombre || "📥 Bandeja")) + `<div class="modal-cuerpo">${accionesRapidas}${estado}${formulario}${!nueva ? `<div class="submenus">${subtareas}${comentarios}${historial}</div>` : ""}</div>`);
+  abrirModal(cabezaModal(nueva ? "Nueva tarea" : t.parent_id ? "Subtarea" : "Tarea", nueva ? "" : (proyecto(t.proyecto_id)?.nombre || "📥 Bandeja")) + `<div class="modal-cuerpo">${lanzadorChat}${accionesRapidas}${estado}${formulario}${!nueva ? `<div class="submenus">${subtareas}${historial}</div>` : ""}</div>`);
   $("#foto-avance")?.addEventListener("change", async (e) => {
     const f = e.target.files[0]; if (!f) return;
     aviso("Subiendo foto…");
-    try { await guardarComentario({ tarea_id: t.id }, "📷 Foto de avance", f); aviso("📷 Foto agregada a los comentarios"); cargarHilo({ tarea_id: t.id }); }
+    try { await guardarComentario({ tarea_id: t.id }, "📷 Foto de avance", f); aviso("📷 Foto agregada al chat de la tarea"); cargarHilo({ tarea_id: t.id }); marcarChatVisto(t.id); pintarLanzadorChat(t.id); }
     catch (err) { aviso(errorTexto(err), true); }
   });
   $("#duplicar-tarea")?.addEventListener("click", () => modalTarea(null, {
@@ -3164,10 +3183,10 @@ function modalTarea(t = null, valores = {}) {
       if (error) return aviso(errorTexto(error), true);
       E.tareas.push(data); e.target.reset(); pintarSubs(); render();
     });
-    // Comentarios
-    activarHilo({ tarea_id: t.id });
+    // Chat: último mensaje en la barra de arriba
+    pintarLanzadorChat(t.id);
     // Lectura: abrir la tarea la marca como leída; el admin y quien la creó ven quién ya la vio
-    sb.rpc("marcar_leida", { tarea: t.id }).then(() => {}, () => {});
+    marcarChatVisto(t.id);
     if (esAdmin() || t.creado_por === E.yo.id) pintarLecturasTarea(t);
     // Historial
     $('#modal-cuerpo details.sd[data-sec="historial"]').addEventListener("toggle", async (e) => {
@@ -3224,6 +3243,7 @@ async function cargarHilo(ref, lista = null) {
     </div></div>`;
   }).join("") : `<p class="suave">${ref.tarea_id ? "Sin comentarios todavía." : "Aún no hay comentarios. Escribe avances, acuerdos o problemas y adjunta fotos."}</p>`;
   for (const l of vivas()) {
+    if (l.classList.contains("chat-lista")) { pintarChat(l, data, urls); continue; }
     l.innerHTML = html;
     if (l.closest("#modal-cuerpo")) resumenSec("comentarios", data.length ? `${data.length} ${data.length === 1 ? "comentario" : "comentarios"}` : "Ninguno");
   }
@@ -3303,8 +3323,9 @@ async function guardarComentario(ref, texto, archivo, alProgreso) {
     await subirArchivo("fotos", fila.foto_path, blob, nombre, alProgreso);
     Object.assign(fila, { archivo_nombre: tipo.startsWith("image/") ? null : archivo.name, archivo_tipo: tipo, archivo_tamano: blob.size });
   }
-  const { error } = await sb.from("comentarios").insert(fila);
+  const { data, error } = await sb.from("comentarios").insert(fila).select().single();
   if (error) { if (fila.foto_path) sb.storage.from("fotos").remove([fila.foto_path]); throw error; }
+  return data;
 }
 async function enviarComentario(ref, f, lista) {
   const texto = f.texto.value.trim(), archivo = f.archivo.files[0];
@@ -3321,6 +3342,313 @@ async function enviarComentario(ref, f, lista) {
   } catch (err) { aviso(errorTexto(err), true); }
   finally { delete f.dataset.enviando; btn.disabled = false; btn.textContent = "Enviar"; }
 }
+
+// =====================================================================
+//  CHAT DE LA TAREA: los comentarios como una conversación, fluida como WhatsApp
+// =====================================================================
+// Se abre con el botón 💬 de cada tarea, con la barra «Chat de la tarea» de su ventana o tocando el aviso de un comentario.
+// · Abre al instante (los mensajes ya vistos quedan guardados) y luego se actualiza solo.
+// · Lo que escribes aparece de inmediato (🕓 → ✓), el teclado no se cierra y puedes mandar varios seguidos.
+// · Los mensajes de los demás llegan en vivo, con «… está escribiendo» y punto verde de quién está en línea.
+// Punto rojo de «nuevo»: hay mensajes posteriores a la última vez que abriste la tarea o su chat (se lleva desde la v3.26).
+const CORTE_CHAT = Date.parse("2026-12-08T23:20:00Z");
+const chatNuevo = (t) => { const c = t && conteosMap.get(t.id); if (!c?.ultimo) return false;
+  const u = Date.parse(c.ultimo), v = E.misLecturas.get(t.id); return u > CORTE_CHAT && (!v || u > Date.parse(v)); };
+function botonChat(t) {
+  const n = conteosMap.get(t.id)?.comentarios || 0, nuevo = chatNuevo(t);
+  return `<button type="button" class="btn-chat ${n ? "con" : ""} ${nuevo ? "nuevo" : ""}" data-chat="${t.id}" title="Chat de la tarea"
+    aria-label="Chat de la tarea${n ? ` (${n} ${n === 1 ? "mensaje" : "mensajes"})` : ""}${nuevo ? ", con mensajes nuevos" : ""}"><span class="ico" aria-hidden="true">💬</span>${n ? `<span class="n">${n}</span>` : ""}</button>`;
+}
+const pintarPuntosChat = (id) => { const t = tarea(id); if (!t) return; const nuevo = chatNuevo(t);
+  $$(`[data-chat="${id}"], [data-chat-abrir="${id}"]`).forEach((b) => b.classList.toggle("nuevo", nuevo)); };
+// Abrir la tarea o su chat la marca como vista (también cuenta como «leída» en Seguimiento)
+async function marcarChatVisto(id) {
+  if (!id || !E.yo) return;
+  const c = conteosMap.get(id);
+  if (c?.ultimo) { E.misLecturas.set(id, c.ultimo); pintarPuntosChat(id); }
+  const { error } = await sb.rpc("marcar_leida", { tarea: id });
+  if (error) return;
+  const { data } = await sb.from("lecturas").select("visto").eq("tarea_id", id).eq("usuario_id", E.yo.id).maybeSingle();
+  if (data?.visto) { E.misLecturas.set(id, data.visto); pintarPuntosChat(id); }
+}
+// Barra de la ventana de la tarea: muestra el último mensaje y abre el chat
+function lanzadorChatHTML(t) {
+  const n = conteosMap.get(t.id)?.comentarios || 0;
+  return `<button type="button" class="chat-lanzador ${chatNuevo(t) ? "nuevo" : ""}" data-chat-abrir="${t.id}">
+    <span class="cl-ico" aria-hidden="true">💬</span>
+    <span class="cl-txt"><b>Chat de la tarea${n ? ` · ${n}` : ""}</b><small id="chat-ultimo">${n ? "Cargando el último mensaje…" : "Escribe el primer mensaje: avances, dudas o fotos"}</small></span>
+    <span class="cl-ir" aria-hidden="true">›</span></button>`;
+}
+async function pintarLanzadorChat(id) {
+  const { data } = await sb.from("comentarios").select("texto,autor_id,creado,foto_path").eq("tarea_id", id).order("creado", { ascending: false }).limit(1);
+  const el = $(`#modal-cuerpo .chat-lanzador[data-chat-abrir="${id}"] #chat-ultimo`), c = data?.[0];
+  if (!el || !c) return;
+  const quien = c.autor_id === E.yo.id ? "Tú" : (perfil(c.autor_id)?.nombre || "—").split(" ")[0];
+  el.textContent = `${quien}: ${c.texto || "📎 archivo"} · ${haceCuanto(c.creado)}`;
+}
+const conEnlaces = (s) => esc(s).replace(/https?:\/\/[^\s<]+/g, (u) => `<a href="${u}" target="_blank" rel="noopener">${u}</a>`);
+const etiquetaDia = (iso) => { const h = hoy(); return iso === h ? "Hoy" : iso === sumarDias(h, -1) ? "Ayer" : mayus(fecha(iso).toLocaleDateString("es", { weekday: "long", day: "numeric", month: "long" })); };
+const horaMsg = (ts) => new Date(ts).toLocaleTimeString("es", { hour: "2-digit", minute: "2-digit" });
+const urlsDe = (lista) => Object.fromEntries(lista.filter((c) => c.foto_path).map((c) => [c.foto_path, urlsFirmadas.get(c.foto_path)?.url]));
+const firmaChat = (lista, urls) => lista.map((c) => c.id + (c.foto_path ? ":" + (urls[c.foto_path] || "") : "")).join(",");
+// Un mensaje (con su separador de día si cambia); «ant» es el mensaje de arriba
+function htmlMensaje(c, ant, urls) {
+  const d = isoLocal(new Date(c.creado)), dAnt = ant ? isoLocal(new Date(ant.creado)) : "";
+  const mio = c.autor_id === E.yo.id, a = perfil(c.autor_id), u = c._local || urls[c.foto_path];
+  const seguido = !!ant && ant.autor_id === c.autor_id && d === dAnt && Date.parse(c.creado) - Date.parse(ant.creado) < 600000;
+  const sep = d !== dAnt ? `<div class="chat-dia"><span>${esc(etiquetaDia(d))}</span></div>` : "";
+  const esImg = c._local ? true : c.foto_path && (!c.archivo_tipo || c.archivo_tipo.startsWith("image/"));
+  const puede = !c._estado && (mio || esAdmin());
+  const marca = c._estado === "enviando" ? "🕓" : mio ? "✓" : "";
+  return sep + `<div class="cmsg ${mio ? "mio" : ""} ${seguido ? "seguido" : ""} ${c._estado || ""}" data-id="${esc(c.id)}" ${puede ? "data-puede" : ""}>
+    ${mio ? "" : seguido ? `<span class="avatar-hueco"></span>` : avatar(a)}
+    <div class="burbuja">${!mio && !seguido ? `<div class="quien" style="--c:${colorDe(c.autor_id)}">${esc(a?.nombre || "—")}</div>` : ""}
+      ${u && esImg ? `<img src="${u}" alt="Foto" ${c._local ? "" : `loading="lazy"`} data-ver="${u}" />` : ""}
+      ${u && !esImg ? `<a class="archivo" href="${u}" target="_blank" rel="noopener">📄 ${esc(c.archivo_nombre || "archivo")} <small>${fmtTam(c.archivo_tamano)}</small></a>` : ""}
+      ${c._archivo ? `<span class="archivo">📄 ${esc(c._archivo)}</span>` : ""}
+      ${c.foto_path && !u ? `<span class="suave">📎 Archivo no disponible</span>` : ""}
+      ${c.texto ? `<p>${conEnlaces(c.texto)}</p>` : ""}
+      <span class="hora">${c._estado === "enviando" && (c._local || c._archivo) ? `<b class="avance">0%</b>` : ""}${horaMsg(c.creado)}${marca ? `<span class="marca">${marca}</span>` : ""}${puede ? `<button type="button" class="chat-borrar" data-borrar-com="${c.id}" data-ruta="${esc(c.foto_path || "")}">Eliminar</button>` : ""}</span>
+    </div></div>`;
+}
+const htmlChat = (lista, urls) => !lista.length
+  ? `<div class="chat-vacio"><span aria-hidden="true">💬</span><p><b>Aún no hay mensajes.</b><br>Escribe avances, dudas o acuerdos, o manda una foto del trabajo.</p></div>`
+  : lista.map((c, i) => htmlMensaje(c, lista[i - 1], urls)).join("");
+
+// ---------- La ventana del chat (se crea una sola vez) ----------
+document.body.insertAdjacentHTML("beforeend", `<dialog id="chat" class="chat" aria-labelledby="chat-titulo">
+  <div class="chat-cab">
+    <button type="button" class="btn-icono chat-cerrar" data-chat-cerrar aria-label="Cerrar el chat">←</button>
+    <button type="button" class="chat-tarea" id="chat-tarea" title="Ver la tarea completa"><strong id="chat-titulo"></strong><small id="chat-sub"></small></button>
+    <span id="chat-personas"></span>
+  </div>
+  <div class="chat-cuerpo">
+    <div class="lista-comentarios chat-lista" id="chat-lista" aria-live="polite"></div>
+    <button type="button" class="chat-bajar oculto" id="chat-bajar" aria-label="Ir al último mensaje">↓<span></span></button>
+  </div>
+  <form class="nuevo-comentario chat-redactar" id="chat-form" autocomplete="off" novalidate>
+    <div class="previa oculto"></div>
+    <div class="chat-barra">
+      <label class="chat-adjuntar" title="Adjuntar archivo o foto de la galería"><span aria-hidden="true">📎</span><input type="file" name="archivo" aria-label="Adjuntar archivo o foto" /></label>
+      <textarea name="texto" rows="1" placeholder="Mensaje" aria-label="Mensaje"></textarea>
+      <label class="chat-adjuntar chat-camara" title="Tomar una foto"><span aria-hidden="true">📷</span><input type="file" name="camara" accept="image/*" capture="environment" aria-label="Tomar una foto" /></label>
+      <button type="submit" class="chat-enviar" aria-label="Enviar">➤</button>
+    </div>
+  </form>
+  <div class="chat-visor oculto" id="chat-visor" role="dialog" aria-label="Foto"><img alt="Foto" /><button type="button" class="btn-icono" aria-label="Cerrar la foto">✕</button></div>
+</dialog>`);
+const chatDlg = $("#chat"), chatForm = $("#chat-form"), chatLista = $("#chat-lista"), chatBajar = $("#chat-bajar"), chatVisor = $("#chat-visor");
+let chatRef = null, chatDatos = [], adjuntoChat = null, nuevosAbajo = 0;
+const chatCache = new Map();   // tarea → mensajes ya cargados (para abrir al instante)
+const borradores = new Map();  // lo que dejaste escrito en cada chat
+const tecladoFisico = () => matchMedia("(pointer: fine)").matches;
+const crecerTexto = (ta) => { ta.style.height = "auto"; ta.style.height = Math.min(ta.scrollHeight, 140) + "px"; };
+const confirmados = () => chatDatos.filter((c) => !c._estado);
+
+function textoSubChat(t) {
+  return [proyecto(t.proyecto_id)?.nombre || "📥 Bandeja", t.fecha_limite && `📅 ${formatoFecha(t.fecha_limite)}`, hecha(t) ? "✓ Completada" : ESTADOS[t.estado]].filter(Boolean).join(" · ");
+}
+// Quién participa (sin ti), con punto verde si está en línea
+function pintarPersonasChat() {
+  const t = chatRef && tarea(chatRef.tarea_id); if (!t) return;
+  const ids = [...new Set([...asignadosDe(t), t.creado_por])].filter((u) => u && u !== E.yo.id).slice(0, 4);
+  $("#chat-personas").innerHTML = ids.map((u) => { const p = perfil(u), vivo = E.enLinea.has(u);
+    return p ? `<span class="cp ${vivo ? "en-linea" : ""}" title="${esc(p.nombre)}${vivo ? " · en línea" : ""}">${avatar(p)}</span>` : ""; }).join("");
+}
+// «… está escribiendo»: se avisa por el canal del equipo (como mucho cada 2,5 s) y dura 4 s
+const escribiendo = new Map();
+let ultimoAvisoEscribiendo = 0;
+function avisarEscribiendo() {
+  if (!chatRef || !canalPresencia?.send || Date.now() - ultimoAvisoEscribiendo < 2500) return;
+  ultimoAvisoEscribiendo = Date.now();
+  try { canalPresencia.send({ type: "broadcast", event: "escribiendo", payload: { tarea: chatRef.tarea_id, usuario: E.yo.id } })?.catch?.(() => {}); } catch {}
+}
+function mostrarEscribiendo(p) {
+  if (!p || !chatRef || p.tarea !== chatRef.tarea_id || p.usuario === E.yo?.id) return;
+  clearTimeout(escribiendo.get(p.usuario));
+  escribiendo.set(p.usuario, setTimeout(() => { escribiendo.delete(p.usuario); pintarSubChat(); }, 4000));
+  pintarSubChat();
+}
+function pintarSubChat() {
+  const t = chatRef && tarea(chatRef.tarea_id), sub = $("#chat-sub"); if (!t) return;
+  const quienes = [...escribiendo.keys()].map((u) => (perfil(u)?.nombre || "Alguien").split(" ")[0]);
+  sub.classList.toggle("escribiendo", quienes.length > 0);
+  sub.textContent = quienes.length ? `${quienes.join(" y ")} ${quienes.length > 1 ? "están" : "está"} escribiendo…` : textoSubChat(t);
+}
+
+function abrirChat(t) {
+  if (!t) return aviso("No se encontró la tarea (puede que ya no la tengas asignada).", true);
+  if (chatRef?.tarea_id && chatRef.tarea_id !== t.id) borradores.set(chatRef.tarea_id, chatForm.texto.value);
+  chatRef = { tarea_id: t.id };
+  escribiendo.forEach((x) => clearTimeout(x)); escribiendo.clear();
+  $("#chat-titulo").textContent = t.titulo;
+  pintarSubChat(); pintarPersonasChat();
+  chatLista.hilo = chatRef; chatLista.dataset.hilo = claveHilo(chatRef);
+  // Abre al instante con lo que ya se había cargado; luego se actualiza solo
+  const cache = chatCache.get(t.id);
+  chatDatos = cache ? [...cache] : [];
+  const urls = urlsDe(chatDatos);
+  chatLista.innerHTML = cache ? htmlChat(chatDatos, urls) : `<div class="spinner chico"></div>`;
+  chatLista.dataset.firma = cache ? firmaChat(chatDatos, urls) : ""; chatLista.dataset.cargado = cache ? "1" : "";
+  chatForm.texto.value = borradores.get(t.id) || ""; ponerAdjunto(null);
+  if (!chatDlg.open) chatDlg.showModal();
+  crecerTexto(chatForm.texto); ajustarChat(); bajarChat();
+  cargarHilo(chatRef, chatLista);
+  marcarChatVisto(t.id);
+  if (tecladoFisico()) setTimeout(() => chatForm.texto.focus(), 60);
+}
+// Lo que trae el servidor (al abrir, al volver a la app o si algo cambió)
+function pintarChat(l, data, urls) {
+  if (l !== chatLista || !chatRef) return;
+  chatCache.set(chatRef.tarea_id, data);
+  const pend = chatDatos.filter((c) => c._estado), firma = firmaChat(data, urls);
+  if (l.dataset.firma === firma && !pend.length && l.dataset.cargado) return;  // nada cambió: no se repinta
+  const abajo = !l.dataset.cargado || l.dataset.abajo !== "0";
+  chatDatos = [...data, ...pend];
+  l.innerHTML = htmlChat(chatDatos, urls);
+  l.dataset.firma = firma; l.dataset.cargado = "1";
+  if (abajo) bajarChat();
+}
+// Un mensaje nuevo (de otra persona en vivo, o el mío ya guardado) se agrega sin recargar todo
+async function chatAgregar(c) {
+  if (!chatRef || c.tarea_id !== chatRef.tarea_id || chatDatos.some((x) => x.id === c.id)) return;
+  if (c.foto_path && !urlsFirmadas.get(c.foto_path)) await firmarFotos([c.foto_path]);
+  if (!chatRef || c.tarea_id !== chatRef.tarea_id || chatDatos.some((x) => x.id === c.id)) return;
+  if (escribiendo.has(c.autor_id)) { clearTimeout(escribiendo.get(c.autor_id)); escribiendo.delete(c.autor_id); pintarSubChat(); }
+  // Si es mío y todavía está «enviando…», ese globo se cambia por el guardado
+  if (c.autor_id === E.yo.id) {
+    const p = chatDatos.find((x) => x._estado === "enviando" && x.texto === (c.texto || "") && !!(x._local || x._archivo) === !!c.foto_path);
+    if (p) { p._hecho = c; chatDatos = chatDatos.filter((x) => x !== p); chatLista.querySelector(`.cmsg[data-id="${p.id}"]`)?.remove(); }
+  }
+  const conf = confirmados(), pend = chatDatos.filter((x) => x._estado), abajo = chatLista.dataset.abajo !== "0";
+  $(".chat-vacio", chatLista)?.remove();
+  const html = htmlMensaje(c, conf[conf.length - 1], urlsDe([c]));
+  const antes = pend.length ? chatLista.querySelector(`.cmsg[data-id="${pend[0].id}"]`) : null;
+  antes ? antes.insertAdjacentHTML("beforebegin", html) : chatLista.insertAdjacentHTML("beforeend", html);
+  chatDatos = [...conf, c, ...pend];
+  chatCache.set(chatRef.tarea_id, confirmados());
+  chatLista.dataset.firma = firmaChat(confirmados(), urlsDe(confirmados()));
+  if (abajo || c.autor_id === E.yo.id) bajarChat(true); else { nuevosAbajo++; pintarBajar(); }
+}
+// Un mensaje borrado (aquí o en otro teléfono) desaparece al instante
+function chatQuitar(id) {
+  if (!chatRef || !id || !chatDatos.some((x) => x.id === id)) return;
+  chatDatos = chatDatos.filter((x) => x.id !== id);
+  chatCache.set(chatRef.tarea_id, confirmados());
+  const urls = urlsDe(chatDatos);
+  chatLista.innerHTML = htmlChat(chatDatos, urls); chatLista.dataset.firma = firmaChat(confirmados(), urls);
+}
+function bajarChat(suave = false) {
+  chatLista.scrollTo({ top: chatLista.scrollHeight, behavior: suave ? "smooth" : "auto" });
+  chatLista.dataset.abajo = "1"; nuevosAbajo = 0; pintarBajar();
+  $$("img", chatLista).forEach((im) => { if (!im.complete) im.addEventListener("load", () => { if (chatLista.dataset.abajo === "1") chatLista.scrollTop = chatLista.scrollHeight; }, { once: true }); });
+}
+function pintarBajar() {
+  const ver = chatLista.dataset.abajo === "0";
+  chatBajar.classList.toggle("oculto", !ver);
+  chatBajar.querySelector("span").textContent = ver && nuevosAbajo ? nuevosAbajo : "";
+}
+// En el celular el chat ocupa la pantalla visible: así la caja de escribir queda sobre el teclado
+function ajustarChat() {
+  const vv = window.visualViewport; if (!chatDlg.open) return;
+  if (!vv || innerWidth > 860) { chatDlg.style.removeProperty("--alto-chat"); chatDlg.style.removeProperty("--arriba-chat"); return; }
+  chatDlg.style.setProperty("--alto-chat", vv.height + "px"); chatDlg.style.setProperty("--arriba-chat", vv.offsetTop + "px");
+  if (chatLista.dataset.abajo !== "0") chatLista.scrollTop = chatLista.scrollHeight;
+}
+window.visualViewport?.addEventListener("resize", ajustarChat);
+window.visualViewport?.addEventListener("scroll", ajustarChat);
+chatLista.addEventListener("scroll", () => {
+  const abajo = chatLista.scrollHeight - chatLista.scrollTop - chatLista.clientHeight < 80;
+  chatLista.dataset.abajo = abajo ? "1" : "0"; if (abajo) nuevosAbajo = 0; pintarBajar();
+}, { passive: true });
+chatBajar.addEventListener("click", () => bajarChat(true));
+// Tocar una foto la abre grande dentro del chat; tocar un mensaje propio muestra «Eliminar»
+chatLista.addEventListener("click", (e) => {
+  const img = e.target.closest("img[data-ver]");
+  if (img) { e.stopPropagation(); $("img", chatVisor).src = img.dataset.ver; chatVisor.classList.remove("oculto"); return; }
+  if (e.target.closest("a,button")) return;
+  const m = e.target.closest(".cmsg[data-puede]");
+  $$(".cmsg.sel", chatLista).forEach((x) => x !== m && x.classList.remove("sel"));
+  m?.classList.toggle("sel");
+});
+const cerrarVisor = () => { chatVisor.classList.add("oculto"); $("img", chatVisor).removeAttribute("src"); };
+chatVisor.addEventListener("click", cerrarVisor);
+chatDlg.addEventListener("cancel", (e) => { if (!chatVisor.classList.contains("oculto")) { e.preventDefault(); cerrarVisor(); } });
+chatDlg.addEventListener("click", (e) => { if (e.target === chatDlg || e.target.closest("[data-chat-cerrar]")) chatDlg.close(); });
+chatDlg.addEventListener("close", () => {
+  if (chatRef?.tarea_id) borradores.set(chatRef.tarea_id, chatForm.texto.value);
+  chatRef = null; chatLista.hilo = null; chatLista.dataset.hilo = ""; cerrarVisor();
+  escribiendo.forEach((x) => clearTimeout(x)); escribiendo.clear();
+});
+$("#chat-tarea").addEventListener("click", () => {
+  const id = chatRef?.tarea_id; chatDlg.close();
+  if (id && !(modal.open && modalTareaId === id)) modalTarea(tarea(id));
+});
+// Adjuntos: 📎 (archivo o galería) y 📷 (cámara); se ven arriba de la caja antes de enviar
+function ponerAdjunto(file) {
+  adjuntoChat = file || null;
+  chatForm.archivo.value = ""; chatForm.camara.value = "";
+  const pv = $(".previa", chatForm);
+  if (!adjuntoChat) { pv.classList.add("oculto"); pv.innerHTML = ""; }
+  else {
+    pv.classList.remove("oculto");
+    pv.innerHTML = (adjuntoChat.type.startsWith("image/") ? `<img class="vista-previa" src="${URL.createObjectURL(adjuntoChat)}" alt="" />` : `<span class="archivo">📄 ${esc(adjuntoChat.name)} <small>${fmtTam(adjuntoChat.size)}</small></span>`)
+      + `<button type="button" class="btn-icono chat-quitar" title="Quitar" aria-label="Quitar el adjunto">✕</button>`;
+  }
+  chatForm.classList.toggle("con-adjunto", !!adjuntoChat);
+}
+chatForm.archivo.addEventListener("change", () => ponerAdjunto(chatForm.archivo.files[0]));
+chatForm.camara.addEventListener("change", () => ponerAdjunto(chatForm.camara.files[0]));
+chatForm.addEventListener("click", (e) => { if (e.target.closest(".chat-quitar")) { e.stopPropagation(); ponerAdjunto(null); } });
+chatForm.texto.addEventListener("input", () => {
+  crecerTexto(chatForm.texto);
+  chatForm.classList.toggle("con-texto", chatForm.texto.value.trim() !== "");
+  if (chatForm.texto.value) avisarEscribiendo();
+});
+// Con teclado de computadora: Enter envía y Mayús+Enter hace un salto de línea
+chatForm.texto.addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && !e.shiftKey && !e.isComposing && tecladoFisico()) { e.preventDefault(); enviarChat(); }
+});
+chatForm.addEventListener("submit", (e) => { e.preventDefault(); enviarChat(); });
+// El botón ➤ no le quita el foco a la caja: el teclado del celular se queda abierto, como en WhatsApp
+const btnEnviar = $(".chat-enviar", chatForm);
+btnEnviar.addEventListener("mousedown", (e) => e.preventDefault());
+btnEnviar.addEventListener("touchend", (e) => { e.preventDefault(); enviarChat(); });
+async function enviarChat() {
+  const f = chatForm, ref = chatRef; if (!ref) return;
+  const texto = f.texto.value.trim(), archivo = adjuntoChat;
+  if (!texto && !archivo) { f.texto.focus(); return; }
+  const esImg = !!archivo && archivo.type.startsWith("image/");
+  const temp = { id: "tmp-" + Date.now() + Math.random().toString(36).slice(2, 6), tarea_id: ref.tarea_id, autor_id: E.yo.id, texto, creado: new Date().toISOString(),
+    _estado: "enviando", _local: esImg ? URL.createObjectURL(archivo) : null, _archivo: archivo && !esImg ? archivo.name : null };
+  // La caja se limpia al instante y el mensaje aparece de una vez (🕓 mientras se guarda)
+  f.texto.value = ""; crecerTexto(f.texto); f.classList.remove("con-texto"); ponerAdjunto(null); borradores.delete(ref.tarea_id);
+  $(".chat-vacio", chatLista)?.remove();
+  chatLista.insertAdjacentHTML("beforeend", htmlMensaje(temp, chatDatos[chatDatos.length - 1], {}));
+  chatDatos.push(temp); bajarChat(true);
+  const nodo = () => chatLista.querySelector(`.cmsg[data-id="${temp.id}"]`);
+  try {
+    const fila = await guardarComentario(ref, texto, archivo, (pct) => { const a = nodo()?.querySelector(".avance"); if (a) a.textContent = pct + "%"; });
+    if (fila?.foto_path && temp._local) urlsFirmadas.set(fila.foto_path, { url: temp._local, vence: Date.now() + 3000000 });  // la foto ya está en el teléfono
+    if (!temp._hecho) { chatDatos = chatDatos.filter((x) => x !== temp); nodo()?.remove(); }
+    if (fila && chatRef?.tarea_id === ref.tarea_id) await chatAgregar(fila);
+    else if (chatRef?.tarea_id === ref.tarea_id) cargarHilo(ref, chatLista);
+    marcarChatVisto(ref.tarea_id);
+    pintarLanzadorChat(ref.tarea_id);
+  } catch (err) {
+    chatDatos = chatDatos.filter((x) => x !== temp); nodo()?.remove();
+    if (chatRef?.tarea_id === ref.tarea_id && !f.texto.value && texto) { f.texto.value = texto; crecerTexto(f.texto); f.classList.add("con-texto"); }
+    if (chatRef?.tarea_id === ref.tarea_id && archivo && !adjuntoChat) ponerAdjunto(archivo);
+    aviso(esErrorRed(err) ? "No se pudo enviar: revisa tu señal e intenta de nuevo." : errorTexto(err), true);
+  }
+}
+// Al volver a la app (el teléfono estuvo bloqueado) el chat abierto se pone al día
+document.addEventListener("visibilitychange", () => { if (!document.hidden && chatDlg.open && chatRef) cargarHilo(chatRef, chatLista); });
+// Barras «Chat de la tarea» y resultados de búsqueda: abren el chat desde cualquier ventana
+document.addEventListener("click", (e) => {
+  const b = e.target.closest("[data-chat-abrir]"); if (!b) return;
+  e.preventDefault(); abrirChat(tarea(b.dataset.chatAbrir));
+});
 
 // ---------- Proyecto (admin): datos, miembros, fases y plantillas ----------
 // ---------- Equipo del proyecto (se cambia con un toque) ----------
@@ -3807,7 +4135,7 @@ function modalNuevaClave() {
 // =====================================================================
 //  ARRANQUE
 // =====================================================================
-const VERSION_APP = "3.27";
+const VERSION_APP = "3.28";
 // Versión nueva instalada: se borran los datos guardados de la anterior.
 // La sesión, el tema y los cambios sin enviar se conservan (nadie tiene que volver a entrar).
 try {
@@ -3837,7 +4165,7 @@ if ("serviceWorker" in navigator) {
       const html = await (await fetch("index.html?nc=" + Date.now(), { cache: "no-store" })).text();
       const v = html.match(/app\.js\?v=([\w.]+)/)?.[1];
       if (v && v.localeCompare(VERSION_APP, undefined, { numeric: true }) > 0) {
-        if (modal.open) return aviso("Hay una versión nueva: se actualizará al cerrar esta ventana");
+        if (modal.open || chatDlg.open) return aviso("Hay una versión nueva: se actualizará al cerrar esta ventana");
         actualizarApp(v);
       }
     } catch { /* sin conexión */ }
@@ -3846,8 +4174,9 @@ if ("serviceWorker" in navigator) {
   document.addEventListener("visibilitychange", () => { if (!document.hidden) revisarVersion(); });
   setInterval(revisarVersion, 600000);
   modal.addEventListener("close", () => setTimeout(revisarVersion, 300));
+  chatDlg.addEventListener("close", () => setTimeout(revisarVersion, 300));
   let recargado = false;
-  navigator.serviceWorker.addEventListener("controllerchange", () => { if (!recargado && !modal.open && !actualizando) { recargado = true; location.reload(); } });
+  navigator.serviceWorker.addEventListener("controllerchange", () => { if (!recargado && !modal.open && !chatDlg.open && !actualizando) { recargado = true; location.reload(); } });
 }
 matchMedia("(prefers-color-scheme: dark)").addEventListener?.("change", () => aplicarApariencia());
 iniciar();
