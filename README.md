@@ -91,6 +91,11 @@ Los cambios se ven al instante en todos los dispositivos (tiempo real).
 - El buscador «dormido» ya no deja ver encimado el texto de abajo.
 - Solo cambia la app (no hay migración).
 
+## Novedades v3.27 · Ícono azul
+- **Ícono de la app en azul** (degradado #3b82f6 → #1d4ed8 con ✓ blanco), sin transparencias: `apple-touch-icon.png` (180), `icon-192.png` e `icon-512.png`. El color de la barra de Android (`theme_color`) también es azul.
+- **El logo ✓ dentro de la app es siempre azul**: ya no cambia con el tema (Sol, Océano, Coral) ni con el modo oscuro.
+- iPhone: el ícono se guarda al agregar la app a la pantalla de inicio. Para ver el nuevo hay que quitarla y volver a agregarla desde Safari (eso cierra la sesión y apaga los avisos en ese teléfono: hay que entrar y activar 🔔 de nuevo). Si el iPhone tiene los íconos en estilo Oscuro, Tintado o Transparente, iOS los transforma y una app web no puede evitarlo; para verlo siempre azul: mantener presionada la pantalla de inicio → Editar → Personalizar → Predeterminado.
+
 ## Novedades v3.26 · Colores por estado, días hábiles, feriados y seguimiento
 - **Color completo de la tarea según cómo va**: 🔵 en proceso, 🔴 atrasada (con «Atrasada N días»), 🟢 terminada. Aplica en listas, tarjetas del tablero, actividades de las etapas y calendario.
 - **💬 y 📎** con su número en cada tarea que tenga comentarios o archivos/fotos.
