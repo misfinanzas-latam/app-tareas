@@ -6,8 +6,8 @@
   <title>Tareas</title>
   <meta name="theme-color" content="#121211" />
   <link rel="manifest" href="manifest.json" />
-  <link rel="icon" href="icon-192.png" />
-  <link rel="apple-touch-icon" href="icon-192.png" />
+  <link rel="icon" href="icon-192.png?v=3.27" />
+  <link rel="apple-touch-icon" href="apple-touch-icon.png?v=3.27" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="mobile-web-app-capable" content="yes" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -18,7 +18,7 @@
     try { const a = JSON.parse(localStorage.getItem("apariencia") || "{}");
       for (const k of ["tema", "modo", "fondo"]) if (a[k]) document.documentElement.dataset[k] = a[k]; } catch (e) {}
   </script>
-  <link rel="stylesheet" href="styles.css?v=3.26" />
+  <link rel="stylesheet" href="styles.css?v=3.27" />
 </head>
 <body>
   <div class="fondo-deco"><i></i><i></i><i></i></div>
@@ -115,6 +115,6 @@
   <dialog id="modal"><div id="modal-cuerpo"></div></dialog>
   <div id="aviso" class="aviso"></div>
 
-  <script type="module" src="app.js?v=3.26"></script>
+  <script type="module" src="app.js?v=3.27"></script>
 </body>
 </html>
