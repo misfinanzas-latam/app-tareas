@@ -1,8 +1,9 @@
 // Service worker: instalación, carga rápida y notificaciones push.
 // Los datos siempre vienen en vivo de Supabase (no se guardan en caché).
 // Si cambias archivos de la app, sube el número de versión.
-const VERSION = "tareas-v23";
+const VERSION = "tareas-v24";
 const ARCHIVOS = ["./", "index.html", "config.js", "manifest.json", "icon-192.png", "icon-512.png"];
+const INSIGNIA = "tareas-insignia";  // cuántos mensajes sin leer muestra la burbuja roja del ícono
 
 self.addEventListener("install", (e) => {
   e.waitUntil(caches.open(VERSION).then((c) => c.addAll(ARCHIVOS)));
@@ -10,7 +11,7 @@ self.addEventListener("install", (e) => {
 });
 
 self.addEventListener("activate", (e) => {
-  e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k !== VERSION).map((k) => caches.delete(k)))));
+  e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k !== VERSION && k !== INSIGNIA).map((k) => caches.delete(k)))));
   self.clients.claim();
 });
 
@@ -40,7 +41,7 @@ self.addEventListener("push", (e) => {
   // Comentario en una tarea: al tocar el aviso se abre directo el chat de esa tarea
   const esChat = (d.title || "").startsWith("💬") && (d.url || "").includes("#t/");
   if (esChat) d.url = d.url.replace("#t/", "#chat/");
-  e.waitUntil(self.registration.showNotification(d.title || "Tareas", {
+  e.waitUntil(Promise.all([esChat ? sumarInsignia() : null, self.registration.showNotification(d.title || "Tareas", {
     body: d.body || "",
     icon: "icon-192.png",
     badge: "icon-192.png",
@@ -50,8 +51,20 @@ self.addEventListener("push", (e) => {
     data: { url: d.url || "./" },
     // Acciones rápidas (Android y computadora): marcar hecha sin entrar a buscarla
     actions: !esChat && (d.url || "").includes("#t/") && !(d.title || "").includes("Completada") ? [{ action: "hecha", title: "✓ Marcar hecha" }, { action: "abrir", title: "Abrir" }] : [],
-  }));
+  })]));
 });
+// Cada mensaje nuevo que llega con la app cerrada (o en segundo plano) suma 1 a la burbuja roja del ícono (al abrir, la app pone el número exacto)
+async function sumarInsignia() {
+  if (!self.navigator?.setAppBadge) return;
+  try {
+    const ventanas = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+    if (ventanas.some((v) => v.visibilityState === "visible")) return;  // con la app a la vista, ella pone el número exacto
+    const c = await caches.open(INSIGNIA), r = await c.match("n");
+    const n = (r ? parseInt(await r.text(), 10) || 0 : 0) + 1;
+    await c.put("n", new Response(String(n)));
+    await self.navigator.setAppBadge(n);
+  } catch { /* este teléfono no muestra burbujas en el ícono */ }
+}
 
 // Al tocar la notificación: abre la app (o la enfoca) en la tarea
 self.addEventListener("notificationclick", (e) => {
