@@ -91,6 +91,16 @@ Los cambios se ven al instante en todos los dispositivos (tiempo real).
 - El buscador «dormido» ya no deja ver encimado el texto de abajo.
 - Solo cambia la app (no hay migración).
 
+## Novedades v3.30 · Chat con aspecto moderno y Equipo al día
+- **Chat renovado**, con 3 estilos que cada quien elige en *Mi perfil → Apariencia → Estilo del chat*:
+  - **WhatsApp** (el que viene de inicio): fondo beige con dibujos de obra, tus mensajes en verde claro, colita arriba y botón verde.
+  - **iPhone**: fondo blanco, tus mensajes en azul y los de los demás en gris, con colita en el último de cada grupo.
+  - **Moderno**: fondo liso muy suave, burbujas blancas y azules, sin dibujos.
+- En los tres: burbujas planas sin bordes con la **hora y la ✓ adentro**, fotos de orilla a orilla, archivos como tarjeta con su tipo (PDF, XLSX…), encabezado con la «foto» de la tarea en el color de su proyecto y caja de escribir de una sola pieza con 📎 y 📷 adentro. Se ven bien en modo claro y oscuro.
+- Al tocar un mensaje tuyo, «Eliminar» aparece debajo. En la computadora puedes escribir apenas se abre el chat.
+- **Lista de chats** con filas limpias, como en WhatsApp.
+- **Equipo:** «pendientes» ahora cuenta todas las tareas donde está la persona (también como acompañante, no solo como responsable), y «último ingreso» muestra la última vez que abrió la app (antes solo cambiaba al volver a poner la contraseña).
+
 ## Novedades v3.29 · Chats sin leer en un solo botón, burbuja en el ícono y salir deslizando
 - **Botón flotante 💬** (azul, con número rojo de mensajes sin leer): abre la lista de chats, con los **sin leer** arriba (cuántos mensajes, el último y de quién) y luego los **recientes**. «Marcar todo leído» los deja al día. Al cerrar un chat se vuelve a la lista.
 - **El botón se puede mover**: de inicio está junto al ＋ (abajo a la derecha); arrástralo a donde te quede mejor y se queda ahí (cada teléfono recuerda su lugar). Al entrar a la app late si tienes mensajes sin leer.
