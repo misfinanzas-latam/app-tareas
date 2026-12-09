@@ -91,6 +91,14 @@ Los cambios se ven al instante en todos los dispositivos (tiempo real).
 - El buscador «dormido» ya no deja ver encimado el texto de abajo.
 - Solo cambia la app (no hay migración).
 
+## Novedades v3.28 · Chat de la tarea (fluido, como WhatsApp)
+- **💬 grande en cada tarea de las listas**, al borde derecho (fácil con el pulgar): abre el chat sin entrar a la ventana completa. Muestra cuántos mensajes hay y un **punto rojo si hay mensajes nuevos** que no has visto.
+- **Chat**: burbujas (las tuyas a la derecha en azul), separadas por día. Abre al instante, lo que escribes aparece de una vez (🕓 → ✓), el teclado no se cierra y puedes mandar varios seguidos. Los mensajes de los demás llegan en vivo, con «… está escribiendo» y punto verde de quién está en línea. Si estás leyendo arriba, ↓ avisa cuántos mensajes nuevos llegaron.
+- **Fotos y archivos**: 📷 toma la foto directo (se esconde mientras escribes) y 📎 adjunta archivos o fotos de la galería; la foto aparece al instante con el % de subida y al tocarla se ve en grande dentro del chat.
+- En la **ventana de la tarea**, arriba, la barra «Chat de la tarea» muestra el último mensaje y abre el chat (reemplaza la sección de comentarios del final). «📷 Foto de avance» también llega al chat.
+- **Al tocar el aviso de un comentario** se abre directo el chat de esa tarea. Buscar → Comentarios también abre el chat. En computadora, Enter envía y Mayús+Enter hace un salto de línea.
+- Abrir el chat cuenta como haber visto la tarea (Seguimiento). Sin cambios en la base de datos.
+
 ## Novedades v3.27 · Ícono azul
 - **Ícono de la app en azul** (degradado #3b82f6 → #1d4ed8 con ✓ blanco), sin transparencias: `apple-touch-icon.png` (180), `icon-192.png` e `icon-512.png`. El color de la barra de Android (`theme_color`) también es azul.
 - **El logo ✓ dentro de la app es siempre azul**: ya no cambia con el tema (Sol, Océano, Coral) ni con el modo oscuro.
