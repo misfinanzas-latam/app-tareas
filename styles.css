@@ -1485,5 +1485,8 @@ dialog.chat button, dialog.chat label { touch-action: manipulation; -webkit-tap-
 @media (max-width: 860px) {
   dialog.chat { width: 100vw; max-width: 100vw; height: var(--alto-chat, 100dvh); max-height: none; margin: 0; inset: var(--arriba-chat, 0px) 0 auto 0; border-radius: 0; }
   dialog.chat[open] { animation: chat-entra .16s ease-out; }
+  /* Deslizar hacia la derecha para salir: el chat sigue al dedo y al soltar se va (o regresa) suave */
+  dialog.chat { transition: transform .17s ease-out; box-shadow: -10px 0 28px rgb(0 0 0 / .22); }
+  dialog.chat.arrastrando { transition: none; }
   .chat-cab { padding-top: calc(.45rem + env(safe-area-inset-top)); }
 }
