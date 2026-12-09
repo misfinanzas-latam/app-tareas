@@ -1,7 +1,7 @@
 // Service worker: instalación, carga rápida y notificaciones push.
 // Los datos siempre vienen en vivo de Supabase (no se guardan en caché).
 // Si cambias archivos de la app, sube el número de versión.
-const VERSION = "tareas-v21";
+const VERSION = "tareas-v22";
 const ARCHIVOS = ["./", "index.html", "config.js", "manifest.json", "icon-192.png", "icon-512.png"];
 
 self.addEventListener("install", (e) => {
@@ -37,6 +37,9 @@ self.addEventListener("fetch", (e) => {
 self.addEventListener("push", (e) => {
   let d = {};
   try { d = e.data ? e.data.json() : {}; } catch { d = { title: "Tareas", body: e.data?.text() || "" }; }
+  // Comentario en una tarea: al tocar el aviso se abre directo el chat de esa tarea
+  const esChat = (d.title || "").startsWith("💬") && (d.url || "").includes("#t/");
+  if (esChat) d.url = d.url.replace("#t/", "#chat/");
   e.waitUntil(self.registration.showNotification(d.title || "Tareas", {
     body: d.body || "",
     icon: "icon-192.png",
@@ -46,7 +49,7 @@ self.addEventListener("push", (e) => {
     requireInteraction: (d.title || "").includes("Recordatorio"),
     data: { url: d.url || "./" },
     // Acciones rápidas (Android y computadora): marcar hecha sin entrar a buscarla
-    actions: (d.url || "").includes("#t/") && !(d.title || "").includes("Completada") ? [{ action: "hecha", title: "✓ Marcar hecha" }, { action: "abrir", title: "Abrir" }] : [],
+    actions: !esChat && (d.url || "").includes("#t/") && !(d.title || "").includes("Completada") ? [{ action: "hecha", title: "✓ Marcar hecha" }, { action: "abrir", title: "Abrir" }] : [],
   }));
 });
 
