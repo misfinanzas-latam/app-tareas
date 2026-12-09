@@ -1391,3 +1391,6 @@ select:disabled { opacity: .55; cursor: not-allowed; }
 .lt-titulo { font-weight: 700; color: var(--texto-2); }
 /* El interruptor de «Saltar feriados» no hereda el alto de los campos */
 .prop .check-inline input[type=checkbox] { min-height: 0; padding: 0; width: 38px; height: 22px; }
+
+/* ---------- v3.27 · Logo de Tareas siempre azul (no cambia con el tema ni con el modo oscuro) ---------- */
+.logo, .auth-hero .logo { background: linear-gradient(180deg, #3b82f6, #1d4ed8); color: #fff; }
