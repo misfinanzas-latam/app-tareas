@@ -266,6 +266,7 @@ $("#btn-salir").onclick = async () => {
     const sub = await reg?.pushManager.getSubscription();
     if (sub) { await sb.from("push_suscripciones").delete().eq("endpoint", sub.endpoint); await sub.unsubscribe(); }
   } catch { /* sin avisos en este navegador */ }
+  await ponerInsignia(0);
   await sb.auth.signOut();
   location.hash = ""; location.reload();
 };
@@ -368,6 +369,7 @@ async function cargarTodo() {
   E.yo = perfil(E.yo.id) || E.yo;
   document.body.classList.toggle("es-admin", esAdmin());
   document.body.classList.toggle("es-invitado", esInvitado());
+  contarSinLeer();
 }
 // Recargas sin amontonarse: si llega otra mientras una está en curso, se hace una sola más al terminar
 let cargaEnCurso = null, cargaOtraVez = false;
@@ -387,7 +389,7 @@ const indexarConteos = () => (conteosMap = new Map((E.conteos || []).map((x) => 
 let recargaConteos;
 const refrescarConteos = () => { clearTimeout(recargaConteos); recargaConteos = setTimeout(async () => {
   const { data, error } = await sb.from("conteo_comentarios").select("tarea_id,comentarios,adjuntos,ultimo").limit(20000);
-  if (!error && data) { E.conteos = data; indexarConteos(); render(); } }, 800); };
+  if (!error && data) { E.conteos = data; indexarConteos(); render(); contarSinLeer(); } }, 800); };
 const esErrorRed = (err) => !navigator.onLine || /Failed to fetch|NetworkError|Load failed|network|fetch/i.test(err?.message || String(err || ""));
 function guardarCacheDatos() {
   try { const d = { yo: E.yo, t: Date.now() }; CLAVES_DATOS.forEach((k) => (d[k] = E[k])); localStorage.setItem("cache-datos", JSON.stringify(d)); } catch {}
@@ -437,7 +439,7 @@ function suscribirCambios() {
   // Feriados (cambian las repeticiones) y lecturas (página de seguimiento del admin)
   canal.on("postgres_changes", { event: "*", schema: "public", table: "feriados" }, () => recargarFeriados().then(() => render()));
   canal.on("postgres_changes", { event: "*", schema: "public", table: "lecturas" }, (p) => {
-    const x = p.new; if (x?.usuario_id && x.usuario_id === E.yo?.id) { E.misLecturas.set(x.tarea_id, x.visto); pintarPuntosChat(x.tarea_id); }
+    const x = p.new; if (x?.usuario_id && x.usuario_id === E.yo?.id) { E.misLecturas.set(x.tarea_id, x.visto); pintarPuntosChat(x.tarea_id); contarSinLeer(); }
     E.recargarLecturas?.();
   });
   // Comentario nuevo o borrado: se actualizan las cajas abiertas de ese hilo (página y ventana) y los conteos 💬 📎
@@ -3370,6 +3372,7 @@ async function marcarChatVisto(id) {
   if (error) return;
   const { data } = await sb.from("lecturas").select("visto").eq("tarea_id", id).eq("usuario_id", E.yo.id).maybeSingle();
   if (data?.visto) { E.misLecturas.set(id, data.visto); pintarPuntosChat(id); }
+  contarSinLeer();
 }
 // Barra de la ventana de la tarea: muestra el último mensaje y abre el chat
 function lanzadorChatHTML(t) {
@@ -3491,7 +3494,8 @@ function abrirChat(t) {
   chatLista.innerHTML = cache ? htmlChat(chatDatos, urls) : `<div class="spinner chico"></div>`;
   chatLista.dataset.firma = cache ? firmaChat(chatDatos, urls) : ""; chatLista.dataset.cargado = cache ? "1" : "";
   chatForm.texto.value = borradores.get(t.id) || ""; ponerAdjunto(null);
-  if (!chatDlg.open) chatDlg.showModal();
+  chatDlg.style.transform = ""; chatDlg.classList.remove("arrastrando");
+  if (!chatDlg.open) { chatDlg.showModal(); pistaSalirChat(); }
   crecerTexto(chatForm.texto); ajustarChat(); bajarChat();
   cargarHilo(chatRef, chatLista);
   marcarChatVisto(t.id);
@@ -3642,6 +3646,49 @@ async function enviarChat() {
     aviso(esErrorRed(err) ? "No se pudo enviar: revisa tu señal e intenta de nuevo." : errorTexto(err), true);
   }
 }
+// Salir deslizando hacia la derecha desde cualquier parte (como el «atrás» del iPhone o WhatsApp).
+// Solo cuenta si el dedo va claramente a la derecha: subir o bajar entre los mensajes funciona igual que siempre.
+function deslizarParaCerrar(chatDlg) {
+  let x0 = 0, y0 = 0, t0 = 0, dx = 0, decidido = true, arrastrando = false;
+  const ancho = () => chatDlg.getBoundingClientRect().width || innerWidth;
+  chatDlg.addEventListener("touchstart", (e) => {
+    arrastrando = false; decidido = true;
+    if (e.touches.length !== 1 || !chatVisor.classList.contains("oculto") || e.target.closest("textarea, input")) return;
+    x0 = e.touches[0].clientX; y0 = e.touches[0].clientY; t0 = Date.now(); dx = 0; decidido = false;
+  }, { passive: true });
+  chatDlg.addEventListener("touchmove", (e) => {
+    if (decidido && !arrastrando) return;
+    const mx = e.touches[0].clientX - x0, my = e.touches[0].clientY - y0;
+    if (!decidido) {
+      if (Math.abs(mx) < 10 && Math.abs(my) < 10) return;
+      decidido = true;
+      arrastrando = mx > 0 && Math.abs(mx) > Math.abs(my) * 1.3;
+      if (!arrastrando) return;
+      chatDlg.classList.add("arrastrando");
+    }
+    e.preventDefault();
+    dx = Math.max(0, mx);
+    chatDlg.style.transform = `translateX(${dx}px)`;
+  }, { passive: false });
+  const soltar = () => {
+    if (!arrastrando) return;
+    arrastrando = false; chatDlg.classList.remove("arrastrando");
+    const rapido = dx / Math.max(1, Date.now() - t0) > 0.5 && dx > 40;
+    if (dx > ancho() * 0.28 || rapido) {
+      chatDlg.style.transform = `translateX(${ancho()}px)`;
+      setTimeout(() => { chatDlg.close(); chatDlg.style.transform = ""; }, 170);
+    } else chatDlg.style.transform = "";
+  };
+  chatDlg.addEventListener("touchend", soltar);
+  chatDlg.addEventListener("touchcancel", soltar);
+}
+deslizarParaCerrar(chatDlg);
+// Las primeras 2 veces en el celular se recuerda cómo salir rápido
+function pistaSalirChat() {
+  if (tecladoFisico()) return;
+  let n = 0; try { n = +localStorage.getItem("pista-chat") || 0; localStorage.setItem("pista-chat", n + 1); } catch {}
+  if (n < 2) setTimeout(() => { if (chatDlg.open) aviso("👉 Para salir del chat, deslízalo hacia la derecha"); }, 900);
+}
 // Al volver a la app (el teléfono estuvo bloqueado) el chat abierto se pone al día
 document.addEventListener("visibilitychange", () => { if (!document.hidden && chatDlg.open && chatRef) cargarHilo(chatRef, chatLista); });
 // Barras «Chat de la tarea» y resultados de búsqueda: abren el chat desde cualquier ventana
@@ -3649,6 +3696,156 @@ document.addEventListener("click", (e) => {
   const b = e.target.closest("[data-chat-abrir]"); if (!b) return;
   e.preventDefault(); abrirChat(tarea(b.dataset.chatAbrir));
 });
+
+// =====================================================================
+//  CHATS SIN LEER: un solo botón flotante (se puede mover) + burbuja roja en el ícono de la app
+// =====================================================================
+// Mensajes sin leer = mensajes de otras personas después de la última vez que abriste esa tarea o su chat.
+let sinLeer = { total: 0, porTarea: new Map() };   // tarea → { n, ultimo }
+let contandoSinLeer = null, avisoEntrada = false;
+function contarSinLeer() {
+  clearTimeout(contarSinLeer.t);
+  contarSinLeer.t = setTimeout(async () => {
+    if (!E.yo || contandoSinLeer) return;
+    contandoSinLeer = (async () => {
+      const tareas = E.tareas.filter((t) => chatNuevo(t)).slice(0, 300);
+      const porTarea = new Map();
+      if (tareas.length) {
+        const desdeDe = (t) => Math.max(CORTE_CHAT, Date.parse(E.misLecturas.get(t.id) || 0) || 0);
+        const desde = new Date(Math.min(...tareas.map(desdeDe))).toISOString();
+        const { data, error } = await sb.from("comentarios").select("id,tarea_id,autor_id,texto,creado,foto_path")
+          .in("tarea_id", tareas.map((t) => t.id)).gt("creado", desde).neq("autor_id", E.yo.id).order("creado", { ascending: false }).limit(2000);
+        if (error) return;
+        const limite = new Map(tareas.map((t) => [t.id, desdeDe(t)]));
+        for (const c of data || []) {
+          if (Date.parse(c.creado) <= limite.get(c.tarea_id)) continue;
+          const x = porTarea.get(c.tarea_id) || { n: 0, ultimo: c };
+          x.n++; porTarea.set(c.tarea_id, x);
+        }
+      }
+      const antes = sinLeer.total;
+      sinLeer = { total: [...porTarea.values()].reduce((a, x) => a + x.n, 0), porTarea };
+      pintarBotonChats(!avisoEntrada || sinLeer.total > antes);
+      avisoEntrada = true;
+      ponerInsignia(sinLeer.total);
+      if (bandejaDlg.open) pintarBandeja();
+    })();
+    try { await contandoSinLeer; } finally { contandoSinLeer = null; }
+  }, 400);
+}
+// Burbuja roja con el número en el ícono de la app (iPhone con avisos activos, Android y computadora con la app instalada)
+async function ponerInsignia(n) {
+  document.title = n ? `(${n}) Tareas` : "Tareas";
+  try { if (n) await navigator.setAppBadge?.(n); else await navigator.clearAppBadge?.(); } catch {}
+  try { const c = await caches.open("tareas-insignia"); await c.put("n", new Response(String(n))); } catch {}  // el aviso de un comentario suma desde aquí
+}
+
+// ---------- Botón flotante 💬: cada quien lo pone donde le quede mejor (se arrastra y se queda ahí) ----------
+$("#app").insertAdjacentHTML("beforeend", `<button type="button" class="fab-chats" id="fab-chats" aria-label="Chats"><span class="ico" aria-hidden="true">💬</span><span class="n"></span></button>`);
+const fabChats = $("#fab-chats");
+const leerPosFab = () => { try { return JSON.parse(localStorage.getItem("pos-chats") || "null"); } catch { return null; } };
+function ubicarFab() {
+  const pos = leerPosFab(), w = fabChats.offsetWidth || 60, h = fabChats.offsetHeight || 60;
+  if (!pos) { fabChats.style.left = fabChats.style.top = ""; return; }   // sin mover: el lugar de siempre (abajo a la derecha)
+  const x = Math.min(Math.max(pos.x * innerWidth - w / 2, 6), innerWidth - w - 6);
+  const y = Math.min(Math.max(pos.y * innerHeight - h / 2, 70), innerHeight - h - 6);
+  fabChats.style.left = x + "px"; fabChats.style.top = y + "px";
+}
+function pintarBotonChats(pulso = false) {
+  const n = sinLeer.total;
+  fabChats.classList.toggle("con", n > 0);
+  $(".n", fabChats).textContent = n > 99 ? "99+" : n || "";
+  fabChats.setAttribute("aria-label", n ? `Chats: ${n} ${n === 1 ? "mensaje sin leer" : "mensajes sin leer"}` : "Chats");
+  if (pulso && n) { fabChats.classList.remove("pulso"); void fabChats.offsetWidth; fabChats.classList.add("pulso"); }
+}
+(() => {
+  let arr = null, arrastrado = false;
+  fabChats.addEventListener("pointerdown", (e) => {
+    const r = fabChats.getBoundingClientRect();
+    arr = { x0: e.clientX, y0: e.clientY, l: r.left, t: r.top, w: r.width, h: r.height, movido: false };
+    fabChats.setPointerCapture?.(e.pointerId);
+  });
+  fabChats.addEventListener("pointermove", (e) => {
+    if (!arr) return;
+    const dx = e.clientX - arr.x0, dy = e.clientY - arr.y0;
+    if (!arr.movido && Math.hypot(dx, dy) < 8) return;
+    arr.movido = true; fabChats.classList.add("moviendo");
+    fabChats.style.left = Math.min(Math.max(arr.l + dx, 6), innerWidth - arr.w - 6) + "px";
+    fabChats.style.top = Math.min(Math.max(arr.t + dy, 70), innerHeight - arr.h - 6) + "px";
+  });
+  const soltar = () => {
+    if (!arr) return;
+    arrastrado = arr.movido;
+    if (arr.movido) {
+      const r = fabChats.getBoundingClientRect();
+      try { localStorage.setItem("pos-chats", JSON.stringify({ x: (r.left + r.width / 2) / innerWidth, y: (r.top + r.height / 2) / innerHeight })); } catch {}
+      if (!localStorage.getItem("pos-chats-aviso")) { try { localStorage.setItem("pos-chats-aviso", "1"); } catch {} aviso("📍 Listo: el botón de chats se queda ahí"); }
+    }
+    arr = null; fabChats.classList.remove("moviendo");
+  };
+  fabChats.addEventListener("pointerup", soltar);
+  fabChats.addEventListener("pointercancel", soltar);
+  fabChats.addEventListener("click", () => { if (arrastrado) { arrastrado = false; return; } abrirBandeja(); });
+  addEventListener("resize", ubicarFab);
+  ubicarFab();
+})();
+
+// ---------- Lista de chats: los que tienen mensajes sin leer arriba, luego los recientes ----------
+document.body.insertAdjacentHTML("beforeend", `<dialog id="bandeja-chats" class="chat bandeja-chats" aria-labelledby="bc-titulo">
+  <div class="chat-cab">
+    <button type="button" class="btn-icono chat-cerrar" data-bc-cerrar aria-label="Cerrar">←</button>
+    <div class="bc-tit"><strong id="bc-titulo">💬 Chats</strong><small id="bc-sub"></small></div>
+    <button type="button" class="btn texto chico" id="bc-leer-todo">Marcar todo leído</button>
+  </div>
+  <div class="bc-lista" id="bc-lista"></div>
+</dialog>`);
+const bandejaDlg = $("#bandeja-chats");
+deslizarParaCerrar(bandejaDlg);
+bandejaDlg.addEventListener("click", (e) => { if (e.target === bandejaDlg || e.target.closest("[data-bc-cerrar]")) bandejaDlg.close(); });
+let recientesChats = [];
+async function abrirBandeja() {
+  bandejaDlg.style.transform = "";
+  if (!bandejaDlg.open) bandejaDlg.showModal();
+  pintarBandeja();
+  // Recientes: chats con movimiento en los últimos 14 días (con su último mensaje)
+  const hace14 = Date.now() - 14 * 864e5;
+  const ids = (E.conteos || []).filter((c) => c.ultimo && Date.parse(c.ultimo) > hace14 && tarea(c.tarea_id))
+    .sort((a, b) => Date.parse(b.ultimo) - Date.parse(a.ultimo)).slice(0, 25).map((c) => c.tarea_id);
+  contarSinLeer();
+  if (!ids.length) { recientesChats = []; return pintarBandeja(); }
+  const { data } = await sb.from("comentarios").select("tarea_id,autor_id,texto,creado,foto_path").in("tarea_id", ids).order("creado", { ascending: false }).limit(300);
+  const ult = new Map(); (data || []).forEach((c) => { if (!ult.has(c.tarea_id)) ult.set(c.tarea_id, c); });
+  recientesChats = ids.map((id) => ({ id, ultimo: ult.get(id) || null }));  // si su último mensaje no vino, igual se lista
+  if (bandejaDlg.open) pintarBandeja();
+}
+function filaBandeja(id, c, n) {
+  const t = tarea(id), k = conteosMap.get(id), fecha = c?.creado || k?.ultimo; if (!t || !fecha) return "";
+  const a = c && perfil(c.autor_id), quien = c?.autor_id === E.yo.id ? "Tú" : (a?.nombre || "—").split(" ")[0];
+  const queDice = !c ? `${k?.comentarios || 0} ${k?.comentarios === 1 ? "mensaje" : "mensajes"}`
+    : `${quien}: ${c.texto || (/\.(jpe?g|png|gif|webp|heic)$/i.test(c.foto_path || "") ? "📷 Foto" : "📎 Archivo")}`;
+  const d = new Date(fecha), cuando = isoLocal(d) === hoy() ? horaMsg(fecha) : isoLocal(d) === sumarDias(hoy(), -1) ? "Ayer" : fechaCorta(isoLocal(d));
+  return `<button type="button" class="bc-fila ${n ? "nuevo" : ""}" data-chat-abrir="${id}">
+    ${avatar(a) || `<span class="avatar">💬</span>`}
+    <span class="bc-txt"><b>${esc(t.titulo)}</b><small>${esc(queDice)}</small><span class="bc-proy">${esc(proyecto(t.proyecto_id)?.nombre || "📥 Bandeja")}</span></span>
+    <span class="bc-der"><time>${esc(cuando)}</time>${n ? `<span class="bc-n">${n > 99 ? "99+" : n}</span>` : ""}</span></button>`;
+}
+function pintarBandeja() {
+  const nuevos = [...sinLeer.porTarea.entries()].sort((a, b) => Date.parse(b[1].ultimo.creado) - Date.parse(a[1].ultimo.creado));
+  const otros = recientesChats.filter((x) => !sinLeer.porTarea.has(x.id));
+  $("#bc-sub").textContent = sinLeer.total ? `${sinLeer.total} sin leer en ${nuevos.length} ${nuevos.length === 1 ? "tarea" : "tareas"}` : "Todo leído";
+  $("#bc-leer-todo").classList.toggle("oculto", !nuevos.length);
+  $("#bc-lista").innerHTML = (nuevos.length ? `<h4 class="bc-grupo">Sin leer</h4>${nuevos.map(([id, x]) => filaBandeja(id, x.ultimo, x.n)).join("")}` : `<div class="chat-vacio"><span aria-hidden="true">✅</span><p><b>No tienes mensajes sin leer.</b></p></div>`)
+    + (otros.length ? `<h4 class="bc-grupo">Recientes</h4>${otros.map((x) => filaBandeja(x.id, x.ultimo, 0)).join("")}` : "");
+}
+$("#bc-leer-todo").addEventListener("click", async () => {
+  const ids = [...sinLeer.porTarea.keys()];
+  await Promise.all(ids.map((id) => sb.rpc("marcar_leida", { tarea: id })));
+  const { data } = await sb.from("lecturas").select("tarea_id,visto").eq("usuario_id", E.yo.id).in("tarea_id", ids);
+  (data || []).forEach((x) => { E.misLecturas.set(x.tarea_id, x.visto); pintarPuntosChat(x.tarea_id); });
+  contarSinLeer(); aviso("✓ Todo marcado como leído");
+});
+// Al cerrar un chat que se abrió desde la lista, se vuelve a la lista ya al día
+chatDlg.addEventListener("close", () => { if (bandejaDlg.open) contarSinLeer(); });
 
 // ---------- Proyecto (admin): datos, miembros, fases y plantillas ----------
 // ---------- Equipo del proyecto (se cambia con un toque) ----------
@@ -4135,7 +4332,7 @@ function modalNuevaClave() {
 // =====================================================================
 //  ARRANQUE
 // =====================================================================
-const VERSION_APP = "3.28";
+const VERSION_APP = "3.29";
 // Versión nueva instalada: se borran los datos guardados de la anterior.
 // La sesión, el tema y los cambios sin enviar se conservan (nadie tiene que volver a entrar).
 try {
