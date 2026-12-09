@@ -91,6 +91,13 @@ Los cambios se ven al instante en todos los dispositivos (tiempo real).
 - El buscador «dormido» ya no deja ver encimado el texto de abajo.
 - Solo cambia la app (no hay migración).
 
+## Novedades v3.29 · Chats sin leer en un solo botón, burbuja en el ícono y salir deslizando
+- **Botón flotante 💬** (azul, con número rojo de mensajes sin leer): abre la lista de chats, con los **sin leer** arriba (cuántos mensajes, el último y de quién) y luego los **recientes**. «Marcar todo leído» los deja al día. Al cerrar un chat se vuelve a la lista.
+- **El botón se puede mover**: de inicio está junto al ＋ (abajo a la derecha); arrástralo a donde te quede mejor y se queda ahí (cada teléfono recuerda su lugar). Al entrar a la app late si tienes mensajes sin leer.
+- **Burbuja roja en el ícono de la app** con la cantidad de mensajes sin leer (iPhone con avisos 🔔 activos, Android y computadora con la app instalada). Con la app cerrada, cada aviso de comentario suma 1; al abrirla se pone el número exacto. En la computadora también se ve en la pestaña: «(4) Tareas». Si lees los mensajes en otro equipo, la burbuja de este teléfono se corrige al abrir la app en él.
+- **Desliza hacia la derecha para salir** del chat o de la lista de chats (como el «atrás» del iPhone o WhatsApp). Las primeras 2 veces aparece la pista. Siguen funcionando la flecha ←, el «atrás» de Android y Esc.
+- Al final de las listas queda espacio para que la última tarea no quede debajo de los botones flotantes. Sin cambios en la base de datos.
+
 ## Novedades v3.28 · Chat de la tarea (fluido, como WhatsApp)
 - **💬 grande en cada tarea de las listas**, al borde derecho (fácil con el pulgar): abre el chat sin entrar a la ventana completa. Muestra cuántos mensajes hay y un **punto rojo si hay mensajes nuevos** que no has visto.
 - **Chat**: burbujas (las tuyas a la derecha en azul), separadas por día. Abre al instante, lo que escribes aparece de una vez (🕓 → ✓), el teclado no se cierra y puedes mandar varios seguidos. Los mensajes de los demás llegan en vivo, con «… está escribiendo» y punto verde de quién está en línea. Si estás leyendo arriba, ↓ avisa cuántos mensajes nuevos llegaron.
