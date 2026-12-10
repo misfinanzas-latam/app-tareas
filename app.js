@@ -179,7 +179,7 @@ aplicarApariencia();
 const E = {
   yo: null, perfiles: [], proyectos: [], tareas: [], miembros: [], secciones: [],
   etiquetas: [], tareaEtiquetas: [], coasig: [], filtros: [], plantillas: [], recordatorios: [],
-  feriados: [], conteos: [], enLinea: new Map(), misLecturas: new Map(),
+  feriados: [], conteos: [], enLinea: new Map(), misLecturas: new Map(), lecturas: new Map(),
   vista: "hoy", proyectoId: null, pestañaProy: "lista", verTerminados: false,
   persona: "yo", personaProy: "todos",
   calModo: "mes", personaCal: "todos", calRangos: true, calMes: hoy().slice(0, 7), calDia: hoy(), calSemana: lunesDe(hoy()),
@@ -189,6 +189,9 @@ const E = {
 const esAdmin = () => E.yo?.rol === "admin";
 const esInvitado = () => E.yo?.rol === "invitado";
 const perfil = (id) => E.perfiles.find((p) => p.id === id);
+// Autor de un comentario: alguien de la app, o el nombre que trae un comentario de Freedcamp
+const autorDe = (c) => perfil(c?.autor_id) || (c?.autor_externo ? { id: "fc:" + c.autor_externo, nombre: c.autor_externo } : null);
+const nombreAutor = (c) => autorDe(c)?.nombre || "—";
 const proyecto = (id) => E.proyectos.find((p) => p.id === id);
 const seccion = (id) => E.secciones.find((s) => s.id === id);
 const etiqueta = (id) => E.etiquetas.find((x) => x.id === id);
@@ -346,7 +349,7 @@ async function cargarTodo() {
   const extras = Promise.all([
     sb.from("feriados").select("fecha,nombre").order("fecha"),
     sb.from("conteo_comentarios").select("tarea_id,comentarios,adjuntos,ultimo").limit(20000),
-    sb.from("lecturas").select("tarea_id,visto").eq("usuario_id", E.yo.id).limit(20000),
+    sb.from("lecturas").select("tarea_id,usuario_id,visto").limit(20000),   // v3.32: también las de las demás personas de mis tareas
   ]).catch(() => [{}, {}, {}]);
   const r = await Promise.all(consultas);
   const err = r.find((x) => x.error)?.error;
@@ -360,7 +363,10 @@ async function cargarTodo() {
   if (err) aviso("Error al cargar: " + errorTexto(err), true);
   [E.perfiles, E.proyectos, E.tareas, E.miembros, E.secciones, E.etiquetas, E.tareaEtiquetas, E.filtros, E.plantillas, E.recordatorios, E.coasig] = r.map((x) => x.data || []);
   const [fe, co, le] = await extras;
-  if (le?.data && !le.error) E.misLecturas = new Map(le.data.map((x) => [x.tarea_id, x.visto]));
+  if (le?.data && !le.error) {
+    E.lecturas = new Map(le.data.map((x) => [`${x.tarea_id}:${x.usuario_id}`, x]));
+    E.misLecturas = new Map(le.data.filter((x) => x.usuario_id === E.yo.id).map((x) => [x.tarea_id, x.visto]));
+  }
   if (fe?.data && !fe.error) E.feriados = fe.data;
   if (co?.data && !co.error) E.conteos = co.data;
   indexarFeriados(); indexarConteos();
@@ -445,6 +451,7 @@ function suscribirCambios() {
   canal.on("postgres_changes", { event: "*", schema: "public", table: "feriados" }, () => recargarFeriados().then(() => render()));
   canal.on("postgres_changes", { event: "*", schema: "public", table: "lecturas" }, (p) => {
     const x = p.new; if (x?.usuario_id && x.usuario_id === E.yo?.id) { E.misLecturas.set(x.tarea_id, x.visto); pintarPuntosChat(x.tarea_id); contarSinLeer(); }
+    if (x?.tarea_id && x.usuario_id) { E.lecturas.set(`${x.tarea_id}:${x.usuario_id}`, x); lecturaCambio(x); }
     E.recargarLecturas?.();
   });
   // Comentario nuevo o borrado: se actualizan las cajas abiertas de ese hilo (página y ventana) y los conteos 💬 📎
@@ -511,11 +518,13 @@ function leerRuta() {
     if (t && !hecha(t) && puedeEditar(t)) setTimeout(() => alternarCompleta(t.id), 300); else if (!t) aviso("No se encontró la tarea", true); }
   else if (h === "buscar-ya") { history.replaceState(null, "", "#inicio"); E.vista = "inicio"; setTimeout(() => $("#rapida-texto").focus(), 400); }
   else if (h === "nueva") { abrir = "nueva"; E.vista = "inicio"; }
+  else if (h === "pendientes") { abrir = "pendientes"; E.vista = "inicio"; }
   else if (VISTAS.includes(h)) E.vista = h;
   else if (ALIAS[h] || h.startsWith("f/")) { E.vista = "inicio"; E.lista = ALIAS[h] || "hoy"; }
   else E.vista = "inicio";
   render();
   if (abrir === "nueva") { history.replaceState(null, "", "#inicio"); if (!esInvitado()) modalTarea(); }
+  else if (abrir === "pendientes") { history.replaceState(null, "", "#inicio"); setTimeout(abrirPendientes, 500); }
   else if (abrir?.startsWith("chat:")) { history.replaceState(null, "", "#inicio"); abrirChat(tarea(abrir.slice(5))); }
   else if (abrir) {
     history.replaceState(null, "", "#inicio");
@@ -734,7 +743,7 @@ async function abrirReporte(pid) {
   const donde = (c) => c.tarea_id ? tarea(c.tarea_id)?.titulo : c.seccion_id ? "Etapa " + (seccion(c.seccion_id)?.nombre || "") : "Proyecto";
   $("#r-fotos").innerHTML = fotos.length ? fotos.map((c) => `<figure><img src="${esc(urls[c.foto_path] || "")}" alt="" /><figcaption>${esc(donde(c) || "")} · ${fechaCorta(isoLocal(new Date(c.creado)))}</figcaption></figure>`).join("") : `<p class="r-vacio">Sin fotos esta semana.</p>`;
   const textos = coms.filter((c) => c.texto && c.texto !== "📷 Foto de avance");
-  $("#r-coms").innerHTML = textos.length ? `<table><tr><th>Fecha</th><th>Quién</th><th>Dónde</th><th>Comentario</th></tr>${textos.map((c) => `<tr><td>${fechaCorta(isoLocal(new Date(c.creado)))}</td><td>${esc(perfil(c.autor_id)?.nombre || "—")}</td><td>${esc(donde(c) || "")}</td><td>${esc(c.texto)}</td></tr>`).join("")}</table>` : `<p class="r-vacio">Sin comentarios esta semana.</p>`;
+  $("#r-coms").innerHTML = textos.length ? `<table><tr><th>Fecha</th><th>Quién</th><th>Dónde</th><th>Comentario</th></tr>${textos.map((c) => `<tr><td>${fechaCorta(isoLocal(new Date(c.creado)))}</td><td>${esc(nombreAutor(c))}</td><td>${esc(donde(c) || "")}</td><td>${esc(c.texto)}</td></tr>`).join("")}</table>` : `<p class="r-vacio">Sin comentarios esta semana.</p>`;
 }
 
 // Fecha a más de un año (p. ej. 2029 por un error al escribir el año): hay que confirmarla con un segundo toque
@@ -844,6 +853,7 @@ function render() {
   const vistas = { inicio: vistaInicio, calendario: vistaCalendario, completadas: vistaCompletadas, proyectos: vistaProyectos,
     proyecto: vistaProyecto, equipo: vistaEquipo, actividad: vistaActividad, buscar: vistaBuscar, posibles: vistaPosibles, seguimiento: vistaSeguimiento };
   (vistas[E.vista] || vistaInicio)();
+  pintarFranjaPendientes();
 }
 
 const titulo = (t) => ($("#titulo-vista").innerHTML = t);
@@ -874,7 +884,32 @@ function metaTarea(t, { sinProyecto = false, padre = true } = {}) {
   meta.push(...marcasCom(t, { sinCom: true }));
   if (padre && t.parent_id && tarea(t.parent_id)) meta.push(`<span>↳ ${esc(tarea(t.parent_id).titulo)}</span>`);
   if (p && !sinProyecto) meta.push(`<span class="m-proy"><span class="punto" style="background:${esc(p.color)};margin-left:0"></span>${esc(p.nombre)}</span>`);
+  const vistos = chipsVistos(t); if (vistos) meta.push(vistos);
   return meta;
+}
+// v3.32 · A la par de cada tarea: quién de las personas de la tarea ya la vio y cuándo entró por última vez
+// ✓✓ azul = vio la versión actual · ✓✓ gris = la vio antes del último cambio · ○ = no la ha abierto
+const personasTarea = (t) => [...new Set([t.creado_por, t.asignado_a, ...E.coasig.filter((x) => x.tarea_id === t.id).map((x) => x.usuario_id)])]
+  .filter((u) => u && u !== E.yo?.id && perfil(u));
+const cuandoCorto = (ts) => { const d = isoLocal(new Date(ts)), h = hoy();
+  return d === h ? new Date(ts).toLocaleTimeString("es", { hour: "2-digit", minute: "2-digit" }) : d === sumarDias(h, -1) ? "ayer" : fechaCorta(d); };
+function chipsVistos(t) {
+  const ps = personasTarea(t); if (!ps.length) return "";
+  const partes = ps.map((u) => { const pf = perfil(u), e = estadoLectura(t, u, E.lecturas), n = esc(pf.nombre.split(" ")[0]);
+    const ico = e.clase === "sin-leer" ? "○" : "✓✓";
+    return { html: `<span class="mv ${e.clase}">${ico} ${n}${e.visto ? ` <i>${cuandoCorto(e.visto)}</i>` : ""}</span>`, txt: `${pf.nombre}: ${e.clase === "sin-leer" ? "no la ha abierto" : e.txt}` }; });
+  return `<span class="m-vistos" data-vistos="${t.id}" title="${esc(partes.map((x) => x.txt).join(" · "))}">${partes.map((x) => x.html).join("")}</span>`;
+}
+// Alguien abrió una tarea: se actualizan sus marcas, las palomitas del chat abierto y la franja de pendientes
+function lecturaCambio(x) {
+  const t = tarea(x.tarea_id);
+  if (t) $$(`[data-vistos="${t.id}"]`).forEach((el) => { const n = chipsVistos(t); if (n) el.outerHTML = n; });
+  if (chatRef?.tarea_id === x.tarea_id && estadoChat.tarea === x.tarea_id) {
+    const per = estadoChat.personas.find((y) => y.usuario_id === x.usuario_id);
+    if (per) per.leido = x.visto; else estadoChat.personas.push({ usuario_id: x.usuario_id, leido: x.visto, entregado: x.visto });
+    repintarMarcas();
+  }
+  pintarFranjaPendientes();
 }
 function filaTarea(t, opc = {}) {
   const meta = metaTarea(t, opc);
@@ -1783,12 +1818,12 @@ function vistaBuscar() {
   // Comentarios: se buscan en el servidor
   clearTimeout(vistaBuscar.t);
   vistaBuscar.t = setTimeout(async () => {
-    const { data } = await sb.from("comentarios").select("id,texto,tarea_id,proyecto_id,seccion_id,autor_id,creado").ilike("texto", `%${texto.replace(/[%_]/g, "")}%`).order("creado", { ascending: false }).limit(20);
+    const { data } = await sb.from("comentarios").select("id,texto,tarea_id,proyecto_id,seccion_id,autor_id,autor_externo,creado").ilike("texto", `%${texto.replace(/[%_]/g, "")}%`).order("creado", { ascending: false }).limit(20);
     const cont = $("#res-comentarios"); if (!cont || E.vista !== "buscar" || E.busqueda.trim() !== texto || !data?.length) return;
     cont.innerHTML = `<section class="grupo"><h3>💬 Comentarios <span class="cant">${data.length}</span></h3>${data.map((c) => {
       const dest = c.tarea_id ? `data-chat-abrir="${c.tarea_id}"` : c.seccion_id ? `data-etapa="${c.seccion_id}" data-tab="comentarios"` : `href="#p/${c.proyecto_id}"`;
       const donde = c.tarea_id ? tarea(c.tarea_id)?.titulo : c.seccion_id ? "Etapa " + (seccion(c.seccion_id)?.nombre || "") : proyecto(c.proyecto_id)?.nombre;
-      return `<a class="fila-comp" ${dest}>${avatar(perfil(c.autor_id))}<span class="fc-txt"><strong>${esc(c.texto.slice(0, 120))}</strong><small>${esc(perfil(c.autor_id)?.nombre || "—")} · ${esc(donde || "")} · ${fechaHora(c.creado)}</small></span></a>`;
+      return `<a class="fila-comp" ${dest}>${avatar(autorDe(c))}<span class="fc-txt"><strong>${esc(c.texto.slice(0, 120))}</strong><small>${esc(nombreAutor(c))} · ${esc(donde || "")} · ${fechaHora(c.creado)}</small></span></a>`;
     }).join("")}</section>`;
   }, 350);
 }
@@ -1806,9 +1841,13 @@ async function vistaActividad() {
   contenido(Object.entries(porDia).map(([d, xs]) => `<section class="grupo"><h3>${mayus(formatoFecha(d))}</h3>${xs.map(filaActividad).join("")}</section>`).join(""));
 }
 function filaActividad(a, conProyecto = true) {
-  const u = perfil(a.usuario_id), p = proyecto(a.proyecto_id), t = a.tarea_id && tarea(a.tarea_id);
+  const p = proyecto(a.proyecto_id), t = a.tarea_id && tarea(a.tarea_id);
+  // Comentario traído de Freedcamp de alguien que no está en la app: el nombre viene al inicio del detalle
+  const fc = !perfil(a.usuario_id) && /^(.{1,60}) \(Freedcamp\): /.exec(a.detalle || "");
+  const u = perfil(a.usuario_id) || (fc ? { id: "fc:" + fc[1], nombre: fc[1] } : null);
+  const detalle = fc ? a.detalle.slice(fc[0].length) : a.detalle;
   return `<div class="act">${u ? avatar(u) : avatar({ id: "x", nombre: "Sistema" })}<div class="act-cuerpo">
-    <strong>${esc(u?.nombre || "Sistema")}</strong> ${esc(a.accion)}: ${t ? `<a data-abrir-tarea="${t.id}">${esc(a.detalle)}</a>` : esc(a.detalle)}
+    <strong>${esc(u?.nombre || "Sistema")}</strong>${fc ? ` <span class="fc-tag">Freedcamp</span>` : ""} ${esc(a.accion)}: ${t ? `<a data-abrir-tarea="${t.id}">${esc(detalle)}</a>` : esc(detalle)}
     <small>${new Date(a.creado).toLocaleTimeString("es", { hour: "2-digit", minute: "2-digit" })}${conProyecto && p ? ` · ${esc(p.nombre)}` : ""}</small></div></div>`;
 }
 
@@ -1846,7 +1885,7 @@ async function sincronizarAhora(boton) {
     const r = resultados.find((x) => x.servicio === "freedcamp");
     if (!r) aviso("No hay conexión con Freedcamp.", true);
     else if (r.error) aviso("⚠️ " + r.error, true);
-    else aviso(`✓ Freedcamp: ${r.total} ${r.total === 1 ? "tarea abierta" : "tareas abiertas"}${r.nuevas ? ` · ${r.nuevas} ${r.nuevas === 1 ? "nueva" : "nuevas"}` : " · nada nuevo"}`);
+    else aviso(`✓ Freedcamp: ${r.total} ${r.total === 1 ? "tarea abierta" : "tareas abiertas"}${r.nuevas ? ` · ${r.nuevas} ${r.nuevas === 1 ? "nueva" : "nuevas"}` : " · nada nuevo"}${r.comentarios ? ` · ${r.comentarios} ${r.comentarios === 1 ? "comentario traído" : "comentarios traídos"} al chat` : ""}`);
   } catch (err) { aviso("No se pudo revisar Freedcamp: " + errorTexto(err), true); }
   await cargarIntegraciones(); render();
 }
@@ -1856,12 +1895,13 @@ function vistaPosibles() {
   const nuevas = posiblesNuevas(), descartadas = E.sugerencias.filter((x) => x.estado === "descartada");
   const estadoFc = !fc ? `<section class="grupo conexion">
       <h3>🔗 Conecta tu Freedcamp</h3>
-      <p class="ayuda">Tus tareas abiertas de Freedcamp aparecerán aquí con su fecha, proyecto y descripción. Tú decides cuáles crear en la app y a quién asignarlas. Se revisa sola cada 15 minutos.</p>
+      <p class="ayuda">Tus tareas abiertas de Freedcamp aparecerán aquí con su fecha, proyecto y descripción. Tú decides cuáles crear en la app y a quién asignarlas. Se revisa sola cada 5 minutos.</p>
       <button class="btn primario" id="btn-conectar-fc">Conectar Freedcamp</button></section>`
     : `<section class="grupo conexion ${fc.ultimo_error ? "con-error" : ""}">
       <div class="conexion-fila"><span class="conexion-logo">FC</span><div class="info"><strong>Freedcamp conectado</strong>
         <small>${fc.alcance === "todas" ? "Todas las tareas abiertas de tus proyectos" : "Solo las tareas asignadas a ti"} · ${fc.ultimo_sync ? `revisado ${fechaHora(fc.ultimo_sync)} · ${fc.total} abiertas` : "aún sin revisar"}</small>
-        ${fc.ultimo_error ? `<small class="rojo-t">⚠️ ${esc(fc.ultimo_error)}</small>` : ""}</div>
+        ${fc.ultimo_error ? `<small class="rojo-t">⚠️ ${esc(fc.ultimo_error)}</small>` : ""}
+        <small class="suave">🔁 Las tareas que crees desde aquí quedan enlazadas: hecha, fecha, título y prioridad se copian solos a Freedcamp; en su chat, toca un mensaje y elige ↗ Freedcamp para publicarlo; los comentarios de Freedcamp llegan al chat.</small></div>
         <button class="btn chico" id="btn-conectar-fc">⚙️ Cambiar</button></div></section>`;
   const tarjeta = (x) => `<article class="posible" data-sugerencia="${x.id}">
       <div class="posible-cab"><span class="origen-chip">Freedcamp</span>${x.proyecto_externo ? `<span class="suave">🗂 ${esc(x.proyecto_externo)}</span>` : ""}</div>
@@ -2002,7 +2042,8 @@ async function vistaEquipo() {
     <div id="resumen-equipo"></div>
     ${adm ? `<p class="ayuda">Toca a una persona para cambiar su rol, sus proyectos, su foto o su contraseña.</p>` : ""}
     <section class="grupo" id="lista-equipo"></section>
-    ${adm ? `<details class="grupo"><summary><strong>💾 Respaldos automáticos</strong> <span class="subt">uno por día, se guardan 30</span></summary><div id="lista-respaldos"><div class="spinner chico"></div></div></details>` : ""}`);
+    ${adm ? `<section class="grupo uso-plan" id="uso-plan"><div class="spinner chico"></div></section>` : ""}
+    ${adm ? `<details class="grupo"><summary><strong>💾 Respaldos automáticos</strong> <span class="subt">uno por día, comprimidos, se guardan 14</span></summary><div id="lista-respaldos"><div class="spinner chico"></div></div></details>` : ""}`);
   pintar(); pintarResumen();
   $("#btn-feriados").onclick = modalFeriados;
   E.repintarEquipo = () => { if (E.vista === "equipo" && $("#lista-equipo")) pintar(); };
@@ -2012,14 +2053,26 @@ async function vistaEquipo() {
     if (E.vista === "equipo" && $("#lista-equipo")) { pintar(); pintarResumen(); }
   });
   if (!adm) return;
+  sb.rpc("uso_plan").then(({ data, error }) => { const x = data?.[0], c = $("#uso-plan"); if (!c) return;
+    c.innerHTML = error || !x ? `<p class="suave">El espacio usado se ve aquí desde la versión 3.32 de la base de datos.</p>` : barraUso(x); });
   llamarUsuarios("listar").then((r) => { r.usuarios.forEach((u) => (cuentas[u.id] = u)); if (E.vista === "equipo" && $("#lista-equipo")) pintar(); E.cuentas = cuentas; })
     .catch((e) => aviso("No se pudo leer el estado de las cuentas: " + errorTexto(e), true));
   const { data, error } = await sb.storage.from("respaldos").list("", { limit: 40, sortBy: { column: "name", order: "desc" } });
   const cont = $("#lista-respaldos");
   if (!cont) return;
-  cont.innerHTML = error ? `<p class="suave">${esc(errorTexto(error))}</p>` : (data || []).filter((f) => f.name.endsWith(".json")).map((f) =>
+  cont.innerHTML = error ? `<p class="suave">${esc(errorTexto(error))}</p>` : (data || []).filter((f) => /\.json(\.gz)?$/.test(f.name)).map((f) =>
     `<div class="fila-filtro"><span>💾</span><a data-respaldo="${esc(f.name)}">${esc(f.name)}</a><small class="suave">${fmtTam(f.metadata?.size)}</small></div>`).join("") ||
     `<p class="suave">El primer respaldo se crea esta madrugada (3:00 a. m.).</p>`;
+}
+// v3.32 · Espacio del plan gratis de Supabase (solo el administrador lo ve)
+const tamGrande = (b) => b >= 1073741824 ? `${(b / 1073741824).toFixed(b % 1073741824 ? 1 : 0)} GB` : b >= 1048576 ? `${Math.round(b / 1048576)} MB` : `${Math.max(1, Math.round(b / 1024))} KB`;
+function barraUso(x) {
+  const pct = (a, b) => Math.min(100, Math.round((a * 1000) / b) / 10);
+  const fila = (nombre, usado, limite) => { const p = pct(usado, limite);
+    return `<div class="up-fila ${p >= 70 ? "alto" : ""}"><div class="up-txt"><b>${nombre}</b><span>${tamGrande(usado)} de ${tamGrande(limite)} · ${p} %</span></div><div class="up-barra"><span style="width:${Math.max(1, p)}%"></span></div></div>`; };
+  const alto = pct(x.archivos, x.limite_archivos) >= 70 || pct(x.base, x.limite_base) >= 70;
+  return `<h3 class="up-tit">📦 Espacio del plan gratis</h3>${fila("Archivos (fotos, PDF y respaldos)", x.archivos, x.limite_archivos)}${fila("Base de datos", x.base, x.limite_base)}
+    <p class="ayuda">${alto ? "⚠️ Pasó del 70 %: conviene pasar a Pro ($25 al mes) o liberar espacio." : "Al llegar al 70 % te llega un aviso (una vez por semana)."}</p>`;
 }
 // ---------- Feriados del equipo: las repeticiones con «Saltar feriados» pasan al siguiente día que cuenta ----------
 // Domingo de Pascua (cálculo gregoriano) para ubicar la Semana Santa de cualquier año
@@ -2102,7 +2155,7 @@ function iniciarPresencia() {
   canalPresencia.on?.("presence", { event: "sync" }, () => {
     const st = canalPresencia.presenceState?.() || {};
     E.enLinea = new Map(Object.entries(st).filter(([, v]) => v?.length).map(([k, v]) => [k, v[0]]));
-    E.repintarEquipo?.(); E.repintarSeguimiento?.(); if (chatDlg.open) pintarPersonasChat();
+    E.repintarEquipo?.(); E.repintarSeguimiento?.(); if (chatDlg.open) { pintarPersonasChat(); repintarMarcas(); }
   });
   canalPresencia.on?.("broadcast", { event: "escribiendo" }, (m) => mostrarEscribiendo(m?.payload));
   canalPresencia.subscribe?.((s) => { if (s === "SUBSCRIBED" && !document.hidden) canalPresencia.track?.(yo()); });
@@ -2529,8 +2582,21 @@ $("#contenido").addEventListener("click", async (e) => {
     return error ? aviso(errorTexto(error), true) : recargar();
   }
   if ((el = q("[data-respaldo]"))) {
-    const { data, error } = await sb.storage.from("respaldos").createSignedUrl(el.dataset.respaldo, 300, { download: true });
-    return error ? aviso(errorTexto(error), true) : window.open(data.signedUrl, "_blank");
+    const nombre = el.dataset.respaldo;
+    if (!nombre.endsWith(".gz")) {
+      const { data, error } = await sb.storage.from("respaldos").createSignedUrl(nombre, 300, { download: true });
+      return error ? aviso(errorTexto(error), true) : window.open(data.signedUrl, "_blank");
+    }
+    // v3.32: los respaldos vienen comprimidos; se descomprimen aquí y se baja el .json de siempre
+    try {
+      const { data, error } = await sb.storage.from("respaldos").download(nombre);
+      if (error) throw error;
+      const txt = await new Response(data.stream().pipeThrough(new DecompressionStream("gzip"))).blob();
+      const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([txt], { type: "application/json" }));
+      a.download = nombre.replace(/\.gz$/, ""); document.body.append(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 30000);
+    } catch (err) { aviso("No se pudo descargar el respaldo: " + errorTexto(err), true); }
+    return;
   }
   if ((el = q("[data-abrir-tarea]"))) return modalTarea(tarea(el.dataset.abrirTarea));
   if ((el = q("[data-pest]"))) { E.pestañaProy = el.dataset.pest; return render(); }
@@ -3242,7 +3308,7 @@ async function cargarHilo(ref, lista = null) {
   if (error) { vivas().forEach((l) => (l.innerHTML = `<p class="msg">${esc(errorTexto(error))}</p>`)); return; }
   const urls = await firmarFotos(data.filter((c) => c.foto_path).map((c) => c.foto_path));
   const html = data.length ? data.map((c) => {
-    const a = perfil(c.autor_id), u = urls[c.foto_path];
+    const a = autorDe(c), u = urls[c.foto_path];
     const esImg = c.foto_path && (!c.archivo_tipo || c.archivo_tipo.startsWith("image/"));
     const borrar = c.autor_id === E.yo.id || esAdmin() ? `<a data-borrar-com="${c.id}" data-ruta="${esc(c.foto_path || "")}" style="margin-left:auto;color:var(--texto-2)">Eliminar</a>` : "";
     return `<div class="comentario">${avatar(a)}<div class="c-cuerpo">
@@ -3272,9 +3338,9 @@ document.addEventListener("click", async (e) => {
   if (error) return aviso(errorTexto(error), true);
   cargarHilo(lista.hilo, lista);
 });
-// Fotos: JPG liviano (máx. 1600 px). Capturas, planos y BMP: PNG nítido (máx. 2400 px). Si no se puede, va el original.
+// Fotos: JPG liviano (máx. 1280 px desde v3.32, antes 1600). Capturas, planos y BMP: PNG nítido (máx. 2400 px). Si no se puede, va el original.
 async function comprimirImagen(file) {
-  const plano = /^image\/(png|bmp|x-ms-bmp)$/.test(file.type), max = plano ? 2400 : 1600;
+  const plano = /^image\/(png|bmp|x-ms-bmp)$/.test(file.type), max = plano ? 2400 : 1280;
   try {
     const bmp = await createImageBitmap(file);
     const k = Math.min(1, max / Math.max(bmp.width, bmp.height));
@@ -3379,7 +3445,8 @@ async function marcarChatVisto(id) {
   const { error } = await sb.rpc("marcar_leida", { tarea: id });
   if (error) return;
   const { data } = await sb.from("lecturas").select("visto").eq("tarea_id", id).eq("usuario_id", E.yo.id).maybeSingle();
-  if (data?.visto) { E.misLecturas.set(id, data.visto); pintarPuntosChat(id); }
+  if (data?.visto) { const x = { tarea_id: id, usuario_id: E.yo.id, visto: data.visto };
+    E.misLecturas.set(id, data.visto); E.lecturas.set(`${id}:${E.yo.id}`, x); pintarPuntosChat(id); lecturaCambio(x); }
   contarSinLeer();
 }
 // Barra de la ventana de la tarea: muestra el último mensaje y abre el chat
@@ -3391,10 +3458,10 @@ function lanzadorChatHTML(t) {
     <span class="cl-ir" aria-hidden="true">›</span></button>`;
 }
 async function pintarLanzadorChat(id) {
-  const { data } = await sb.from("comentarios").select("texto,autor_id,creado,foto_path").eq("tarea_id", id).order("creado", { ascending: false }).limit(1);
+  const { data } = await sb.from("comentarios").select("texto,autor_id,autor_externo,creado,foto_path").eq("tarea_id", id).order("creado", { ascending: false }).limit(1);
   const el = $(`#modal-cuerpo .chat-lanzador[data-chat-abrir="${id}"] #chat-ultimo`), c = data?.[0];
   if (!el || !c) return;
-  const quien = c.autor_id === E.yo.id ? "Tú" : (perfil(c.autor_id)?.nombre || "—").split(" ")[0];
+  const quien = c.autor_id === E.yo.id ? "Tú" : nombreAutor(c).split(" ")[0];
   el.textContent = `${quien}: ${c.texto || "📎 archivo"} · ${haceCuanto(c.creado)}`;
 }
 const conEnlaces = (s) => esc(s).replace(/https?:\/\/[^\s<]+/g, (u) => `<a href="${u}" target="_blank" rel="noopener">${u}</a>`);
@@ -3411,6 +3478,7 @@ const ICO_CHAT = {
   enviar: '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M3.714 3.048a.498.498 0 0 0-.683.627l2.843 7.627a2 2 0 0 1 0 1.396l-2.842 7.627a.498.498 0 0 0 .682.627l18-8.5a.5.5 0 0 0 0-.904z"/></svg>',
   abajo: svgChat('<path d="m6 9 6 6 6-6"/>'),
   visto: svgChat('<path d="M20 6 9 17l-5-5"/>', "tick"),
+  doble: svgChat('<path d="M18 6 7 17l-5-5"/><path d="m22 10-7.5 7.5L13 16"/>', "tick doble"),
   reloj: svgChat('<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>', "tick"),
 };
 const extArchivo = (n) => (String(n || "").match(/\.([a-z0-9]{1,5})$/i)?.[1] || "").toLowerCase();
@@ -3418,30 +3486,82 @@ const COLOR_TIPO = { pdf: "#e5484d", doc: "#2b6cb0", docx: "#2b6cb0", xls: "#16a
 const htmlArchivo = (u, nombre, tam, sub) => { const e = extArchivo(nombre);
   return `<${u ? `a href="${u}" target="_blank" rel="noopener"` : "span"} class="archivo"><span class="arch-ico" style="--tipo:${COLOR_TIPO[e] || "#64748b"}">${esc((e || "doc").slice(0, 4).toUpperCase())}</span>`
     + `<span class="arch-txt"><b>${esc(nombre || "archivo")}</b><small>${sub || [fmtTam(tam), e.toUpperCase()].filter(Boolean).join(" · ")}</small></span></${u ? "a" : "span"}>`; };
-const firmaChat = (lista, urls) => lista.map((c) => c.id + (c.foto_path ? ":" + (urls[c.foto_path] || "") : "")).join(",");
+const firmaChat = (lista, urls) => lista.map((c) => c.id + ":" + (c.fc_estado || "") + (c.foto_path ? ":" + (urls[c.foto_path] || "") : "")).join(",");
+const claveAutor = (c) => c?.autor_id || "fc:" + (c?.autor_externo || "");
+// ¿Este mensaje se puede publicar en Freedcamp? (tarea enlazada; quien lo escribió o un administrador)
+const puedeFreedcamp = (c, mio) => !c._estado && c.origen !== "freedcamp" && !!tarea(c.tarea_id)?.freedcamp_id && (mio || esAdmin()) && c.fc_estado !== "pendiente" && c.fc_estado !== "enviado";
+function marcaFreedcamp(c, conNombre) {
+  if (c.origen === "freedcamp") return conNombre ? "" : `<span class="fc-marca" title="Viene de Freedcamp">Freedcamp</span>`;
+  if (c.fc_estado === "enviado") return `<span class="fc-marca ok" title="Publicado en Freedcamp${c.fc_error ? " · " + esc(c.fc_error) : ""}">↗ Freedcamp${c.fc_error ? " ⚠️" : ""}</span>`;
+  if (c.fc_estado === "pendiente") return `<span class="fc-marca" title="Publicando en Freedcamp…">↗ 🕓</span>`;
+  if (c.fc_estado === "error") return `<span class="fc-marca error" title="${esc(c.fc_error || "No se pudo publicar en Freedcamp")}">↗ ⚠️</span>`;
+  return "";
+}
 // Un mensaje (con su separador de día si cambia); «ant» es el mensaje de arriba
 function htmlMensaje(c, ant, urls) {
   const d = isoLocal(new Date(c.creado)), dAnt = ant ? isoLocal(new Date(ant.creado)) : "";
-  const mio = c.autor_id === E.yo.id, a = perfil(c.autor_id), u = c._local || urls[c.foto_path];
-  const seguido = !!ant && ant.autor_id === c.autor_id && d === dAnt && Date.parse(c.creado) - Date.parse(ant.creado) < 600000;
+  const mio = c.autor_id === E.yo.id, a = autorDe(c), u = c._local || urls[c.foto_path];
+  const seguido = !!ant && claveAutor(ant) === claveAutor(c) && d === dAnt && Date.parse(c.creado) - Date.parse(ant.creado) < 600000;
   const sep = d !== dAnt ? `<div class="chat-dia"><span>${esc(etiquetaDia(d))}</span></div>` : "";
   const esImg = c._local ? true : c.foto_path && (!c.archivo_tipo || c.archivo_tipo.startsWith("image/"));
   const puede = !c._estado && (mio || esAdmin());
   const marca = c._estado === "enviando" ? `<span class="marca" title="Enviando" aria-label="Enviando">${ICO_CHAT.reloj}</span>`
-    : mio ? `<span class="marca" title="Enviado" aria-label="Enviado">${ICO_CHAT.visto}</span>` : "";
-  const foto = !!u && esImg;
-  const clases = ["burbuja", c.texto && "con-texto", foto && "con-foto", foto && !c.texto && "solo-foto"].filter(Boolean).join(" ");
+    : mio ? marcaEntrega(c) : "";
+  const foto = !!u && esImg, fc = marcaFreedcamp(c, !mio && !seguido), aFc = puedeFreedcamp(c, mio);
+  const clases = ["burbuja", c.texto && "con-texto", foto && "con-foto", foto && !c.texto && "solo-foto", fc && "con-fc"].filter(Boolean).join(" ");
   return sep + `<div class="cmsg ${mio ? "mio" : ""} ${seguido ? "seguido" : ""} ${c._estado || ""}" data-id="${esc(c.id)}" ${puede ? "data-puede" : ""}>
     ${mio ? "" : avatar(a)}
-    <div class="cmsg-cuerpo"><div class="${clases}">${!mio && !seguido ? `<div class="quien" style="--c:${colorDe(c.autor_id)}">${esc(a?.nombre || "—")}</div>` : ""}
+    <div class="cmsg-cuerpo"><div class="${clases}">${!mio && !seguido ? `<div class="quien" style="--c:${colorDe(claveAutor(c))}">${esc(a?.nombre || "—")}${c.origen === "freedcamp" ? ` <span class="fc-tag">Freedcamp</span>` : ""}</div>` : ""}
       ${foto ? `<img src="${u}" alt="Foto" ${c._local ? "" : `loading="lazy"`} data-ver="${u}" />` : ""}
       ${u && !esImg ? htmlArchivo(u, c.archivo_nombre, c.archivo_tamano) : ""}
       ${c._archivo ? htmlArchivo("", c._archivo, 0, "Subiendo…") : ""}
       ${c.foto_path && !u ? `<span class="suave">📎 Archivo no disponible</span>` : ""}
       ${c.texto ? `<p>${conEnlaces(c.texto)}</p>` : ""}
-      <span class="hora">${c._estado === "enviando" && (c._local || c._archivo) ? `<b class="avance">0%</b>` : ""}${horaMsg(c.creado)}${marca}</span>
-    </div>${puede ? `<div class="cmsg-acciones"><button type="button" class="chat-borrar" data-borrar-com="${c.id}" data-ruta="${esc(c.foto_path || "")}">Eliminar</button></div>` : ""}</div></div>`;
+      <span class="hora">${c._estado === "enviando" && (c._local || c._archivo) ? `<b class="avance">0%</b>` : ""}${fc}${horaMsg(c.creado)}${marca}</span>
+    </div>${c.fc_estado === "error" && c.fc_error ? `<small class="fc-error">⚠️ Freedcamp: ${esc(c.fc_error)}</small>` : ""}${puede ? `<div class="cmsg-acciones">${mio && !c._estado ? `<small class="cmsg-info" data-info="${esc(c.id)}">${esc(infoEntrega(c))}</small>` : ""}${aFc ? `<button type="button" class="chat-fc-enviar" data-fc-enviar="${c.id}">${c.fc_estado === "error" ? "↗ Reintentar en Freedcamp" : "↗ Freedcamp"}</button>` : ""}<button type="button" class="chat-borrar" data-borrar-com="${c.id}" data-ruta="${esc(c.foto_path || "")}">Eliminar</button></div>` : ""}</div></div>`;
 }
+// v3.32 · Palomitas como WhatsApp: ✓ enviado · ✓✓ gris entregado · ✓✓ azul leído (por todas las personas de la tarea)
+// Entregado = le llegó el aviso al teléfono, tenía la app abierta después del mensaje o está en línea
+let estadoChat = { tarea: null, personas: [] };
+function entregaDe(c) {
+  const t0 = Date.parse(c.creado);
+  const otros = estadoChat.tarea === c.tarea_id ? estadoChat.personas.filter((p) => p.usuario_id !== c.autor_id && perfil(p.usuario_id)) : [];
+  const leyo = (p) => !!p.leido && Date.parse(p.leido) >= t0;
+  const llego = (p) => leyo(p) || (!!p.entregado && Date.parse(p.entregado) >= t0) || E.enLinea.has(p.usuario_id);
+  return { otros, leyo, llego };
+}
+function marcaEntrega(c) {
+  const { otros, leyo, llego } = entregaDe(c);
+  if (otros.length && otros.every(leyo)) return `<span class="marca leido" title="Leído" aria-label="Leído">${ICO_CHAT.doble}</span>`;
+  if (otros.length && otros.every(llego)) return `<span class="marca" title="Entregado" aria-label="Entregado">${ICO_CHAT.doble}</span>`;
+  return `<span class="marca" title="Enviado" aria-label="Enviado">${ICO_CHAT.visto}</span>`;
+}
+// Detalle al tocar tu mensaje (como «Info» de WhatsApp)
+function infoEntrega(c) {
+  const { otros, leyo, llego } = entregaDe(c), nombre = (p) => perfil(p.usuario_id).nombre.split(" ")[0];
+  if (!otros.length) return "✓ Enviado";
+  const l = otros.filter(leyo), e = otros.filter((p) => llego(p) && !leyo(p)), n = otros.filter((p) => !llego(p));
+  return [l.length && `✓✓ Leído: ${l.map((p) => `${nombre(p)} ${cuandoCorto(p.leido)}`).join(", ")}`,
+    e.length && `✓✓ Entregado: ${e.map(nombre).join(", ")}`, n.length && `✓ Sin entregar: ${n.map(nombre).join(", ")}`].filter(Boolean).join(" · ");
+}
+function repintarMarcas() {
+  if (!chatRef) return;
+  for (const c of confirmados()) {
+    if (c.autor_id !== E.yo.id) continue;
+    const el = chatLista.querySelector(`.cmsg[data-id="${c.id}"]`); if (!el) continue;
+    const m = el.querySelector(".hora .marca"); if (m) m.outerHTML = marcaEntrega(c);
+    const i = el.querySelector(`[data-info="${c.id}"]`); if (i) i.textContent = infoEntrega(c);
+  }
+}
+async function cargarEstadoChat(id) {
+  if (!id) return;
+  const { data, error } = await sb.rpc("estado_chat", { tarea: id });
+  if (error || !chatRef || chatRef.tarea_id !== id) return;   // base sin v3.16: queda ✓ «Enviado»
+  estadoChat = { tarea: id, personas: data || [] };
+  repintarMarcas();
+}
+// Con el chat abierto se revisa cada 30 segundos (avisos que llegaron, quién lo abrió)
+setInterval(() => { if (chatDlg.open && chatRef?.tarea_id && !document.hidden) cargarEstadoChat(chatRef.tarea_id); }, 30000);
 const htmlChat = (lista, urls) => !lista.length
   ? `<div class="chat-vacio"><span aria-hidden="true">💬</span><p><b>Aún no hay mensajes.</b><br>Escribe avances, dudas o acuerdos, o manda una foto del trabajo.</p></div>`
   : lista.map((c, i) => htmlMensaje(c, lista[i - 1], urls)).join("");
@@ -3454,6 +3574,7 @@ document.body.insertAdjacentHTML("beforeend", `<dialog id="chat" class="chat" ar
     <button type="button" class="chat-tarea" id="chat-tarea" title="Ver la tarea completa"><strong id="chat-titulo"></strong><small id="chat-sub"></small></button>
     <span id="chat-personas"></span>
   </div>
+  <div class="chat-fc oculto" id="chat-fc"></div>
   <div class="chat-cuerpo">
     <div class="lista-comentarios chat-lista" id="chat-lista" aria-live="polite"></div>
     <button type="button" class="chat-bajar oculto" id="chat-bajar" aria-label="Ir al último mensaje">${ICO_CHAT.abajo}<span></span></button>
@@ -3518,6 +3639,7 @@ function abrirChat(t) {
   escribiendo.forEach((x) => clearTimeout(x)); escribiendo.clear();
   $("#chat-titulo").textContent = t.titulo;
   $("#chat-avatar").style.setProperty("--pc", proyecto(t.proyecto_id)?.color || "#2563eb");
+  pintarFranjaFreedcamp(t);
   pintarSubChat(); pintarPersonasChat();
   chatLista.hilo = chatRef; chatLista.dataset.hilo = claveHilo(chatRef);
   // Abre al instante con lo que ya se había cargado; luego se actualiza solo
@@ -3534,8 +3656,10 @@ function abrirChat(t) {
     if (tecladoFisico()) chatForm.texto.focus({ preventScroll: true }); else document.activeElement?.blur?.();
   }
   crecerTexto(chatForm.texto); ajustarChat(); bajarChat();
+  if (estadoChat.tarea !== t.id) estadoChat = { tarea: t.id, personas: [] };
   cargarHilo(chatRef, chatLista);
   marcarChatVisto(t.id);
+  cargarEstadoChat(t.id);
   if (tecladoFisico()) setTimeout(() => chatForm.texto.focus(), 60);
 }
 // Lo que trae el servidor (al abrir, al volver a la app o si algo cambió)
@@ -3570,6 +3694,8 @@ async function chatAgregar(c) {
   chatCache.set(chatRef.tarea_id, confirmados());
   chatLista.dataset.firma = firmaChat(confirmados(), urlsDe(confirmados()));
   if (abajo || c.autor_id === E.yo.id) bajarChat(true); else { nuevosAbajo++; pintarBajar(); }
+  // Mi mensaje: unos segundos después ya salió el aviso → se revisa si llegó (✓✓)
+  if (c.autor_id === E.yo.id) { const id = c.tarea_id; setTimeout(() => cargarEstadoChat(id), 7000); }
 }
 // Un mensaje borrado (aquí o en otro teléfono) desaparece al instante
 function chatQuitar(id) {
@@ -3607,6 +3733,8 @@ chatBajar.addEventListener("click", () => bajarChat(true));
 chatLista.addEventListener("click", (e) => {
   const img = e.target.closest("img[data-ver]");
   if (img) { e.stopPropagation(); $("img", chatVisor).src = img.dataset.ver; chatVisor.classList.remove("oculto"); return; }
+  const fcb = e.target.closest("[data-fc-enviar]");
+  if (fcb) { e.stopPropagation(); return publicarEnFreedcamp(fcb.dataset.fcEnviar); }
   if (e.target.closest("a,button")) return;
   const m = e.target.closest(".cmsg[data-puede]");
   $$(".cmsg.sel", chatLista).forEach((x) => x !== m && x.classList.remove("sel"));
@@ -3721,6 +3849,28 @@ function deslizarParaCerrar(chatDlg) {
   chatDlg.addEventListener("touchcancel", soltar);
 }
 deslizarParaCerrar(chatDlg);
+// Tarea enlazada con Freedcamp: los cambios de la tarea se copian solos; los mensajes, solo los que se marquen
+function pintarFranjaFreedcamp(t) {
+  const f = $("#chat-fc"), si = !!t?.freedcamp_id;
+  f.classList.toggle("oculto", !si);
+  if (si) f.innerHTML = `<span>🔗 <b>Enlazada con Freedcamp.</b> Toca un mensaje tuyo y elige <b>↗ Freedcamp</b> para publicarlo allá.</span>${t.freedcamp_url ? `<a href="${esc(t.freedcamp_url)}" target="_blank" rel="noopener">Abrir</a>` : ""}`;
+}
+async function publicarEnFreedcamp(id) {
+  const c = chatDatos.find((x) => x.id === id); if (!c) return;
+  if (!confirm("¿Publicar este mensaje en Freedcamp?\n\nLo verán todas las personas que tengan acceso a ese proyecto en Freedcamp.")) return;
+  const antes = { fc_estado: c.fc_estado, fc_error: c.fc_error };
+  c.fc_estado = "pendiente"; c.fc_error = null; repintarMensaje(c);
+  const { error } = await sb.rpc("enviar_a_freedcamp", { comentario: id });
+  if (error) { Object.assign(c, antes); repintarMensaje(c); return aviso(errorTexto(error), true); }
+  aviso("↗ Publicando en Freedcamp… aparece allá en menos de un minuto");
+}
+// Vuelve a dibujar un solo mensaje (sin repintar todo el chat)
+function repintarMensaje(c) {
+  const i = chatDatos.indexOf(c), n = chatLista.querySelector(`.cmsg[data-id="${c.id}"]`);
+  if (i < 0 || !n) return;
+  const tmp = document.createElement("div"); tmp.innerHTML = htmlMensaje(c, chatDatos[i - 1], urlsDe([c]));
+  const nuevo = tmp.querySelector(".cmsg"); if (nuevo) { nuevo.classList.toggle("sel", n.classList.contains("sel")); n.replaceWith(nuevo); }
+}
 // Las primeras 2 veces en el celular se recuerda cómo salir rápido
 function pistaSalirChat() {
   if (tecladoFisico()) return;
@@ -3751,8 +3901,9 @@ function contarSinLeer() {
       if (tareas.length) {
         const desdeDe = (t) => Math.max(CORTE_CHAT, Date.parse(E.misLecturas.get(t.id) || 0) || 0);
         const desde = new Date(Math.min(...tareas.map(desdeDe))).toISOString();
-        const { data, error } = await sb.from("comentarios").select("id,tarea_id,autor_id,texto,creado,foto_path")
-          .in("tarea_id", tareas.map((t) => t.id)).gt("creado", desde).neq("autor_id", E.yo.id).order("creado", { ascending: false }).limit(2000);
+        // Los de Freedcamp sin cuenta en la app no tienen autor: también cuentan como no leídos
+        const { data, error } = await sb.from("comentarios").select("id,tarea_id,autor_id,autor_externo,texto,creado,foto_path")
+          .in("tarea_id", tareas.map((t) => t.id)).gt("creado", desde).or(`autor_id.is.null,autor_id.neq.${E.yo.id}`).order("creado", { ascending: false }).limit(2000);
         if (error) return;
         const limite = new Map(tareas.map((t) => [t.id, desdeDe(t)]));
         for (const c of data || []) {
@@ -3766,10 +3917,46 @@ function contarSinLeer() {
       pintarBotonChats(!avisoEntrada || sinLeer.total > antes);
       avisoEntrada = true;
       ponerInsignia(sinLeer.total);
+      pintarFranjaPendientes();
       if (bandejaDlg.open) pintarBandeja();
     })();
     try { await contandoSinLeer; } finally { contandoSinLeer = null; }
   }, 400);
+}
+// ---------- v3.32 · Franja de pendientes: no tiene «cerrar»; se quita sola al leer los mensajes y abrir las tareas ----------
+// (en el teléfono, el «🔔 Recordatorio» se repite cada 5 minutos mientras haya pendientes)
+$("#estado-red").insertAdjacentHTML("afterend", `<div id="franja-pendientes" class="franja-pendientes oculto" role="alert"></div>`);
+function tareasSinAbrir() {
+  if (!E.yo) return [];
+  return E.tareas.filter((t) => asignadaA(t, E.yo.id) && !hecha(t) && !t.archivada && Date.parse(t.cambiado || t.creado) > CORTE_CHAT
+      && ["sin-leer", "cambio"].includes(estadoLectura(t, E.yo.id, E.lecturas).clase))
+    .sort((a, b) => Date.parse(b.cambiado || b.creado) - Date.parse(a.cambiado || a.creado));
+}
+function pintarFranjaPendientes() {
+  const f = $("#franja-pendientes"); if (!f || !E.yo || !E.iniciado) return;
+  const m = sinLeer.total || 0, chats = sinLeer.porTarea?.size || 0, n = tareasSinAbrir().length;
+  f.classList.toggle("oculto", !m && !n);
+  if (!m && !n) { if (f.dataset.antes) cerrarAvisosPendientes(); f.dataset.antes = ""; return; }
+  const firma = `${m}|${chats}|${n}`; if (f.dataset.antes === firma) return; f.dataset.antes = firma;
+  f.innerHTML = `<span class="fp-ico" aria-hidden="true">🔔</span><span class="fp-txt"><b>Pendiente:</b> ${[
+      m && `${m} ${m === 1 ? "mensaje sin leer" : "mensajes sin leer"}${chats > 1 ? ` en ${chats} chats` : ""}`,
+      n && `${n} ${n === 1 ? "tarea asignada sin abrir" : "tareas asignadas sin abrir"}`].filter(Boolean).join(" · ")}</span>
+    <span class="fp-botones">${m ? `<button type="button" class="btn chico" data-fp="chats">💬 Leer</button>` : ""}${n ? `<button type="button" class="btn chico" data-fp="tarea">📋 Abrir${n > 1 ? " la más reciente" : ""}</button>` : ""}</span>`;
+}
+$("#franja-pendientes").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-fp]"); if (!b) return;
+  if (b.dataset.fp === "chats") abrirBandeja(); else { const t = tareasSinAbrir()[0]; if (t) modalTarea(t); }
+});
+// El aviso «🔔 Recordatorio» abre aquí: primero los mensajes sin leer; si no hay, la tarea sin abrir más reciente
+function abrirPendientes(intento = 0) {
+  if (sinLeer.total) return abrirBandeja();
+  const t = tareasSinAbrir()[0]; if (t) return modalTarea(t);
+  if (intento < 4) setTimeout(() => abrirPendientes(intento + 1), 900);   // al abrir desde el aviso, los conteos tardan un momento
+}
+// Ya no queda nada pendiente: se quita del teléfono el «Recordatorio» que haya quedado
+async function cerrarAvisosPendientes() {
+  try { const r = await navigator.serviceWorker?.getRegistration?.();
+    (await r?.getNotifications?.())?.filter((x) => x.tag === "pendientes" || (x.title || "").startsWith("🔔 Recordatorio:")).forEach((x) => x.close()); } catch {}
 }
 // Burbuja roja con el número en el ícono de la app (iPhone con avisos activos, Android y computadora con la app instalada)
 async function ponerInsignia(n) {
@@ -3852,14 +4039,14 @@ async function abrirBandeja() {
     .sort((a, b) => Date.parse(b.ultimo) - Date.parse(a.ultimo)).slice(0, 25).map((c) => c.tarea_id);
   contarSinLeer();
   if (!ids.length) { recientesChats = []; return pintarBandeja(); }
-  const { data } = await sb.from("comentarios").select("tarea_id,autor_id,texto,creado,foto_path").in("tarea_id", ids).order("creado", { ascending: false }).limit(300);
+  const { data } = await sb.from("comentarios").select("tarea_id,autor_id,autor_externo,texto,creado,foto_path").in("tarea_id", ids).order("creado", { ascending: false }).limit(300);
   const ult = new Map(); (data || []).forEach((c) => { if (!ult.has(c.tarea_id)) ult.set(c.tarea_id, c); });
   recientesChats = ids.map((id) => ({ id, ultimo: ult.get(id) || null }));  // si su último mensaje no vino, igual se lista
   if (bandejaDlg.open) pintarBandeja();
 }
 function filaBandeja(id, c, n) {
   const t = tarea(id), k = conteosMap.get(id), fecha = c?.creado || k?.ultimo; if (!t || !fecha) return "";
-  const a = c && perfil(c.autor_id), quien = c?.autor_id === E.yo.id ? "Tú" : (a?.nombre || "—").split(" ")[0];
+  const quien = c?.autor_id === E.yo.id ? "Tú" : nombreAutor(c).split(" ")[0];
   const queDice = !c ? `${k?.comentarios || 0} ${k?.comentarios === 1 ? "mensaje" : "mensajes"}`
     : `${quien}: ${c.texto || (/\.(jpe?g|png|gif|webp|heic)$/i.test(c.foto_path || "") ? "📷 Foto" : "📎 Archivo")}`;
   const d = new Date(fecha), cuando = isoLocal(d) === hoy() ? horaMsg(fecha) : isoLocal(d) === sumarDias(hoy(), -1) ? "Ayer" : fechaCorta(isoLocal(d));
@@ -3872,7 +4059,7 @@ function pintarBandeja() {
   const nuevos = [...sinLeer.porTarea.entries()].sort((a, b) => Date.parse(b[1].ultimo.creado) - Date.parse(a[1].ultimo.creado));
   const otros = recientesChats.filter((x) => !sinLeer.porTarea.has(x.id));
   $("#bc-sub").textContent = sinLeer.total ? `${sinLeer.total} sin leer en ${nuevos.length} ${nuevos.length === 1 ? "tarea" : "tareas"}` : "Todo leído";
-  $("#bc-leer-todo").classList.toggle("oculto", !nuevos.length);
+  $("#bc-leer-todo").classList.toggle("oculto", !nuevos.length || !esAdmin());   // v3.32: los demás tienen que abrirlos
   $("#bc-lista").innerHTML = (nuevos.length ? `<h4 class="bc-grupo">Sin leer</h4>${nuevos.map(([id, x]) => filaBandeja(id, x.ultimo, x.n)).join("")}` : `<div class="chat-vacio"><span aria-hidden="true">✅</span><p><b>No tienes mensajes sin leer.</b></p></div>`)
     + (otros.length ? `<h4 class="bc-grupo">Recientes</h4>${otros.map((x) => filaBandeja(x.id, x.ultimo, 0)).join("")}` : "");
 }
@@ -4374,7 +4561,7 @@ function modalNuevaClave() {
 // =====================================================================
 //  ARRANQUE
 // =====================================================================
-const VERSION_APP = "3.30";
+const VERSION_APP = "3.32";
 // Versión nueva instalada: se borran los datos guardados de la anterior.
 // La sesión, el tema y los cambios sin enviar se conservan (nadie tiene que volver a entrar).
 try {
