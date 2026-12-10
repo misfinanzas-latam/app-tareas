@@ -351,6 +351,7 @@ details summary { cursor: pointer; padding: .45rem 0; }
 .act .act-cuerpo { flex: 1; min-width: 0; }
 .act small { color: var(--texto-2); display: block; margin-top: .15rem; }
 .act a { color: var(--texto); font-weight: 600; }
+.act .fc-tag { display: inline-block; padding: 0 .4rem; border-radius: 6px; background: color-mix(in srgb, var(--azul) 14%, transparent); color: var(--azul); font-size: .7rem; font-weight: 700; vertical-align: 1px; }
 .selector-chips { display: flex; flex-wrap: wrap; gap: .35rem; }
 .selector-chips button { border: 1px solid var(--borde); background: var(--superficie); border-radius: 99px; padding: .3rem .7rem; cursor: pointer; font-size: .84rem; font-weight: 600; }
 .selector-chips button.activo { background: var(--degradado); color: var(--gk); border-color: transparent; }
@@ -1625,6 +1626,19 @@ dialog.chat:is([data-estilo="iphone"], [data-estilo="moderno"]) .burbuja .quien 
 :is([data-estilo="iphone"], [data-estilo="moderno"]) .cmsg:not(.mio) > .avatar { visibility: hidden; width: 28px; height: 28px; }
 :is([data-estilo="iphone"], [data-estilo="moderno"]) .cmsg:not(.mio):not(:has(+ .cmsg.seguido)) > .avatar { visibility: visible; }
 
+/* ---------- v3.31 · Freedcamp en el chat ---------- */
+.chat-fc { z-index: 2; flex: none; display: flex; align-items: center; gap: .6rem; padding: .45rem .85rem; border-bottom: 1px solid var(--ch-linea);
+  background: color-mix(in srgb, #2563eb 9%, var(--ch-cab)); color: var(--ch-texto); font-size: .78rem; line-height: 1.3; }
+.chat-fc a { flex: none; margin-left: auto; color: #2563eb; font-weight: 700; text-decoration: none; }
+.chat-fc.oculto { display: none; }
+.burbuja.con-fc { --hueco-hora: 8em; }
+.cmsg.mio .burbuja.con-fc { --hueco-hora: 9.1em; }
+.burbuja .fc-marca { margin-right: .25rem; font-weight: 700; }
+.burbuja .fc-marca.error { color: #dc2626; }
+.burbuja .fc-tag { display: inline-block; margin-left: .25rem; padding: 0 .35rem; border-radius: 6px; background: rgb(0 0 0 / .07); color: var(--ch-suave); font-size: .62rem; font-weight: 700; vertical-align: 1px; }
+.fc-error { display: block; max-width: 100%; margin-top: .25rem; color: #dc2626; font-size: .72rem; font-weight: 600; }
+.cmsg-acciones .chat-fc-enviar { color: #2563eb; }
+
 /* ---------- v3.29 · Botón flotante de chats (se puede mover) y lista de chats ---------- */
 .fab-chats { position: fixed; right: 1.2rem; bottom: 1.5rem; z-index: 31; display: grid; place-items: center; width: 60px; height: 60px; padding: 0; border: none; border-radius: 50%; background: #2563eb; color: #fff; font-size: 1.65rem; box-shadow: 0 10px 24px rgb(37 99 235 / .4); cursor: pointer; touch-action: none; -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent; transition: transform .1s, box-shadow .1s; }
 .fab-chats[style*="left"] { right: auto; bottom: auto; }
@@ -1661,3 +1675,43 @@ dialog.bandeja-chats::before { display: none; }
 .bc-der time { color: var(--texto-2); font-size: .74rem; }
 .bc-fila.nuevo .bc-der time { color: #16a34a; font-weight: 700; }
 .bc-n { min-width: 22px; height: 22px; padding: 0 6px; border-radius: 11px; background: #22c55e; color: #fff; font-size: .74rem; font-weight: 800; line-height: 22px; text-align: center; }
+
+/* ---------- v3.32 · Palomitas como WhatsApp: ✓ enviado · ✓✓ entregado (gris) · ✓✓ leído (azul) ---------- */
+dialog.chat { --ch-tick: currentColor; --ch-tick-leido: #7dd3fc; }
+dialog.chat[data-estilo="whatsapp"] { --ch-tick: #8696a0; --ch-tick-leido: #53bdeb; }
+.burbuja .hora .marca { display: inline-flex; }
+.burbuja .hora .marca.leido .tick { color: var(--ch-tick-leido); }
+.burbuja .hora .tick.doble { width: 17px; }
+.cmsg.sel .cmsg-acciones { flex-wrap: wrap; justify-content: flex-end; }
+.cmsg-acciones .cmsg-info { flex: 1 1 100%; padding: .3rem .6rem; border-radius: 10px; background: var(--ch-dia); color: var(--ch-texto); font-size: .74rem; line-height: 1.35; text-align: right; box-shadow: var(--ch-sombra); }
+
+/* ---------- v3.32 · A la par de cada tarea: quién la vio y cuándo entró por última vez ---------- */
+:root { --vis-azul: #0369a1; --vis-azul-fondo: #e0f2fe; --vis-naranja: #b45309; }
+:root[data-modo="oscuro"] { --vis-azul: #7dd3fc; --vis-azul-fondo: rgb(56 189 248 / .14); --vis-naranja: #fbbf24; }
+@media (prefers-color-scheme: dark) { :root[data-modo="auto"] { --vis-azul: #7dd3fc; --vis-azul-fondo: rgb(56 189 248 / .14); --vis-naranja: #fbbf24; } }
+.tarea-meta .m-vistos { display: inline-flex; flex-wrap: wrap; gap: .25rem; }
+.m-vistos .mv { display: inline-flex; align-items: center; gap: .2rem; padding: 0 .45rem; border: 1px solid var(--borde); border-radius: 999px; background: var(--superficie); color: var(--texto-2); font-size: .72rem; line-height: 1.55; white-space: nowrap; }
+.m-vistos .mv i { font-style: normal; opacity: .85; }
+.m-vistos .mv.leida { color: var(--vis-azul); background: var(--vis-azul-fondo); border-color: transparent; font-weight: 600; }
+.m-vistos .mv.sin-leer { color: var(--vis-naranja); border-style: dashed; }
+
+/* ---------- v3.32 · Franja de pendientes (no se puede cerrar) ---------- */
+.franja-pendientes { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem .7rem; margin: .5rem 0 .4rem; padding: .6rem .8rem; border: 1px solid #fdba74; border-radius: 12px; background: #fff7ed; color: #7c2d12; font-size: .9rem; box-shadow: 0 2px 10px rgb(234 88 12 / .12); }
+.franja-pendientes .fp-ico { font-size: 1.15rem; animation: fp-campana 2.4s ease-in-out infinite; }
+.franja-pendientes .fp-txt { flex: 1 1 14rem; }
+.franja-pendientes .fp-botones { display: flex; gap: .4rem; flex-wrap: wrap; }
+.franja-pendientes .btn.chico { background: #ea580c; color: #fff; border-color: transparent; }
+:root[data-modo="oscuro"] .franja-pendientes { background: #431407; border-color: #9a3412; color: #fed7aa; }
+@media (prefers-color-scheme: dark) { :root[data-modo="auto"] .franja-pendientes { background: #431407; border-color: #9a3412; color: #fed7aa; } }
+@keyframes fp-campana { 0%, 70%, 100% { transform: rotate(0); } 75% { transform: rotate(14deg); } 85% { transform: rotate(-12deg); } 92% { transform: rotate(6deg); } }
+@media (prefers-reduced-motion: reduce) { .franja-pendientes .fp-ico { animation: none; } }
+
+/* ---------- v3.32 · Espacio del plan gratis (Equipo, solo admin) ---------- */
+.uso-plan .up-tit { margin: 0 0 .5rem; font-size: 1rem; }
+.uso-plan .up-fila { margin: .45rem 0; }
+.uso-plan .up-txt { display: flex; justify-content: space-between; gap: .5rem; flex-wrap: wrap; font-size: .85rem; }
+.uso-plan .up-txt span { color: var(--texto-2); }
+.uso-plan .up-barra { height: 8px; margin-top: .25rem; border-radius: 999px; background: var(--superficie-2, var(--borde)); overflow: hidden; }
+.uso-plan .up-barra span { display: block; height: 100%; border-radius: inherit; background: #16a34a; }
+.uso-plan .up-fila.alto .up-barra span { background: #dc2626; }
+.uso-plan .up-fila.alto .up-txt span { color: #dc2626; font-weight: 700; }
