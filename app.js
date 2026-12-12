@@ -234,7 +234,26 @@ function modoAuth(registro) {
   $("#auth-modo-crear").classList.toggle("activo", registro);
   $("#auth-boton").textContent = registro ? "Crear cuenta" : "Entrar";
   $("#campo-nombre").classList.toggle("oculto", !registro);
+  $("#campo-equipo").classList.toggle("oculto", !registro || !!invitacionPendiente());
   $("#auth-msg").textContent = "";
+}
+// ---------- v3.33 · Equipos: enlace de invitación #unirse/CÓDIGO ----------
+const invitacionPendiente = () => { try { return localStorage.getItem("invitacion") || ""; } catch { return ""; } };
+const olvidarInvitacion = () => { try { localStorage.removeItem("invitacion"); } catch {} };
+{ const m = /^#unirse\/([A-Za-z0-9]{6,40})$/.exec(location.hash);
+  if (m) { try { localStorage.setItem("invitacion", m[1]); } catch {} history.replaceState(null, "", location.pathname + "#inicio"); } }
+// Pantalla de entrada con invitación: dice a qué equipo te invitaron y abre «Crear cuenta»
+async function pintarInvitacionAuth() {
+  const cod = invitacionPendiente(), el = $("#auth-invitacion");
+  if (!cod || !sb) return el.classList.add("oculto");
+  const { data } = await sb.rpc("ver_invitacion", { cod });
+  const x = data?.[0];
+  el.classList.remove("oculto");
+  if (!x || !x.activa) { el.textContent = "⚠️ Esa invitación ya no está activa. Pide un enlace nuevo a quien te invitó."; olvidarInvitacion(); $("#campo-equipo").classList.toggle("oculto", !modoRegistro); return; }
+  el.innerHTML = x.personas >= x.max_personas
+    ? `⚠️ El equipo <b>${esc(x.equipo)}</b> ya está lleno (${x.personas} de ${x.max_personas}).`
+    : `👥 Te invitaron al equipo <b>${esc(x.equipo)}</b>. Crea tu cuenta o entra con la que ya tienes.`;
+  modoAuth(true);
 }
 $("#auth-modo-entrar").onclick = () => modoAuth(false);
 $("#auth-modo-crear").onclick = () => modoAuth(true);
@@ -253,9 +272,12 @@ $("#form-auth").onsubmit = async (e) => {
   btn.disabled = true;
   try {
     if (modoRegistro) {
-      const nombre = f.nombre.value.trim();
+      const nombre = f.nombre.value.trim(), cod = invitacionPendiente(), equipo = f.equipo.value.trim();
       if (!nombre) throw new Error("Escribe tu nombre");
-      const { data, error } = await sb.auth.signUp({ email, password, options: { data: { nombre }, emailRedirectTo: location.origin + location.pathname } });
+      if (!cod && !equipo) throw new Error("Escribe el nombre de tu equipo");
+      // Con invitación entra a ese equipo; sin ella crea su equipo y queda como administrador
+      const meta = cod ? { nombre, invitacion: cod } : { nombre, equipo };
+      const { data, error } = await sb.auth.signUp({ email, password, options: { data: meta, emailRedirectTo: location.origin + location.pathname } });
       if (error) throw error;
       if (!data.session) mostrarAuth("Cuenta creada. Revisa tu correo (y la carpeta de spam) para confirmarla y luego inicia sesión.", true);
     } else {
@@ -290,7 +312,7 @@ async function iniciar() {
     if (sesion && !E.iniciado) entrar(sesion);
   });
   const { data } = await sb.auth.getSession();
-  if (data.session) entrar(data.session); else mostrarAuth();
+  if (data.session) entrar(data.session); else { mostrarAuth(); pintarInvitacionAuth(); }
 }
 
 async function entrar(sesion) {
@@ -304,6 +326,8 @@ async function entrar(sesion) {
     return mostrarAuth("No se encontró tu perfil. ¿Ya ejecutaste el archivo esquema.sql en Supabase?");
   }
   E.yo = yo;
+  if (await revisarInvitacion()) return;
+  sb.from("equipos").select("*").eq("id", yo.equipo_id).maybeSingle().then(({ data }) => { if (data) { E.equipo = data; E.repintarEquipo?.(); } });
   await cargarTodo();
   $("#cargando").classList.add("oculto");
   $("#vista-auth").classList.add("oculto");
@@ -2039,22 +2063,24 @@ async function vistaEquipo() {
   contenido(`<div class="acciones-equipo"><a class="btn actividad-link" href="#actividad">🕑 Ver actividad reciente del equipo ›</a>
       ${adm ? `<a class="btn actividad-link" href="#seguimiento">👁 Conexiones y lectura de tareas ›</a>` : ""}
       <button type="button" class="btn actividad-link" id="btn-feriados">📅 Feriados y días no laborables ›</button></div>
+    <section class="grupo equipo-info" id="equipo-info"></section>
     <div id="resumen-equipo"></div>
     ${adm ? `<p class="ayuda">Toca a una persona para cambiar su rol, sus proyectos, su foto o su contraseña.</p>` : ""}
     <section class="grupo" id="lista-equipo"></section>
     ${adm ? `<section class="grupo uso-plan" id="uso-plan"><div class="spinner chico"></div></section>` : ""}
     ${adm ? `<details class="grupo"><summary><strong>💾 Respaldos automáticos</strong> <span class="subt">uno por día, comprimidos, se guardan 14</span></summary><div id="lista-respaldos"><div class="spinner chico"></div></div></details>` : ""}`);
-  pintar(); pintarResumen();
+  pintar(); pintarResumen(); pintarEquipoInfo();
   $("#btn-feriados").onclick = modalFeriados;
-  E.repintarEquipo = () => { if (E.vista === "equipo" && $("#lista-equipo")) pintar(); };
+  E.repintarEquipo = () => { if (E.vista === "equipo" && $("#lista-equipo")) { pintar(); pintarEquipoInfo(); } };
   sb.rpc("estado_equipo").then(({ data, error }) => {
     if (error || !data) return;  // base sin v3.11
     data.forEach((x) => (est[x.usuario_id] = x)); E.estadoEquipo = est;
     if (E.vista === "equipo" && $("#lista-equipo")) { pintar(); pintarResumen(); }
   });
   if (!adm) return;
+  // Espacio y respaldos: solo el administrador del equipo principal (los respaldos llevan todos los equipos)
   sb.rpc("uso_plan").then(({ data, error }) => { const x = data?.[0], c = $("#uso-plan"); if (!c) return;
-    c.innerHTML = error || !x ? `<p class="suave">El espacio usado se ve aquí desde la versión 3.32 de la base de datos.</p>` : barraUso(x); });
+    if (error || !x) { c.remove(); $("#lista-respaldos")?.closest("details")?.remove(); } else c.innerHTML = barraUso(x); });
   llamarUsuarios("listar").then((r) => { r.usuarios.forEach((u) => (cuentas[u.id] = u)); if (E.vista === "equipo" && $("#lista-equipo")) pintar(); E.cuentas = cuentas; })
     .catch((e) => aviso("No se pudo leer el estado de las cuentas: " + errorTexto(e), true));
   const { data, error } = await sb.storage.from("respaldos").list("", { limit: 40, sortBy: { column: "name", order: "desc" } });
@@ -2063,6 +2089,68 @@ async function vistaEquipo() {
   cont.innerHTML = error ? `<p class="suave">${esc(errorTexto(error))}</p>` : (data || []).filter((f) => /\.json(\.gz)?$/.test(f.name)).map((f) =>
     `<div class="fila-filtro"><span>💾</span><a data-respaldo="${esc(f.name)}">${esc(f.name)}</a><small class="suave">${fmtTam(f.metadata?.size)}</small></div>`).join("") ||
     `<p class="suave">El primer respaldo se crea esta madrugada (3:00 a. m.).</p>`;
+}
+// v3.33 · Mi equipo: nombre, cupo (máx. 7) e invitaciones por enlace
+async function pintarEquipoInfo() {
+  const c = $("#equipo-info"); if (!c) return;
+  const eq = E.equipo, n = E.perfiles.length, max = eq?.max_personas || 7, lleno = n >= max, adm = esAdmin();
+  c.innerHTML = `<div class="ei-cab"><div><h3>👥 ${esc(eq?.nombre || "Mi equipo")}</h3>
+      <small class="suave">${n} de ${max} personas${lleno ? " · <b class='rojo-t'>equipo lleno</b>" : ""} · solo ustedes ven sus tareas, proyectos y chats</small></div>
+      ${adm ? `<button type="button" class="btn chico" id="ei-renombrar">✏️ Nombre</button>` : ""}</div>
+    ${adm ? `<div class="ei-acciones"><button type="button" class="btn primario chico" id="ei-invitar" ${lleno ? "disabled" : ""}>🔗 Crear enlace de invitación</button></div>
+      ${lleno ? `<p class="ayuda">El equipo llegó a ${max} personas. Para ampliarlo, escribe al administrador general.</p>` : `<p class="ayuda">Quien abra el enlace y cree su cuenta entra directo a este equipo. Si ya tiene cuenta en otro equipo, se cambia a este.</p>`}
+      <div id="ei-lista"></div>` : ""}`;
+  if (!adm) return;
+  $("#ei-renombrar").onclick = async () => {
+    const nombre = prompt("Nombre del equipo", eq?.nombre || ""); if (!nombre?.trim()) return;
+    const { data, error } = await sb.from("equipos").update({ nombre: nombre.trim().slice(0, 60) }).eq("id", E.yo.equipo_id).select().maybeSingle();
+    if (error) return aviso(errorTexto(error), true);
+    E.equipo = data || { ...eq, nombre: nombre.trim() }; pintarEquipoInfo();
+  };
+  $("#ei-invitar").onclick = async () => {
+    const { data, error } = await sb.rpc("crear_invitacion");
+    if (error) return aviso(errorTexto(error), true);
+    await pintarInvitaciones(); compartirInvitacion(data);
+  };
+  pintarInvitaciones();
+}
+const enlaceInvitacion = (cod) => `${location.origin}${location.pathname}#unirse/${cod}`;
+async function pintarInvitaciones() {
+  const l = $("#ei-lista"); if (!l) return;
+  const { data } = await sb.from("invitaciones").select("*").eq("activa", true).eq("un_uso", false).order("creado", { ascending: false });
+  l.innerHTML = (data || []).map((i) => `<div class="ei-inv"><code>${esc(enlaceInvitacion(i.codigo))}</code>
+      <small class="suave">${i.usos} ${i.usos === 1 ? "persona entró" : "personas entraron"} · ${fechaHora(i.creado)}</small>
+      <span class="ei-botones"><button type="button" class="btn chico" data-inv-compartir="${i.codigo}">📤 Enviar</button><button type="button" class="btn chico" data-inv-off="${i.codigo}">Desactivar</button></span></div>`).join("");
+  l.onclick = async (e) => {
+    const b = e.target.closest("button"); if (!b) return;
+    if (b.dataset.invCompartir) return compartirInvitacion(b.dataset.invCompartir);
+    if (b.dataset.invOff && confirm("¿Desactivar este enlace? Ya nadie podrá entrar con él.")) {
+      const { error } = await sb.from("invitaciones").update({ activa: false }).eq("codigo", b.dataset.invOff);
+      if (error) aviso(errorTexto(error), true); else pintarInvitaciones();
+    }
+  };
+}
+// Enviar el enlace: compartir del teléfono (WhatsApp, correo…), o copiar y abrir el correo
+async function compartirInvitacion(cod) {
+  const url = enlaceInvitacion(cod), eq = E.equipo?.nombre || "mi equipo";
+  const texto = `Te invito a «${eq}» en la app Tareas. Abre este enlace y crea tu cuenta: ${url}`;
+  try { if (navigator.share) { await navigator.share({ title: "Invitación a " + eq, text: texto, url }); return; } } catch (e) { if (e?.name === "AbortError") return; }
+  try { await navigator.clipboard.writeText(url); aviso("🔗 Enlace copiado"); } catch {}
+  if (confirm("Enlace copiado. ¿Abrir el correo para enviarlo?")) location.href = `mailto:?subject=${encodeURIComponent("Invitación a " + eq + " en la app Tareas")}&body=${encodeURIComponent(texto)}`;
+}
+// Entró con un enlace de invitación: si es de otro equipo, pregunta si se cambia
+async function revisarInvitacion() {
+  const cod = invitacionPendiente(); if (!cod) return false;
+  const { data } = await sb.rpc("ver_invitacion", { cod });
+  const x = data?.[0];
+  if (!x?.activa) { olvidarInvitacion(); return false; }
+  const { data: mio } = await sb.from("equipos").select("nombre").eq("id", E.yo.equipo_id).maybeSingle();
+  if (mio?.nombre === x.equipo) { olvidarInvitacion(); return false; }   // ya es de ese equipo (p. ej. se registró con el enlace)
+  olvidarInvitacion();
+  if (!confirm(`Te invitaron al equipo «${x.equipo}».\n\n¿Cambiarte a ese equipo? Dejarás de ver las tareas de «${mio?.nombre || "tu equipo actual"}».`)) return false;
+  const { error } = await sb.rpc("unirse_equipo", { cod });
+  if (error) { alert(errorTexto(error)); return false; }
+  location.reload(); return true;
 }
 // v3.32 · Espacio del plan gratis de Supabase (solo el administrador lo ve)
 const tamGrande = (b) => b >= 1073741824 ? `${(b / 1073741824).toFixed(b % 1073741824 ? 1 : 0)} GB` : b >= 1048576 ? `${Math.round(b / 1048576)} MB` : `${Math.max(1, Math.round(b / 1024))} KB`;
@@ -2139,7 +2227,7 @@ function modalFeriados() {
   $("#sv-cargar")?.addEventListener("click", async (e) => {
     const y = +$("#sv-anio").value, filas = feriadosSV(y, $("#sv-agosto").checked).map(([fecha, nombre]) => ({ fecha, nombre }));
     e.target.disabled = true;
-    const { error } = await sb.from("feriados").upsert(filas, { onConflict: "fecha", ignoreDuplicates: true });
+    const { error } = await sb.from("feriados").upsert(filas, { onConflict: "equipo_id,fecha", ignoreDuplicates: true });
     e.target.disabled = false;
     if (error) return aviso(errorTexto(error), true);
     await recargarFeriados(); repintar(); aviso(`🇸🇻 Feriados de ${y} agregados`);
@@ -2151,7 +2239,7 @@ let canalPresencia = null;
 function iniciarPresencia() {
   if (canalPresencia || !E.yo || !sb.channel) return;
   const yo = () => ({ dispositivo: dispositivoCorto(), version: VERSION_APP, desde: new Date().toISOString() });
-  canalPresencia = sb.channel("presencia-equipo", { config: { presence: { key: E.yo.id } } });
+  canalPresencia = sb.channel(`presencia-equipo-${E.yo.equipo_id || "x"}`, { config: { presence: { key: E.yo.id } } });
   canalPresencia.on?.("presence", { event: "sync" }, () => {
     const st = canalPresencia.presenceState?.() || {};
     E.enLinea = new Map(Object.entries(st).filter(([, v]) => v?.length).map(([k, v]) => [k, v[0]]));
@@ -4561,7 +4649,7 @@ function modalNuevaClave() {
 // =====================================================================
 //  ARRANQUE
 // =====================================================================
-const VERSION_APP = "3.32";
+const VERSION_APP = "3.33";
 // Versión nueva instalada: se borran los datos guardados de la anterior.
 // La sesión, el tema y los cambios sin enviar se conservan (nadie tiene que volver a entrar).
 try {
