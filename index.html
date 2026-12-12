@@ -18,7 +18,7 @@
     try { const a = JSON.parse(localStorage.getItem("apariencia") || "{}");
       for (const k of ["tema", "modo", "fondo"]) if (a[k]) document.documentElement.dataset[k] = a[k]; } catch (e) {}
   </script>
-  <link rel="stylesheet" href="styles.css?v=3.32" />
+  <link rel="stylesheet" href="styles.css?v=3.33" />
 </head>
 <body>
   <div class="fondo-deco"><i></i><i></i><i></i></div>
@@ -39,6 +39,11 @@
       <label id="campo-nombre" class="oculto">Nombre
         <input name="nombre" autocomplete="name" placeholder="Tu nombre" />
       </label>
+      <label id="campo-equipo" class="oculto">Nombre de tu equipo
+        <input name="equipo" maxlength="60" placeholder="Ej.: Operaciones" />
+        <small class="ayuda">Quedas como administrador y luego invitas a tu equipo con un enlace.</small>
+      </label>
+      <p id="auth-invitacion" class="aviso-invitacion oculto"></p>
       <label>Correo
         <input name="email" type="email" required autocomplete="email" placeholder="correo@empresa.com" />
       </label>
@@ -115,6 +120,6 @@
   <dialog id="modal"><div id="modal-cuerpo"></div></dialog>
   <div id="aviso" class="aviso"></div>
 
-  <script type="module" src="app.js?v=3.32"></script>
+  <script type="module" src="app.js?v=3.33"></script>
 </body>
 </html>
