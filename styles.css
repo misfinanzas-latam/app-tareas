@@ -1715,3 +1715,12 @@ dialog.chat[data-estilo="whatsapp"] { --ch-tick: #8696a0; --ch-tick-leido: #53bd
 .uso-plan .up-barra span { display: block; height: 100%; border-radius: inherit; background: #16a34a; }
 .uso-plan .up-fila.alto .up-barra span { background: #dc2626; }
 .uso-plan .up-fila.alto .up-txt span { color: #dc2626; font-weight: 700; }
+
+/* ---------- v3.33 · Equipos e invitaciones ---------- */
+.aviso-invitacion { margin: 0; padding: .6rem .8rem; border-radius: 10px; background: color-mix(in srgb, var(--azul, #2563eb) 10%, var(--superficie)); font-size: .9rem; }
+.equipo-info .ei-cab { display: flex; justify-content: space-between; align-items: flex-start; gap: .5rem; }
+.equipo-info h3 { margin: 0 0 .2rem; font-size: 1.05rem; }
+.equipo-info .ei-acciones { margin: .7rem 0 .3rem; }
+.ei-inv { display: grid; gap: .25rem; padding: .55rem 0; border-top: 1px solid var(--borde); }
+.ei-inv code { font-size: .78rem; word-break: break-all; color: var(--texto-2); }
+.ei-inv .ei-botones { display: flex; gap: .4rem; flex-wrap: wrap; }
