@@ -2232,3 +2232,58 @@ body:not(.en-inicio) .herramienta { display: none !important; }
 .tabs-equipo .te-ico { font-size: 1.05rem; line-height: 1; }
 .tabs-equipo .te-txt { font-size: .8rem; font-weight: 600; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 .tabs-equipo .activo .te-txt { font-weight: 700; }
+
+/* ===== v3.54 · Modo oscuro con más contraste y aire · información plegada con flechas · barra de arriba más liviana · cursor del buscador ===== */
+/* Oscuro: fondo más neutro, tarjetas que se distinguen, bordes visibles y textos secundarios más legibles */
+:root[data-modo="oscuro"] {
+  --fondo: #0d0e10; --superficie: #1a1c20; --superficie-2: #25282d; --borde: #353940;
+  --texto: #f3f4f6; --texto-2: #b6bbc4; --gris: #8b9099;
+  --sombra: 0 1px 2px rgb(0 0 0 / .5), 0 8px 24px rgb(0 0 0 / .35);
+}
+@media (prefers-color-scheme: dark) { :root[data-modo="auto"] {
+  --fondo: #0d0e10; --superficie: #1a1c20; --superficie-2: #25282d; --borde: #353940;
+  --texto: #f3f4f6; --texto-2: #b6bbc4; --gris: #8b9099; } }
+:root[data-modo="oscuro"] .fondo-deco { opacity: .35; }
+:root[data-modo="oscuro"] :is(.grupo, .tarjeta, .vista-tarea, .postit-x, .proyecto-card, section.grupo) { border: 1px solid var(--borde); }
+:root[data-modo="oscuro"] .tarea { border-color: transparent; }
+:root[data-modo="oscuro"] .tarea.vencida, :root[data-modo="oscuro"] .grupo.vencido .tarea { background: rgb(239 68 68 / .09); }
+:root[data-modo="oscuro"] .barra h2 .fecha-hoy { color: #fbbf24 !important; }
+:root[data-modo="oscuro"] .franja-pendientes { background: rgb(251 146 60 / .08); border-color: rgb(251 146 60 / .35); color: #fed7aa; box-shadow: none; }
+@media (prefers-color-scheme: dark) { :root[data-modo="auto"] .franja-pendientes { background: rgb(251 146 60 / .08); border-color: rgb(251 146 60 / .35); color: #fed7aa; box-shadow: none; }
+  :root[data-modo="auto"] .barra h2 .fecha-hoy { color: #fbbf24 !important; } }
+:root[data-modo="oscuro"] .buscador-global { border: 1px solid var(--borde); }
+
+/* Flecha pequeña para desplegar (misma en toda la app) */
+.flecha-pl { flex: none; width: 9px; height: 9px; margin-left: auto; border-right: 2px solid currentColor; border-bottom: 2px solid currentColor; transform: rotate(45deg) translate(-2px, -2px); opacity: .55; transition: transform .2s ease; }
+details[open] > summary .flecha-pl, .abierta .flecha-pl { transform: rotate(-135deg) translate(-2px, -2px); }
+details.plegable > summary { display: flex; align-items: center; gap: .55rem; list-style: none; cursor: pointer; padding: .7rem .1rem; font-size: 1.02rem; font-weight: 650; color: var(--texto); }
+details.plegable > summary::-webkit-details-marker { display: none; }
+details.plegable > summary small { color: var(--texto-2); font-weight: 500; font-size: .86rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.vt-mas { border-top: 1px solid var(--borde); margin-top: .2rem; }
+.vista-tarea .vt-val { font-size: 1.02rem; }
+.vista-tarea .vt-lab { font-size: .95rem; }
+.ei-plegable { margin-top: .5rem; border-top: 1px solid var(--borde); }
+.ei-cab h3 { font-size: 1.15rem; }
+.ei-cab small { font-size: .95rem; }
+
+/* Aviso de pendientes: una sola línea; los botones aparecen al tocar la flecha */
+.franja-pendientes { padding: 0 !important; display: block !important; }
+.franja-pendientes .fp-linea { display: flex; align-items: center; gap: .6rem; width: 100%; padding: .7rem .9rem; border: 0; background: none; color: inherit; font: inherit; font-size: 1rem; text-align: left; cursor: pointer; }
+.franja-pendientes .fp-txt { flex: 1; min-width: 0; }
+.franja-pendientes .fp-botones { display: none !important; padding: 0 .9rem .75rem; gap: .45rem; }
+.franja-pendientes.abierta .fp-botones { display: flex !important; }
+
+/* Barra de arriba: nombres más pequeños y discretos, íconos más separados */
+.barra .barra-acciones { gap: .55rem !important; }
+.barra .en-barra[data-etq]::after { font-size: .54rem; font-weight: 500; opacity: .5; top: calc(100% + 2px); }
+@media (max-width: 860px) {
+  .barra .barra-acciones { gap: .5rem !important; }
+  .barra .en-barra:is(.btn-herr, .btn-notas, .fab-chats) { width: 34px !important; height: 34px !important; }
+  .barra .en-barra svg { width: 19px !important; height: 19px !important; }
+  .barra h2 { font-size: 1rem !important; }
+}
+
+/* Buscador: el cursor quedaba desfasado en iPhone porque la altura de línea era igual a la altura de la barra */
+.buscador-global input { line-height: normal !important; height: 40px; padding: 0 !important; }
+#modal-cuerpo.modo-ver #duplicar-tarea { display: none; }
+#modal-cuerpo.modo-ver .acciones-tarea:not(:has(> :not(#duplicar-tarea))) { display: none; }
