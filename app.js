@@ -1723,8 +1723,8 @@ function vistaProyectos() {
     const fechas = E.tareas.filter((t) => t.proyecto_id === p.id).flatMap((t) => [t.fecha_inicio, t.fecha_limite]).filter(Boolean).sort();
     return { id: p.id, tipo: "proyecto", label: p.nombre, color: p.color, inicio: p.fecha_inicio || fechas[0], fin: p.fecha_fin || fechas.at(-1), pct: avanceProyecto(p.id).pct };
   });
-  // Mantenimiento programado: tareas que se repiten, con su próxima fecha
-  const mtto = ordenar(E.tareas.filter((t) => visible(t) && !hecha(t) && t.repetir && t.repetir !== "no" && !t.parent_id));
+  // Mantenimiento programado: solo lo creado con «🛠 Plan de mantenimiento» (v3.55: antes entraba cualquier tarea que se repite)
+  const mtto = ordenar(E.tareas.filter((t) => visible(t) && !hecha(t) && t.repetir && t.repetir !== "no" && !t.parent_id && /^Plan de mantenimiento:/.test(t.descripcion || "")));
   const bloqueMtto = mtto.length ? `<details class="grupo mtto-det"><summary><strong>🛠 Mantenimiento programado</strong> <span class="cant">${mtto.length}</span></summary>
     ${mtto.map((t) => filaTarea(t)).join("")}</details>` : "";
   const plantillas = esAdmin() && E.plantillas.length ? `<section class="grupo"><h3>📑 Plantillas <span class="cant">${E.plantillas.length}</span></h3>
@@ -5803,7 +5803,7 @@ function modalNuevaClave() {
 // =====================================================================
 //  ARRANQUE
 // =====================================================================
-const VERSION_APP = "3.54";
+const VERSION_APP = "3.55";
 // Versión nueva instalada: se borran los datos guardados de la anterior.
 // La sesión, el tema y los cambios sin enviar se conservan (nadie tiene que volver a entrar).
 try {
