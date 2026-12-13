@@ -2804,8 +2804,7 @@ async function llamarUsuarios(op, datos = {}) {
 }
 async function vistaEquipo() {
   const adm = esAdmin();
-  titulo(`Equipo ${adm ? `<button class="btn primario chico" id="nuevo-usuario">＋ Usuario</button>` : ""}`);
-  $("#nuevo-usuario")?.addEventListener("click", () => modalUsuario());
+  titulo("Equipo");   // v3.56: «＋ Persona» pasó a la tarjeta del equipo
   const h = hoy();
   let cuentas = {};
   const est = E.estadoEquipo || {};
@@ -2820,7 +2819,8 @@ async function vistaEquipo() {
     // v3.37: solo se avisa de quien no tiene avisos activos (la versión se actualiza sola)
     const sin = E.perfiles.filter((p) => est[p.id] && !est[p.id].avisos && p.rol !== "invitado");
     const viejos = E.perfiles.filter((p) => est[p.id] && (!est[p.id].version || est[p.id].version.localeCompare(VERSION_APP, undefined, { numeric: true }) < 0));
-    r.innerHTML = (sin.length ? `<p class="aviso-equipo">🔕 <strong>Sin avisos:</strong> ${esc(sin.map((p) => p.nombre.split(" ")[0]).join(", "))}. Pídeles abrir la app en su teléfono y tocar <b>Activar</b> en el aviso de arriba; en iPhone, primero instalarla («Agregar a pantalla de inicio»).</p>` : "")
+    r.innerHTML = (sin.length ? `<details class="plegable aviso-equipo aviso-pl"><summary>🔕 <span><b>${sin.length} ${sin.length === 1 ? "persona" : "personas"} sin avisos</b> · ${esc(sin.map((p) => p.nombre.split(" ")[0]).join(", "))}</span><span class="flecha-pl" aria-hidden="true"></span></summary>
+      <p>Pídeles abrir la app en su teléfono y tocar <b>Activar</b> en el aviso de arriba. En iPhone, primero deben instalarla («Agregar a pantalla de inicio»).</p></details>` : "")
       ;
   };
   const pintar = () => {
@@ -2834,11 +2834,13 @@ async function vistaEquipo() {
       const estado = !c ? "" : !c.confirmado ? `<span class="etiqueta-estado" style="background:#fde68a">Correo sin confirmar</span>`
         : ultima ? `<span class="suave">último ingreso ${fechaHora(ultima)}</span>` : `<span class="suave">nunca ha entrado</span>`;
       const proys = E.miembros.filter((m) => m.usuario_id === p.id).map((m) => proyecto(m.proyecto_id)?.nombre).filter(Boolean);
+      // v3.56: fila limpia (nombre, rol y pendientes); correo, último ingreso y proyectos van en la flecha pequeña
+      const extra = [adm && `<span>✉️ ${esc(p.email)}</span>`, adm && estado && `<span>🕘 ${estado}</span>`, proys.length && `<span>🏗️ ${esc(proys.join(" · "))}</span>`].filter(Boolean);
       return `<div class="persona ${adm ? "tocable" : ""}" ${adm ? `data-gestionar="${p.id}"` : ""}>${avatar(p)}
-        <div class="info"><strong>${esc(p.nombre)}</strong>${p.id === E.yo.id ? " (tú)" : ""} <span class="rol-chip rol-${p.rol}">${ROLES[p.rol]}</span>
-          ${adm ? `<small>${esc(p.email)} ${estado}</small>` : ""}
-          <small>${adm ? `<a data-ver="${p.id}">${suyas.length} ${suyas.length === 1 ? "pendiente" : "pendientes"}</a>` : `${suyas.length} ${suyas.length === 1 ? "pendiente" : "pendientes"}`}${venc ? ` · <span class="rojo-t">${venc} ${venc === 1 ? "vencida" : "vencidas"}</span>` : ""}${proys.length ? ` · 🏗️ ${esc(proys.join(", "))}` : ""}</small>
-          ${lineaEstado(p)}</div>
+        <div class="info"><div class="pe-l1"><strong>${esc(p.nombre)}</strong>${p.id === E.yo.id ? ` <span class="suave">(tú)</span>` : ""} <span class="rol-chip rol-${p.rol}">${ROLES[p.rol]}</span></div>
+          <small class="pe-l2">${adm ? `<a data-ver="${p.id}">${suyas.length} ${suyas.length === 1 ? "pendiente" : "pendientes"}</a>` : `${suyas.length} ${suyas.length === 1 ? "pendiente" : "pendientes"}`}${venc ? ` · <span class="rojo-t">${venc} ${venc === 1 ? "vencida" : "vencidas"}</span>` : ""}${lineaEstado(p).replace(/^<small class="estado-app">(.*)<\/small>$/, " · $1")}</small>
+          ${extra.length ? `<div class="persona-extra">${extra.join("")}</div>` : ""}</div>
+        ${extra.length ? `<button type="button" class="mas-persona" data-mas-persona aria-label="Ver más datos"><span class="flecha-pl" aria-hidden="true"></span></button>` : ""}
         ${adm ? `<span class="flecha">›</span>` : ""}</div>`;
     }).join("");
     $("#lista-equipo").innerHTML = filas;
@@ -2846,7 +2848,6 @@ async function vistaEquipo() {
   contenido(`${tabsEquipo("equipo")}
     <section class="grupo equipo-info" id="equipo-info"></section>
     <div id="resumen-equipo"></div>
-    ${adm ? `<p class="ayuda">Toca a una persona para cambiar su rol, sus proyectos, su foto o su contraseña.</p>` : ""}
     <section class="grupo" id="lista-equipo"></section>
     ${adm ? "" : `<button type="button" class="btn actividad-link" id="btn-feriados">📅 Feriados y días no laborables ›</button>`}`);
   pintar(); pintarResumen(); pintarEquipoInfo();
@@ -2894,13 +2895,14 @@ async function pintarEquipoInfo() {
   const eq = E.equipo, n = E.perfiles.length, max = eq?.max_personas || 7, lleno = n >= max, adm = esAdmin();
   c.innerHTML = `<div class="ei-cab"><div><h3>👥 ${esc(eq?.nombre || "Mi equipo")}</h3>
       <small class="suave">${n} de ${max} personas${lleno ? " · <b class='rojo-t'>equipo lleno</b>" : ""}</small></div>
-      ${adm ? `<button type="button" class="btn chico" id="ei-renombrar">✏️ Nombre</button>` : ""}</div>
+      ${adm ? `<span class="ei-botones"><button type="button" class="btn-icono ei-btn" id="ei-renombrar" aria-label="Cambiar el nombre del equipo" title="Cambiar nombre">✏️</button><button type="button" class="btn primario chico" id="nuevo-usuario">＋ Persona</button></span>` : ""}</div>
     ${adm ? `<details class="plegable ei-plegable"><summary>🔗 Invitar personas<span class="flecha-pl" aria-hidden="true"></span></summary>
       <p class="ayuda">Solo las personas de este equipo ven sus tareas, proyectos y chats.</p>
       <div class="ei-acciones"><button type="button" class="btn primario chico" id="ei-invitar" ${lleno ? "disabled" : ""}>🔗 Crear enlace de invitación</button></div>
       ${lleno ? `<p class="ayuda">El equipo llegó a ${max} personas. Para ampliarlo, escribe al administrador general.</p>` : `<p class="ayuda">Quien abra el enlace y cree su cuenta entra directo a este equipo. Si ya tiene cuenta en otro equipo, se cambia a este.</p>`}
       <div id="ei-lista"></div></details>` : ""}`;
   if (!adm) return;
+  $("#nuevo-usuario").onclick = () => modalUsuario();
   $("#ei-renombrar").onclick = async () => {
     const nombre = prompt("Nombre del equipo", eq?.nombre || ""); if (!nombre?.trim()) return;
     const { data, error } = await sb.from("equipos").update({ nombre: nombre.trim().slice(0, 60) }).eq("id", E.yo.equipo_id).select().maybeSingle();
@@ -5200,6 +5202,7 @@ function pintarFranjaPendientes() {
       p && `<b>${p}</b> de Freedcamp`].filter(Boolean).join(" · ")}</span><span class="flecha-pl" aria-hidden="true"></span></button>
     <span class="fp-botones">${m ? `<button type="button" class="btn chico" data-fp="chats">💬 Leer</button>` : ""}${n ? `<button type="button" class="btn chico" data-fp="tarea">📋 Abrir</button>` : ""}${p ? `<button type="button" class="btn chico" data-fp="posibles">📥 Revisar</button>` : ""}</span>`;
 }
+document.addEventListener("click", (e) => { const b = e.target.closest("[data-mas-persona]"); if (!b) return; e.preventDefault(); e.stopImmediatePropagation(); b.closest(".persona").classList.toggle("abierta"); }, true);
 // v3.54: «Duplicar» va junto a Imprimir y Editar (ya no ocupa una fila sola)
 document.addEventListener("click", (e) => { if (e.target.closest("[data-duplicar-vt]")) $("#duplicar-tarea")?.click(); });
 $("#franja-pendientes").addEventListener("click", (e) => {
@@ -5803,7 +5806,7 @@ function modalNuevaClave() {
 // =====================================================================
 //  ARRANQUE
 // =====================================================================
-const VERSION_APP = "3.55";
+const VERSION_APP = "3.56";
 // Versión nueva instalada: se borran los datos guardados de la anterior.
 // La sesión, el tema y los cambios sin enviar se conservan (nadie tiene que volver a entrar).
 try {
