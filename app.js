@@ -679,6 +679,8 @@ $("#lateral").addEventListener("click", (e) => { if (e.target.closest(".mi-cuent
 $("#filtro-persona").onchange = (e) => { const v = e.target.value; if (E.vista === "proyecto") E.personaProy = v; else if (E.vista === "calendario") E.personaCal = v; else E.persona = v; render(); };
 $("#btn-nueva").onclick = () => modalRapida();
 $("#fab").onclick = () => modalRapida();
+// v3.66: destello al tocar el ＋ (se enciende y vuelve a su tono discreto)
+$("#fab").addEventListener("pointerdown", (e) => { const b = e.currentTarget; b.classList.remove("destello"); void b.offsetWidth; b.classList.add("destello"); clearTimeout(b._t); b._t = setTimeout(() => b.classList.remove("destello"), 550); });
 // ---------- Planes de mantenimiento: actividades recurrentes por equipo o lugar ----------
 const PRESETS_MTTO = {
   "Aire acondicionado": [["Limpieza de filtros", "mensual"], ["Revisión de drenaje y bandeja", "trimestral"], ["Limpieza de serpentines y revisión de gas", "semestral"], ["Mantenimiento preventivo completo", "anual"]],
@@ -5832,7 +5834,7 @@ function modalNuevaClave() {
 // =====================================================================
 //  ARRANQUE
 // =====================================================================
-const VERSION_APP = "3.65";
+const VERSION_APP = "3.66";
 // Versión nueva instalada: se borran los datos guardados de la anterior.
 // La sesión, el tema y los cambios sin enviar se conservan (nadie tiene que volver a entrar).
 try {
