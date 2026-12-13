@@ -213,8 +213,15 @@ const esEncargado = (pid) => !!pid && (esAdmin() || proyecto(pid)?.responsable_i
   E.miembros.some((m) => m.proyecto_id === pid && m.usuario_id === E.yo.id && m.encargado));
 const encargadosDe = (pid) => [...new Set([proyecto(pid)?.responsable_id, ...E.miembros.filter((m) => m.proyecto_id === pid && m.encargado).map((m) => m.usuario_id)].filter(Boolean))].map(perfil).filter(Boolean);
 const puedeEditar = (t) => esAdmin() || t.creado_por === E.yo.id || asignadaA(t, E.yo.id) || esEncargado(t.proyecto_id);
+function avatarEstado(t, p) {
+  if (!E.lecturas || p.id === E.yo?.id || hecha(t)) return avatar(p);
+  const e = estadoLectura(t, p.id, E.lecturas);
+  const [cls, txt] = e.clase === "sin-leer" ? ["av-sin", "aún no la abre"] : e.clase === "cambio" ? ["av-cambio", "la vio antes del último cambio"]
+    : t.estado === "en_progreso" ? ["av-trabajando", `la vio (${cuandoCorto(e.visto)}) · en progreso`] : ["av-visto", `la vio ${cuandoCorto(e.visto)}`];
+  return `<span class="av-est ${cls}" title="${esc(p.nombre.split(" ")[0])}: ${txt}">${avatar(p)}</span>`;
+}
 const avatares = (t, max = 3) => { const ps = asignadosDe(t).map(perfil).filter(Boolean);
-  return ps.length ? `<span class="avatares">${ps.slice(0, max).map((p) => avatar(p)).join("")}${ps.length > max ? `<span class="avatar mas-av">+${ps.length - max}</span>` : ""}</span>` : ""; };
+  return ps.length ? `<span class="avatares" data-av="${t.id}">${ps.slice(0, max).map((p) => avatarEstado(t, p)).join("")}${ps.length > max ? `<span class="avatar mas-av">+${ps.length - max}</span>` : ""}</span>` : ""; };
 
 // =====================================================================
 //  AUTENTICACIÓN
@@ -901,7 +908,7 @@ function metaTarea(t, { sinProyecto = false, padre = true } = {}) {
   const p = proyecto(t.proyecto_id), h = hoy();
   const meta = [];
   // v3.35: las tareas enlazadas con Freedcamp llevan su marca al inicio
-  if (t.freedcamp_id) meta.push(`<span class="m-fc" title="Enlazada con Freedcamp: lo que cambies aquí se copia allá">🔗 Freedcamp</span>`);
+  if (t.freedcamp_id) meta.push(`<span class="m-fc" title="Enlazada con Freedcamp: lo que cambies aquí se copia allá" aria-label="Freedcamp">F</span>`);
   if (t.fecha_limite) {
     const cls = !hecha(t) && t.fecha_limite < h ? "vence" : t.fecha_limite === h ? "hoy" : "";
     meta.push(`<span class="m-fecha ${cls}">${formatoFecha(t.fecha_limite)}${t.hora ? " · " + horaCorta(t.hora) : ""}${t.repetir && t.repetir !== "no" ? ` <span class="m-rep" title="${esc(textoRepeticion(t))}">↻</span>` : ""}</span>`);
@@ -933,6 +940,7 @@ function chipsVistos(t) {
 function lecturaCambio(x) {
   const t = tarea(x.tarea_id);
   if (t) $$(`[data-vistos="${t.id}"]`).forEach((el) => { const n = chipsVistos(t); if (n) el.outerHTML = n; });
+  if (t) $$(`[data-av="${t.id}"]`).forEach((el) => { el.outerHTML = avatares(t); });
   if (chatRef?.tarea_id === x.tarea_id && estadoChat.tarea === x.tarea_id) {
     const per = estadoChat.personas.find((y) => y.usuario_id === x.usuario_id);
     if (per) per.leido = x.visto; else estadoChat.personas.push({ usuario_id: x.usuario_id, leido: x.visto, entregado: x.visto });
@@ -940,12 +948,20 @@ function lecturaCambio(x) {
   }
   pintarFranjaPendientes();
 }
+// v3.38: a la vista solo la marca F y la fecha corta; lo demás se despliega con la flecha
+function filaMeta(meta) {
+  const esCorto = (x) => x.startsWith('<span class="m-fc"') || x.startsWith('<span class="m-fecha');
+  const corto = meta.filter(esCorto).map((x) => x.startsWith('<span class="m-fecha') ? x.replace(/>([a-záéíóúñ]{3,4}), /i, ">") : x), extra = meta.filter((x) => !esCorto(x));
+  if (!corto.length && !extra.length) return "";
+  return `<div class="tarea-meta">${corto.join("")}${extra.length ? `<button type="button" class="m-mas" data-mas aria-label="Ver más información"><span>${extra.length}</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>` : ""}</div>`
+    + (extra.length ? `<div class="tarea-extra">${extra.join("")}</div>` : "");
+}
 function filaTarea(t, opc = {}) {
   const meta = metaTarea(t, opc);
   const puedeMarcar = puedeEditar(t);
   return `<div class="tarea ${hecha(t) ? "completa" : ""} ${opc.sub ? "sub" : ""} ${claseEstado(t)} ${t.freedcamp_id ? "es-fc" : ""}" data-id="${t.id}">
     <button class="check p${t.prioridad} ${hecha(t) ? "hecho" : t.estado === "en_progreso" ? "en-prog" : ""}" ${puedeMarcar ? `data-check="${t.id}"` : "disabled"} title="${hecha(t) ? "Reabrir" : t.estado === "en_progreso" ? "En progreso · toca para completarla" : "1 toque: en progreso · 2 toques: completada"}">✓</button>
-    <div class="tarea-cuerpo"><div class="tarea-titulo">${esc(t.titulo)}</div>${meta.length ? `<div class="tarea-meta">${meta.join("")}</div>` : ""}</div>
+    <div class="tarea-cuerpo"><div class="tarea-titulo">${esc(t.titulo)}</div>${filaMeta(meta)}</div>
     ${avatares(t)}${botonChat(t)}
     ${puedeMarcar ? `<div class="acciones-desliza">${puedePosponer(t) ? `<button data-desliza="manana" aria-label="Pasar a mañana"><span>→</span>Mañana</button>` : ""}${puedeBorrarT(t) ? `<button data-desliza="eliminar" class="rojo" aria-label="Eliminar"><span>🗑</span>Eliminar</button>` : ""}</div>` : ""}
   </div>`;
@@ -1714,7 +1730,7 @@ function tarjetaTablero(t) {
   const fechaTxt = t.fecha_limite ? `<span class="${t.fecha_limite < h ? "rojo-t" : t.fecha_limite === h ? "hoy" : ""}">📅 ${formatoFecha(t.fecha_limite)}${t.hora ? " " + horaCorta(t.hora) : ""}</span>` : "";
   return `<div class="tarjeta-t ${claseEstado(t)} ${t.freedcamp_id ? "es-fc" : ""}" draggable="${esAdmin() || t.creado_por === E.yo.id || esEncargado(t.proyecto_id)}" data-id="${t.id}">
     <div class="tt-cab"><button class="check p${t.prioridad} ${t.estado === "en_progreso" ? "en-prog" : ""}" ${puedeMarcar ? `data-check="${t.id}"` : "disabled"}>✓</button><div class="tarea-titulo">${esc(t.titulo)}</div></div>
-    <div class="tarea-meta">${t.freedcamp_id ? `<span class="m-fc">🔗 Freedcamp</span>` : ""}${etiquetasDe(t.id).map(chipEtq).join("")}${t.estado === "en_progreso" && !hecha(t) ? `<span class="etiqueta-estado en-proceso">En proceso</span>` : ""}${marcasCom(t, { sinCom: true }).join("")}</div>
+    <div class="tarea-meta">${t.freedcamp_id ? `<span class="m-fc" aria-label="Freedcamp">F</span>` : ""}${etiquetasDe(t.id).map(chipEtq).join("")}${t.estado === "en_progreso" && !hecha(t) ? `<span class="etiqueta-estado en-proceso">En proceso</span>` : ""}${marcasCom(t, { sinCom: true }).join("")}</div>
     <div class="tt-pie"><span class="tarea-meta" style="margin:0">${fechaTxt}${subs.length ? `<span>☑ ${subs.filter(hecha).length}/${subs.length}</span>` : ""}</span><span class="tt-der">${botonChat(t)}${avatares(t, 2)}</span></div>
   </div>`;
 }
@@ -2732,6 +2748,8 @@ $("#contenido").addEventListener("click", async (e) => {
   if (suprimirClic) return;
   const q = (s) => e.target.closest(s);
   const accD = q("[data-desliza]");
+  const mas = q("[data-mas]");
+  if (mas) { e.stopPropagation(); mas.closest(".tarea")?.classList.toggle("info-abierta"); return; }
   if (accD) { e.stopPropagation(); const id = accD.closest(".tarea").dataset.id; cerrarBandejas();
     return accD.dataset.desliza === "eliminar" ? eliminarConDeshacer(id) : posponer([id], 1); }
   if ($(".tarea.abierta")) { cerrarBandejas(); return; }
@@ -3645,7 +3663,7 @@ const chatNuevo = (t) => { const c = t && conteosMap.get(t.id); if (!c?.ultimo) 
 function botonChat(t) {
   const n = conteosMap.get(t.id)?.comentarios || 0, nuevo = chatNuevo(t);
   return `<button type="button" class="btn-chat ${n ? "con" : ""} ${nuevo ? "nuevo" : ""}" data-chat="${t.id}" title="Chat de la tarea"
-    aria-label="Chat de la tarea${n ? ` (${n} ${n === 1 ? "mensaje" : "mensajes"})` : ""}${nuevo ? ", con mensajes nuevos" : ""}"><span class="ico" aria-hidden="true">💬</span>${n ? `<span class="n">${n}</span>` : ""}</button>`;
+    aria-label="Chat de la tarea${n ? ` (${n} ${n === 1 ? "mensaje" : "mensajes"})` : ""}${nuevo ? ", con mensajes nuevos" : ""}"><svg class="ico-chat" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4.5h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-8.5L6 21v-3.5H5a2 2 0 0 1-2-2v-9a2 2 0 0 1 2-2Z"/></svg>${n ? `<span class="n">${n}</span>` : ""}</button>`;
 }
 const pintarPuntosChat = (id) => { const t = tarea(id); if (!t) return; const nuevo = chatNuevo(t);
   $$(`[data-chat="${id}"], [data-chat-abrir="${id}"]`).forEach((b) => b.classList.toggle("nuevo", nuevo)); };
@@ -4181,7 +4199,7 @@ async function ponerInsignia(n) {
 }
 
 // ---------- Botón flotante 💬: cada quien lo pone donde le quede mejor (se arrastra y se queda ahí) ----------
-$("#app").insertAdjacentHTML("beforeend", `<button type="button" class="fab-chats" id="fab-chats" aria-label="Chats"><span class="ico" aria-hidden="true">💬</span><span class="n"></span></button>`);
+$("#filtro-persona").insertAdjacentHTML("afterend", `<button type="button" class="fab-chats en-barra" id="fab-chats" aria-label="Chats"><svg class="ico-chat" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4.5h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-8.5L6 21v-3.5H5a2 2 0 0 1-2-2v-9a2 2 0 0 1 2-2Z"/></svg><span class="n"></span></button>`);
 const fabChats = $("#fab-chats");
 const leerPosFab = () => { try { return JSON.parse(localStorage.getItem("pos-chats") || "null"); } catch { return null; } };
 function ubicarFab() {
@@ -4198,37 +4216,9 @@ function pintarBotonChats(pulso = false) {
   fabChats.setAttribute("aria-label", n ? `Chats: ${n} ${n === 1 ? "mensaje sin leer" : "mensajes sin leer"}` : "Chats");
   if (pulso && n) { fabChats.classList.remove("pulso"); void fabChats.offsetWidth; fabChats.classList.add("pulso"); }
 }
-(() => {
-  let arr = null, arrastrado = false;
-  fabChats.addEventListener("pointerdown", (e) => {
-    const r = fabChats.getBoundingClientRect();
-    arr = { x0: e.clientX, y0: e.clientY, l: r.left, t: r.top, w: r.width, h: r.height, movido: false };
-    fabChats.setPointerCapture?.(e.pointerId);
-  });
-  fabChats.addEventListener("pointermove", (e) => {
-    if (!arr) return;
-    const dx = e.clientX - arr.x0, dy = e.clientY - arr.y0;
-    if (!arr.movido && Math.hypot(dx, dy) < 8) return;
-    arr.movido = true; fabChats.classList.add("moviendo");
-    fabChats.style.left = Math.min(Math.max(arr.l + dx, 6), innerWidth - arr.w - 6) + "px";
-    fabChats.style.top = Math.min(Math.max(arr.t + dy, 70), innerHeight - arr.h - 6) + "px";
-  });
-  const soltar = () => {
-    if (!arr) return;
-    arrastrado = arr.movido;
-    if (arr.movido) {
-      const r = fabChats.getBoundingClientRect();
-      try { localStorage.setItem("pos-chats", JSON.stringify({ x: (r.left + r.width / 2) / innerWidth, y: (r.top + r.height / 2) / innerHeight })); } catch {}
-      if (!localStorage.getItem("pos-chats-aviso")) { try { localStorage.setItem("pos-chats-aviso", "1"); } catch {} aviso("📍 Listo: el botón de chats se queda ahí"); }
-    }
-    arr = null; fabChats.classList.remove("moviendo");
-  };
-  fabChats.addEventListener("pointerup", soltar);
-  fabChats.addEventListener("pointercancel", soltar);
-  fabChats.addEventListener("click", () => { if (arrastrado) { arrastrado = false; return; } abrirBandeja(); });
-  addEventListener("resize", ubicarFab);
-  ubicarFab();
-})();
+// v3.38: el botón de chats vive fijo en la barra de arriba (ya no se arrastra)
+fabChats.addEventListener("click", abrirBandeja);
+try { localStorage.removeItem("pos-chats"); } catch {}
 
 // ---------- Lista de chats: los que tienen mensajes sin leer arriba, luego los recientes ----------
 document.body.insertAdjacentHTML("beforeend", `<dialog id="bandeja-chats" class="chat bandeja-chats" aria-labelledby="bc-titulo">
@@ -4776,7 +4766,7 @@ function modalNuevaClave() {
 // =====================================================================
 //  ARRANQUE
 // =====================================================================
-const VERSION_APP = "3.37";
+const VERSION_APP = "3.38";
 // Versión nueva instalada: se borran los datos guardados de la anterior.
 // La sesión, el tema y los cambios sin enviar se conservan (nadie tiene que volver a entrar).
 try {
