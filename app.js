@@ -5037,7 +5037,7 @@ function pintarFlotantes(soloTexto = false) {
   });
 }
 function ubicarFlotante(el, n) {
-  const w = el.offsetWidth || 170, h = el.offsetHeight || 140;
+  const w = el.offsetWidth || 240, h = el.offsetHeight || 210;
   el.style.left = Math.round(Math.max(4, Math.min(innerWidth - w - 4, (n.x ?? .1) * innerWidth))) + "px";
   el.style.top = Math.round(Math.max(4, Math.min(innerHeight - h - 4, (n.y ?? .2) * innerHeight))) + "px";
 }
@@ -5819,7 +5819,7 @@ function modalNuevaClave() {
 // =====================================================================
 //  ARRANQUE
 // =====================================================================
-const VERSION_APP = "3.62";
+const VERSION_APP = "3.63";
 // Versión nueva instalada: se borran los datos guardados de la anterior.
 // La sesión, el tema y los cambios sin enviar se conservan (nadie tiene que volver a entrar).
 try {
