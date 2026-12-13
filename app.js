@@ -878,6 +878,7 @@ function render() {
   fp.value = filtro();
   if (!fp.value) fp.value = "todos";
   fp.classList.toggle("oculto", ["equipo", "proyectos", "actividad", "buscar", "completadas", "posibles", "seguimiento", "escritorio", "ajustes"].includes(E.vista) || (!esAdmin() && !enProy && E.vista !== "calendario"));
+  document.body.classList.toggle("en-inicio", E.vista === "inicio");
   document.body.classList.toggle("ancho", ["calendario", "proyecto", "proyectos", "escritorio"].includes(E.vista));
   $("#rapida").classList.remove("oculto");
   if (E.vista !== "buscar" && $("#rapida-texto").value && document.activeElement !== $("#rapida-texto")) { $("#rapida-texto").value = ""; E.busqueda = ""; $("#rapida-limpiar").classList.add("oculto"); }
@@ -1216,12 +1217,61 @@ function vistaHoy() {
     ${pend.length ? `<p class="ayuda tip-deslizar">Desliza una tarea → para archivarla · ← para pasarla a mañana o eliminarla</p>` : ""}`);
 }
 // ---------- Inicio: una sola pantalla con lo de hoy y botones para ver la semana, todo o sin fecha ----------
+// ---------- v3.44 · Filtros: Hoy / Semana / Todo + un botón «Filtros» (persona y extras) ----------
+const EXTRAS = { vencidas: "⚠️ Vencidas", alta: "🚩 Urgentes y altas", sinfecha: "📭 Sin fecha", freedcamp: "🔗 Freedcamp" };
+E.extras = (() => { try { return new Set(JSON.parse(localStorage.getItem("filtros-extra") || "[]").filter((k) => EXTRAS[k])); } catch { return new Set(); } })();
+function guardarExtras() { try { localStorage.setItem("filtros-extra", JSON.stringify([...E.extras])); } catch {} }
+function pasaExtras(t, h) {
+  for (const k of E.extras) {
+    if (k === "vencidas" && !(t.fecha_limite && t.fecha_limite < h)) return false;
+    if (k === "alta" && !(t.prioridad && t.prioridad <= 2)) return false;
+    if (k === "sinfecha" && t.fecha_limite) return false;
+    if (k === "freedcamp" && !t.freedcamp_id) return false;
+  }
+  return true;
+}
+function barraFiltros(modo, n, nVenc) {
+  const seg = (k, txt, c) => `<button type="button" class="${modo === k ? "activo" : ""}" data-lista="${k}">${txt}${c ? ` <b>${c}</b>` : ""}</button>`;
+  const otraPersona = esAdmin() && E.persona && E.persona !== "yo";
+  const activos = E.extras.size + (otraPersona ? 1 : 0);
+  const chips = [
+    otraPersona ? `<button type="button" class="chip-filtro" data-quitar-filtro="persona">${E.persona === "todos" ? "👥 Todo el equipo" : `${avatar(perfil(E.persona))} ${esc(perfil(E.persona)?.nombre.split(" ")[0] || "")}`} <span aria-hidden="true">✕</span></button>` : "",
+    ...[...E.extras].map((k) => `<button type="button" class="chip-filtro" data-quitar-filtro="${k}">${EXTRAS[k]} <span aria-hidden="true">✕</span></button>`),
+  ].join("");
+  return `<div class="filtros">
+    <div class="filtros-fila"><div class="segmentado filtros-seg">${seg("hoy", nVenc ? `Hoy<i class="punto-venc" title="Hay vencidas"></i>` : "Hoy", n.hoy)}${seg("semana", "Semana", n.semana)}${seg("todas", "Todo", n.todas)}</div>
+      <button type="button" class="btn-filtros ${activos ? "con" : ""}" data-abrir-filtros aria-label="Filtros${activos ? ` (${activos} activos)` : ""}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M7 12h10M10 18h4"/></svg>${activos ? `<span class="n">${activos}</span>` : ""}</button></div>
+    ${chips ? `<div class="filtros-activos">${chips}<button type="button" class="btn texto chico" data-limpiar-filtros>Quitar todos</button></div>` : ""}
+  </div>`;
+}
+document.addEventListener("click", (e) => { if (e.target.closest("[data-limpiar-filtros]")) { E.extras.clear(); if (esAdmin()) E.persona = "yo"; guardarExtras(); render(); } });
+function hojaFiltros() {
+  const h = hoy(), base = tareasDelFiltro().filter((t) => !hecha(t));
+  const cuenta = (k) => base.filter((t) => { const g = E.extras; E.extras = new Set([k]); const ok = pasaExtras(t, h); E.extras = g; return ok; }).length;
+  const persona = esAdmin() ? `<h4>Ver tareas de</h4><div class="selector-chips filtro-personas">
+      <button type="button" data-fp="yo" class="${E.persona === "yo" ? "activo" : ""}">${avatar(E.yo)} Mías</button>
+      <button type="button" data-fp="todos" class="${E.persona === "todos" ? "activo" : ""}">👥 Todo el equipo</button>
+      ${E.perfiles.filter((p) => p.id !== E.yo.id).map((p) => `<button type="button" data-fp="${p.id}" class="${E.persona === p.id ? "activo" : ""}">${avatar(p)} ${esc(p.nombre.split(" ")[0])}</button>`).join("")}</div>` : "";
+  abrirModal(cabezaModal("Filtros", "Se combinan con Hoy, Semana o Todo") + `<div class="modal-cuerpo hoja-filtros">${persona}
+    <h4>Mostrar solo</h4><div class="lista-extras">${Object.entries(EXTRAS).map(([k, v]) => `<label class="extra-op"><input type="checkbox" data-extra="${k}" ${E.extras.has(k) ? "checked" : ""}/><span>${v}</span><b>${cuenta(k)}</b></label>`).join("")}</div>
+    <a class="fila-enlace" href="#completadas">✓ Ver tareas hechas <span>›</span></a>
+    <div class="modal-pie"><button type="button" class="btn texto" id="hf-limpiar">Quitar filtros</button><div class="der"><button type="button" class="btn primario" data-cerrar>Listo</button></div></div></div>`);
+  const cuerpo = $(".hoja-filtros");
+  cuerpo.addEventListener("click", (e) => {
+    const b = e.target.closest("[data-fp]");
+    if (b) { E.persona = b.dataset.fp; $$("[data-fp]", cuerpo).forEach((x) => x.classList.toggle("activo", x === b)); render(); }
+    if (e.target.closest("#hf-limpiar")) { E.extras.clear(); if (esAdmin()) E.persona = "yo"; guardarExtras(); render(); cerrarModal(); }
+  });
+  cuerpo.addEventListener("change", (e) => { const c = e.target.closest("[data-extra]"); if (!c) return; c.checked ? E.extras.add(c.dataset.extra) : E.extras.delete(c.dataset.extra); guardarExtras(); render(); });
+}
 function vistaInicio() {
   const h = hoy(), lim = sumarDias(h, 6), man = sumarDias(h, 1);
+  // v3.44: un solo bloque de filtros. «Sin fecha» y «Freedcamp» pasan a ser filtros extra que se combinan con Hoy/Semana/Todo
+  if (["sinfecha", "freedcamp"].includes(E.lista)) { E.extras = new Set([E.lista]); E.lista = "todas"; guardarExtras(); }
   const modo = E.lista || "hoy";
   const quien = esAdmin() && E.persona !== "yo" ? (E.persona === "todos" ? "Todo el equipo" : esc(perfil(E.persona)?.nombre || "")) : "";
   titulo(`${quien || `Hola, ${esc(E.yo.nombre.split(" ")[0])}`} <span class="subt">${new Date().toLocaleDateString("es", { weekday: "long", day: "numeric", month: "long" })}</span>`);
-  const pend = ordenar(tareasDelFiltro().filter((t) => !hecha(t)));
+  const pend = ordenar(tareasDelFiltro().filter((t) => !hecha(t) && pasaExtras(t, h)));
   const activas = pend.filter(yaInicio);
   const venc = activas.filter((t) => t.fecha_limite && t.fecha_limite < h);
   const n = {
@@ -1262,7 +1312,7 @@ function vistaInicio() {
   const proys = modo === "hoy" ? E.proyectos.filter((p) => !p.archivado && p.estado === "activo" && puedeVerProyecto(p.id)) : [];
   const nPosibles = posiblesNuevas().length;
   contenido(`${tarjetaRiesgo()}
-    <div class="chips-lista">${chip("hoy", "Hoy")}${chip("semana", "Semana")}${chip("todas", "Todas")}${chip("sinfecha", "Sin fecha")}${n.freedcamp || modo === "freedcamp" ? chip("freedcamp", "🔗 Freedcamp") : ""}<a class="pill" href="#completadas">✓ Hechas</a></div>
+    ${barraFiltros(modo, n, venc.length)}
     ${cuerpo}
     
     ${activas.length ? `<p class="ayuda tip-deslizar">Desliza una tarea → para archivarla · ← para pasarla a mañana o eliminarla</p>` : ""}`);
@@ -3317,6 +3367,8 @@ $("#contenido").addEventListener("click", async (e) => {
   if ((el = q("[data-fc]"))) { E.fc = { ...E.fc, [el.dataset.fc]: el.dataset.v }; return render(); }
   if ((el = q("[data-restaurar]"))) { e.stopPropagation(); return archivarConDeshacer(el.dataset.restaurar, false); }
   if ((el = q("[data-lista]"))) { E.lista = el.dataset.lista; return render(); }
+  if ((el = q("[data-abrir-filtros]"))) return hojaFiltros();
+  if ((el = q("[data-quitar-filtro]"))) { const k = el.dataset.quitarFiltro; if (k === "persona") E.persona = "yo"; else E.extras.delete(k); guardarExtras(); return render(); }
   if ((el = q("[data-cerrar-etapa]"))) { e.stopPropagation(); return alternarCierreEtapa(el.dataset.cerrarEtapa); }
   if ((el = q("[data-reporte]"))) return abrirReporte(el.dataset.reporte);
   if ((el = q("[data-hoy-agrupar]"))) { try { localStorage.setItem("hoy-agrupar", el.dataset.hoyAgrupar); } catch {} return render(); }
@@ -5344,7 +5396,7 @@ function modalNuevaClave() {
 // =====================================================================
 //  ARRANQUE
 // =====================================================================
-const VERSION_APP = "3.43";
+const VERSION_APP = "3.44";
 // Versión nueva instalada: se borran los datos guardados de la anterior.
 // La sesión, el tema y los cambios sin enviar se conservan (nadie tiene que volver a entrar).
 try {
