@@ -2033,3 +2033,31 @@ body.en-inicio #filtro-persona { display: none; }
 .fila-enlace { display: flex; justify-content: space-between; padding: .8rem .9rem; border: 1px solid var(--borde); border-radius: 14px; color: var(--texto); text-decoration: none; font-weight: 600; margin-bottom: .6rem; }
 .hoja-filtros label.extra-op { flex-direction: row; align-items: center; justify-content: flex-start; text-align: left; font-size: .95rem; color: var(--texto); }
 .hoja-filtros .modal-pie { display: flex; justify-content: space-between; align-items: center; }
+
+/* ===== v3.45 · Filtros finos, barra inferior al borde, fondo quieto con ventanas abiertas ===== */
+.filtros-fila { align-items: center; gap: .45rem; }
+.filtros-seg { padding: 2px; border-radius: 11px; background: color-mix(in srgb, var(--texto) 5%, transparent); box-shadow: none; }
+.filtros-seg button { height: 32px; border-radius: 9px; font-size: .84rem; font-weight: 600; gap: .3rem; }
+.filtros-seg button.activo { box-shadow: 0 1px 2px rgb(15 23 42 / .1), 0 0 0 .5px rgb(15 23 42 / .06); }
+.filtros-seg button b { font-size: .68rem; font-weight: 600; min-width: 0; padding: 0; background: none !important; color: var(--texto-2); opacity: .75; }
+.filtros-seg button.activo b { color: #2563eb; opacity: 1; }
+.punto-venc { width: 6px; height: 6px; margin-top: .45rem; }
+.btn-filtros { width: 36px; height: 36px; border-radius: 11px; border: 0; background: color-mix(in srgb, var(--texto) 5%, transparent); color: var(--texto-2); }
+.btn-filtros svg { width: 18px; height: 18px; stroke-width: 2.2; }
+.btn-filtros.con { background: color-mix(in srgb, #3b82f6 12%, transparent); color: #2563eb; border: 0; }
+.btn-filtros .n { top: -4px; right: -4px; min-width: 16px; height: 16px; font-size: .62rem; box-shadow: 0 0 0 2px var(--fondo, #fff); }
+.chip-filtro { padding: .22rem .55rem; font-size: .78rem; }
+.filtros-activos .btn.texto { font-size: .78rem; padding: .2rem .3rem; }
+
+@media (max-width: 860px) {
+  /* Barra de abajo casi al borde, dejando ver el fondo alrededor */
+  .barra-inferior { bottom: calc(env(safe-area-inset-bottom) * .3 + 6px); left: .6rem; right: .6rem; }
+  .fab, .fab-chats:not(.en-barra) { bottom: calc(env(safe-area-inset-bottom) * .3 + 84px); }
+  .aviso { bottom: calc(env(safe-area-inset-bottom) * .3 + 88px); }
+  main { padding-bottom: calc(8.5rem + env(safe-area-inset-bottom) * .3); }
+}
+/* La pantalla de atrás no se mueve cuando hay una ventana abierta */
+dialog, dialog .modal-cuerpo, #modal-cuerpo { overscroll-behavior: contain; }
+body.fondo-quieto { position: fixed; left: 0; right: 0; overflow: hidden; }
+dialog::backdrop { background: rgb(15 23 42 / .55); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); }
+.filtros-seg { margin: 0 !important; align-self: center; }
