@@ -2334,3 +2334,13 @@ details.plegable > summary small { color: var(--texto-2); font-weight: 500; font
 .fp-acciones { display: flex; flex-wrap: wrap; gap: .45rem; }
 :root[data-modo="oscuro"] .fp-item { background: rgb(255 255 255 / .05); border-color: rgb(251 146 60 / .25); }
 @media (prefers-color-scheme: dark) { :root[data-modo="auto"] .fp-item { background: rgb(255 255 255 / .05); border-color: rgb(251 146 60 / .25); } }
+
+/* ===== v3.61 · Modo intermedio: gris pizarra suave (ni blanco ni negro) ===== */
+:root[data-tono="intermedio"] {
+  --fondo: #2a2e35; --superficie: #353a43; --superficie-2: #40464f; --borde: #4c535e;
+  --texto: #eef0f3; --texto-2: #c5cad3; --gris: #9aa1ad;
+  --sombra: 0 1px 2px rgb(0 0 0 / .25), 0 8px 22px rgb(0 0 0 / .22);
+}
+:root[data-tono="intermedio"] .fondo-deco { opacity: .45; }
+:root[data-tono="intermedio"] .barra-inferior { background: linear-gradient(180deg, rgb(70 76 86 / .55), rgb(50 55 63 / .45)); }
+:root[data-tono="intermedio"] .buscador-global:not(.despierta) { background-color: rgb(53 58 67 / .6); }
