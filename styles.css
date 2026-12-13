@@ -1919,3 +1919,7 @@ body { -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; 
 .pe-visto .pe-txt small { color: #15803d; } .pe-trabajando .pe-txt small { color: #1d4ed8; } .pe-cambio .pe-txt small { color: #b45309; }
 .pe-leyenda { display: flex; flex-wrap: wrap; gap: .3rem .6rem; margin-top: .45rem; padding-top: .45rem; border-top: 1px dashed var(--borde); font-size: .68rem; color: var(--texto-2); }
 .pe-l.pe-visto { color: #15803d; } .pe-l.pe-trabajando { color: #1d4ed8; } .pe-l.pe-cambio { color: #b45309; }
+
+/* Título dentro de la tarea: siempre completo (varias líneas), también al editarlo */
+.mc-titulos h3 .mt-grande, .mc-titulos h3:has(.mt-grande) { white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; }
+#form-tarea textarea.titulo-grande { width: 100%; min-height: 2.4rem; resize: none; overflow: hidden; line-height: 1.3; font-family: inherit; }
