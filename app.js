@@ -956,6 +956,36 @@ function filaMeta(meta) {
   return `<div class="tarea-meta">${corto.join("")}${extra.length ? `<button type="button" class="m-mas" data-mas aria-label="Ver más información"><span>${extra.length}</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>` : ""}</div>`
     + (extra.length ? `<div class="tarea-extra">${extra.join("")}</div>` : "");
 }
+// v3.40 · El título se escribe en un campo que crece con el texto; Enter no hace salto de línea
+const ajustarAlto = (el) => { el.style.height = "auto"; el.style.height = el.scrollHeight + "px"; };
+document.addEventListener("input", (e) => { if (e.target.matches?.("#form-tarea textarea[name=titulo]")) { const v = e.target.value.replace(/\n+/g, " "); if (v !== e.target.value) e.target.value = v; ajustarAlto(e.target); } });
+document.addEventListener("keydown", (e) => { if (e.key === "Enter" && e.target.matches?.("#form-tarea textarea[name=titulo]")) { e.preventDefault(); e.target.form?.requestSubmit(); } });
+// v3.40 · Al tocar las fotos de una tarea: quién la vio, cuándo y si vio el último cambio
+function popEstado(tid, el) {
+  $("#pop-estado")?.remove();
+  const t = tarea(tid); if (!t) return;
+  const filas = asignadosDe(t).map(perfil).filter(Boolean).map((p) => {
+    let txt, cls = "";
+    if (p.id === E.yo.id) txt = "Tú";
+    else {
+      const e = estadoLectura(t, p.id, E.lecturas || new Map());
+      if (e.clase === "sin-leer") { txt = "Aún no la abre"; cls = "pe-sin"; }
+      else if (e.clase === "cambio") { txt = `Vio una versión anterior (${fechaHora(e.visto)}) · no ha visto el último cambio`; cls = "pe-cambio"; }
+      else if (t.estado === "en_progreso" && !hecha(t)) { txt = `Vista ${fechaHora(e.visto)} · tarea en progreso`; cls = "pe-trabajando"; }
+      else { txt = `Vista ${fechaHora(e.visto)}`; cls = "pe-visto"; }
+    }
+    return `<div class="pe-fila ${cls}">${avatarEstado(t, p)}<div class="pe-txt"><strong>${esc(p.nombre)}${p.id === t.asignado_a ? " ★" : ""}</strong><small>${txt}</small></div></div>`;
+  }).join("");
+  document.body.insertAdjacentHTML("beforeend", `<div id="pop-estado" class="pop-estado" role="dialog" aria-label="Quién vio la tarea">
+    <div class="pe-tit">¿Quién la vio?</div>${filas}
+    <div class="pe-leyenda"><span class="pe-l pe-visto">✓ vista</span><span class="pe-l pe-trabajando">▶ en progreso</span><span class="pe-l pe-cambio">! falta ver cambio</span><span class="pe-l pe-sin">sin abrir</span></div></div>`);
+  const pop = $("#pop-estado"), r = el.getBoundingClientRect();
+  const arriba = r.bottom + pop.offsetHeight + 12 > innerHeight;
+  pop.style.top = Math.max(10, arriba ? r.top - pop.offsetHeight - 8 : r.bottom + 8) + "px";
+  pop.style.left = Math.max(10, Math.min(r.left + r.width / 2 - pop.offsetWidth / 2, innerWidth - pop.offsetWidth - 10)) + "px";
+  const cerrar = (ev) => { if (ev.type === "click" && ev.target.closest("#pop-estado")) return; pop.remove(); document.removeEventListener("click", cerrar, true); removeEventListener("scroll", cerrar, true); };
+  setTimeout(() => { document.addEventListener("click", cerrar, true); addEventListener("scroll", cerrar, true); }, 0);
+}
 // v3.39 · Ficha de solo lectura de la tarea (lo que se ve al tocarla)
 function vistaTareaHTML(t) {
   const p = proyecto(t.proyecto_id), s = seccion(t.seccion_id), etq = etiquetasDe(t.id), h = hoy();
@@ -2767,6 +2797,8 @@ $("#contenido").addEventListener("click", async (e) => {
   if (suprimirClic) return;
   const q = (s) => e.target.closest(s);
   const accD = q("[data-desliza]");
+  const avs = q("[data-av]");
+  if (avs) { e.stopPropagation(); return popEstado(avs.dataset.av, avs); }
   const mas = q("[data-mas]");
   if (mas) { e.stopPropagation(); mas.closest(".tarea")?.classList.toggle("info-abierta"); return; }
   if (accD) { e.stopPropagation(); const id = accD.closest(".tarea").dataset.id; cerrarBandejas();
@@ -3061,7 +3093,7 @@ $("#modal-cuerpo").addEventListener("click", (e) => {
   if (!e.target.closest("[data-editar-titulo]")) return;
   const i = $("#form-tarea [name=titulo]"); if (!i) return;
   $("#modal-cuerpo").classList.remove("modo-ver");
-  i.classList.remove("oculto"); $("#modal-cuerpo .mc-titulos")?.classList.add("editando"); i.focus(); i.select();
+  i.classList.remove("oculto"); $("#modal-cuerpo .mc-titulos")?.classList.add("editando"); ajustarAlto(i); i.focus(); i.select();
 });
 $("#modal-cuerpo").addEventListener("click", (e) => { if (e.target.closest("[data-posponer-modal]") && modalTareaId) { const id = modalTareaId; cerrarModal(); posponer([id], 1); } });
 
@@ -3115,7 +3147,7 @@ function modalTarea(t = null, valores = {}) {
 
   const formulario = editaTodo ? `
     <form id="form-tarea" class="modal-cuerpo" style="padding:0" novalidate>
-      <input name="titulo" class="titulo-grande ${nueva ? "" : "oculto"}" required value="${esc(def.titulo)}" placeholder="¿Qué hay que hacer?" aria-label="Título" />
+      <textarea name="titulo" rows="1" class="titulo-grande ${nueva ? "" : "oculto"}" required placeholder="¿Qué hay que hacer?" aria-label="Título">${esc(def.titulo)}</textarea>
       <textarea name="descripcion" class="desc-suave" placeholder="Agrega detalles (opcional)" aria-label="Descripción">${esc(def.descripcion)}</textarea>
       <div class="props">
         ${propF("Fecha límite", `<div class="atajos-fecha">${[["Hoy", hoy()], ["Mañana", sumarDias(hoy(), 1)], ["Próx. lunes", sumarDias(hoy(), ((8 - new Date().getDay()) % 7) || 7)], ["Sin fecha", ""]]
@@ -4793,7 +4825,7 @@ function modalNuevaClave() {
 // =====================================================================
 //  ARRANQUE
 // =====================================================================
-const VERSION_APP = "3.39";
+const VERSION_APP = "3.40";
 // Versión nueva instalada: se borran los datos guardados de la anterior.
 // La sesión, el tema y los cambios sin enviar se conservan (nadie tiene que volver a entrar).
 try {
