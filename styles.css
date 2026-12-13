@@ -2318,3 +2318,5 @@ details.plegable > summary small { color: var(--texto-2); font-weight: 500; font
   .barra .barra-acciones select { height: 34px; padding-top: 0; padding-bottom: 0; font-size: .82rem; max-width: 118px; }
 }
 @media (max-width: 860px) { body.ancho .barra { padding-left: .9rem; padding-right: .9rem; } }
+/* v3.59 · Cada dato de la persona queda entero en su línea («visto hace 2 h» no se parte) */
+.pe-l2 > a, .pe-l2 > span, .pe-l2 .pe-visto { white-space: nowrap; }
