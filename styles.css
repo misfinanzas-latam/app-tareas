@@ -2061,3 +2061,25 @@ dialog, dialog .modal-cuerpo, #modal-cuerpo { overscroll-behavior: contain; }
 body.fondo-quieto { position: fixed; left: 0; right: 0; overflow: hidden; }
 dialog::backdrop { background: rgb(15 23 42 / .55); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); }
 .filtros-seg { margin: 0 !important; align-self: center; }
+/* v3.46 · Barra de abajo: la página elegida resalta más (la barra sigue transparente) */
+@media (max-width: 860px) {
+  .bi-indicador { background: rgb(255 255 255 / .96); border: 1px solid rgb(255 255 255 / 1);
+    box-shadow: 0 6px 18px rgb(15 23 42 / .18), 0 1px 3px rgb(15 23 42 / .12), inset 0 -1px 0 rgb(15 23 42 / .05); backdrop-filter: none; -webkit-backdrop-filter: none; }
+  .barra-inferior a.activo { color: #111827; font-weight: 700; }
+  .barra-inferior a.activo svg { stroke-width: 2.3; color: color-mix(in srgb, var(--acento) 75%, #000); }
+  :root[data-modo="oscuro"] .bi-indicador { background: rgb(255 255 255 / .28); border-color: rgb(255 255 255 / .4); box-shadow: 0 6px 18px rgb(0 0 0 / .45), inset 0 1px 1px rgb(255 255 255 / .4); }
+  :root[data-modo="oscuro"] .barra-inferior a.activo, :root[data-modo="oscuro"] .barra-inferior a.activo svg { color: #fff; }
+}
+@media (max-width: 860px) and (prefers-color-scheme: dark) {
+  :root[data-modo="auto"] .bi-indicador { background: rgb(255 255 255 / .28); border-color: rgb(255 255 255 / .4); box-shadow: 0 6px 18px rgb(0 0 0 / .45), inset 0 1px 1px rgb(255 255 255 / .4); }
+  :root[data-modo="auto"] .barra-inferior a.activo, :root[data-modo="auto"] .barra-inferior a.activo svg { color: #fff; }
+}
+/* v3.46 · Barra de abajo solo con íconos (el nombre queda para lectores de pantalla) */
+@media (max-width: 860px) {
+  .barra-inferior a > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .barra-inferior a { padding: .7rem 0 !important; min-height: 50px; }
+  .barra-inferior svg { width: 26px; height: 26px; }
+  .barra-inferior .insignia { top: 5px; right: calc(50% - 22px); }
+  .fab, .fab-chats:not(.en-barra) { bottom: calc(env(safe-area-inset-bottom) * .3 + 76px); }
+  .aviso { bottom: calc(env(safe-area-inset-bottom) * .3 + 80px); }
+}
