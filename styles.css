@@ -2217,3 +2217,11 @@ dialog.notas-dlg[open] { display: flex; }
   .barra h2 .fecha-hoy { text-transform: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
   .barra h2 .fecha-hoy::first-letter { text-transform: uppercase; }
 }
+
+/* ===== v3.51 · Nombre pequeño bajo cada ícono de arriba · herramientas solo en Inicio ===== */
+.barra .barra-acciones { padding-bottom: 13px; }
+.barra .en-barra[data-etq] { overflow: visible; }
+.barra .en-barra[data-etq]::after { content: attr(data-etq); position: absolute; left: 50%; top: calc(100% + 3px); transform: translateX(-50%);
+  font-size: .6rem; font-weight: 600; line-height: 1; letter-spacing: .01em; color: var(--texto-2); opacity: .8; white-space: nowrap; pointer-events: none; }
+.barra .en-barra.activo[data-etq]::after { color: #2563eb; opacity: 1; }
+body:not(.en-inicio) .herramienta { display: none !important; }
