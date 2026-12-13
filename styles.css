@@ -2401,3 +2401,20 @@ label.tam-letra, .mi-cuenta label.tam-letra, .seccion-modal label.tam-letra, #mo
 .tarea.fila-std .btn-chat .n.largo { font-size: .62rem; letter-spacing: -.02em; }
 .tarea > .avatares.av2 .av-est { background: var(--superficie); border-radius: 50%; }
 .tarea > .avatares.av2 .mas-av { width: 27px; height: 27px; font-size: .6rem; background: var(--superficie-2); color: var(--texto-2); }
+/* v3.66 · Botón ＋ más pequeño y discreto; al tocarlo se enciende con un destello */
+@media (max-width: 860px) {
+  .fab { width: 50px; height: 50px; font-size: 1.55rem; font-weight: 300; }
+}
+.fab { background-image: none !important; background-color: color-mix(in srgb, var(--g2) 42%, transparent) !important;
+  -webkit-backdrop-filter: blur(10px) saturate(1.4); backdrop-filter: blur(10px) saturate(1.4);
+  border: 1px solid color-mix(in srgb, var(--g1) 55%, transparent) !important; color: var(--gk);
+  box-shadow: 0 6px 16px -6px color-mix(in srgb, var(--g2) 55%, transparent), 0 1px 0 rgb(255 255 255 / .25) inset !important;
+  transition: background-color .35s ease, transform .12s ease, box-shadow .35s ease; }
+.fab:active, .fab.destello { background-image: var(--degradado) !important; background-color: var(--g2) !important; transform: scale(.93);
+  box-shadow: 0 0 0 0 color-mix(in srgb, var(--g1) 70%, transparent), 0 10px 24px -6px color-mix(in srgb, var(--g2) 80%, transparent) !important; }
+.fab.destello { animation: fab-destello .5s ease-out; }
+@keyframes fab-destello {
+  0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--g1) 75%, transparent), 0 10px 24px -6px color-mix(in srgb, var(--g2) 80%, transparent); filter: brightness(1.25); }
+  100% { box-shadow: 0 0 0 16px color-mix(in srgb, var(--g1) 0%, transparent), 0 10px 24px -6px color-mix(in srgb, var(--g2) 80%, transparent); filter: brightness(1); }
+}
+.fab:not(:active):not(.destello) { background-image: linear-gradient(135deg, color-mix(in srgb, var(--g1) 48%, transparent), color-mix(in srgb, var(--g2) 48%, transparent)) !important; background-color: transparent !important; }
