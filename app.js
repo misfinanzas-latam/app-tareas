@@ -527,20 +527,21 @@ function avanceProyecto(pid) {
 // =====================================================================
 //  NAVEGACIÓN (#hash)
 // =====================================================================
-const VISTAS = ["inicio", "calendario", "completadas", "proyectos", "equipo", "actividad", "buscar", "posibles", "seguimiento"];
+const VISTAS = ["inicio", "calendario", "completadas", "proyectos", "equipo", "actividad", "buscar", "posibles", "seguimiento", "escritorio"];
 // Rutas antiguas → Inicio con su lista
 const ALIAS = { panel: "hoy", hoy: "hoy", proximo: "semana", todas: "todas", programadas: "todas", filtros: "hoy" };
 function leerRuta() {
   const h = decodeURIComponent(location.hash.slice(1));
   if ($("#reporte")) { $("#reporte").remove(); document.body.classList.remove("con-reporte"); }
-  let abrir = null;
+  let abrir = null, cambioAviso = "";
   if (h.startsWith("p/")) { E.vista = "proyecto"; E.proyectoId = h.slice(2); }
 
-  else if (h.startsWith("t/")) { abrir = h.slice(2); E.vista = "inicio"; }
+  else if (h.startsWith("t/")) { const [id, ...m] = h.slice(2).split("/"); abrir = id; cambioAviso = m.join("/"); E.vista = "inicio"; }
   else if (h.startsWith("chat/")) { abrir = "chat:" + h.slice(5); E.vista = "inicio"; }
-  else if (h.startsWith("hecha/")) { const t = tarea(h.slice(6)); history.replaceState(null, "", "#inicio"); E.vista = "inicio";
+  else if (h.startsWith("hecha/")) { const t = tarea(h.slice(6).split("/")[0]); history.replaceState(null, "", "#inicio"); E.vista = "inicio";
     if (t && !hecha(t) && puedeEditar(t)) setTimeout(() => alternarCompleta(t.id), 300); else if (!t) aviso("No se encontró la tarea", true); }
   else if (h === "buscar-ya") { history.replaceState(null, "", "#inicio"); E.vista = "inicio"; setTimeout(() => $("#rapida-texto").focus(), 400); }
+  else if (h === "historial") { abrir = "historial"; E.vista = "inicio"; }
   else if (h === "nueva") { abrir = "nueva"; E.vista = "inicio"; }
   else if (h === "pendientes") { abrir = "pendientes"; E.vista = "inicio"; }
   else if (VISTAS.includes(h)) E.vista = h;
@@ -549,11 +550,13 @@ function leerRuta() {
   render();
   if (abrir === "nueva") { history.replaceState(null, "", "#inicio"); if (!esInvitado()) modalTarea(); }
   else if (abrir === "pendientes") { history.replaceState(null, "", "#inicio"); setTimeout(abrirPendientes, 500); }
+  else if (abrir === "historial") { history.replaceState(null, "", "#inicio"); modalHistorial(); }
   else if (abrir?.startsWith("chat:")) { history.replaceState(null, "", "#inicio"); abrirChat(tarea(abrir.slice(5))); }
   else if (abrir) {
     history.replaceState(null, "", "#inicio");
     const t = tarea(abrir);
-    t ? modalTarea(t) : aviso("No se encontró la tarea (puede que ya no la tengas asignada).", true);
+    if (!t) aviso("No se encontró la tarea (puede que ya no la tengas asignada).", true);
+    else { modalTarea(t); if (cambioAviso) $("#modal-cuerpo .modal-cuerpo")?.insertAdjacentHTML("afterbegin", `<div class="banner-cambio">🔔 <span>${esc(cambioAviso)}</span></div>`); }
   }
 }
 window.addEventListener("hashchange", () => E.iniciado && leerRuta());
@@ -857,8 +860,8 @@ function render() {
     personas.filter((p) => p.id !== E.yo.id).map((p) => `<option value="${p.id}">${esc(p.nombre)}</option>`).join("");
   fp.value = filtro();
   if (!fp.value) fp.value = "todos";
-  fp.classList.toggle("oculto", ["equipo", "proyectos", "actividad", "buscar", "completadas", "posibles", "seguimiento"].includes(E.vista) || (!esAdmin() && !enProy && E.vista !== "calendario"));
-  document.body.classList.toggle("ancho", ["calendario", "proyecto", "proyectos"].includes(E.vista));
+  fp.classList.toggle("oculto", ["equipo", "proyectos", "actividad", "buscar", "completadas", "posibles", "seguimiento", "escritorio"].includes(E.vista) || (!esAdmin() && !enProy && E.vista !== "calendario"));
+  document.body.classList.toggle("ancho", ["calendario", "proyecto", "proyectos", "escritorio"].includes(E.vista));
   $("#rapida").classList.remove("oculto");
   if (E.vista !== "buscar" && $("#rapida-texto").value && document.activeElement !== $("#rapida-texto")) { $("#rapida-texto").value = ""; E.busqueda = ""; $("#rapida-limpiar").classList.add("oculto"); }
 
@@ -875,7 +878,7 @@ function render() {
   $("#c-posibles").textContent = posiblesNuevas().length || "";
 
   const vistas = { inicio: vistaInicio, calendario: vistaCalendario, completadas: vistaCompletadas, proyectos: vistaProyectos,
-    proyecto: vistaProyecto, equipo: vistaEquipo, actividad: vistaActividad, buscar: vistaBuscar, posibles: vistaPosibles, seguimiento: vistaSeguimiento };
+    proyecto: vistaProyecto, equipo: vistaEquipo, actividad: vistaActividad, buscar: vistaBuscar, posibles: vistaPosibles, seguimiento: vistaSeguimiento, escritorio: vistaEscritorio };
   (vistas[E.vista] || vistaInicio)();
   pintarFranjaPendientes();
 }
@@ -939,14 +942,16 @@ function filaTarea(t, opc = {}) {
   const meta = metaTarea(t, opc);
   const puedeMarcar = puedeEditar(t);
   return `<div class="tarea ${hecha(t) ? "completa" : ""} ${opc.sub ? "sub" : ""} ${claseEstado(t)}" data-id="${t.id}">
-    <button class="check p${t.prioridad} ${hecha(t) ? "hecho" : ""}" ${puedeMarcar ? `data-check="${t.id}"` : "disabled"} title="${hecha(t) ? "Reabrir" : "Completar"}">✓</button>
+    <button class="check p${t.prioridad} ${hecha(t) ? "hecho" : t.estado === "en_progreso" ? "en-prog" : ""}" ${puedeMarcar ? `data-check="${t.id}"` : "disabled"} title="${hecha(t) ? "Reabrir" : t.estado === "en_progreso" ? "En progreso · toca para completarla" : "1 toque: en progreso · 2 toques: completada"}">✓</button>
     <div class="tarea-cuerpo"><div class="tarea-titulo">${esc(t.titulo)}</div>${meta.length ? `<div class="tarea-meta">${meta.join("")}</div>` : ""}</div>
     ${avatares(t)}${botonChat(t)}
-    ${puedeMarcar ? `<div class="acciones-desliza"><button data-desliza="manana" aria-label="Pasar a mañana"><span>→</span>Mañana</button>${puedeBorrarT(t) ? `<button data-desliza="eliminar" class="rojo" aria-label="Eliminar"><span>🗑</span>Eliminar</button>` : ""}</div>` : ""}
+    ${puedeMarcar ? `<div class="acciones-desliza">${puedePosponer(t) ? `<button data-desliza="manana" aria-label="Pasar a mañana"><span>→</span>Mañana</button>` : ""}${puedeBorrarT(t) ? `<button data-desliza="eliminar" class="rojo" aria-label="Eliminar"><span>🗑</span>Eliminar</button>` : ""}</div>` : ""}
   </div>`;
 }
 const borrando = new Set();
 const puedeBorrarT = (t) => esAdmin() || t.creado_por === E.yo.id || esEncargado(t.proyecto_id);
+// v3.34: pasan la fecha el administrador, quien la creó, el encargado del proyecto y el responsable principal (★)
+const puedePosponer = (t) => esAdmin() || t.creado_por === E.yo.id || t.asignado_a === E.yo.id || esEncargado(t.proyecto_id);
 // Archivar: la tarea sale de todas las listas y queda en Completados → Archivadas
 async function archivarConDeshacer(id, archivar = true) {
   const t = tarea(id); if (!t) return;
@@ -1097,7 +1102,7 @@ function vistaHoy() {
   let modo = "fecha"; try { modo = localStorage.getItem("hoy-agrupar") || "fecha"; } catch {}
   const pend = ordenar(tareasDelFiltro().filter((t) => !hecha(t) && yaInicio(t) && t.fecha_limite && t.fecha_limite <= h));
   const venc = pend.filter((t) => t.fecha_limite < h);
-  const mover = venc.filter(puedeEditar).length && !esInvitado()
+  const mover = venc.filter(puedePosponer).length && !esInvitado()
     ? `<span class="acc-grupo"><button class="btn texto" data-posponer-vencidas="0">Pasar a hoy</button><button class="btn texto" data-posponer-vencidas="1">A mañana</button></span>` : "";
   let cuerpo;
   if (modo === "proyecto") {
@@ -1127,9 +1132,10 @@ function vistaInicio() {
     semana: activas.filter((t) => t.fecha_limite && t.fecha_limite <= lim).length,
     todas: pend.length,
     sinfecha: activas.filter((t) => !t.fecha_limite).length,
+    freedcamp: pend.filter((t) => t.freedcamp_id).length,
   };
   const chip = (k, txt) => `<button class="pill ${modo === k ? "activo" : ""}" data-lista="${k}">${txt}${n[k] ? ` <b>${n[k]}</b>` : ""}</button>`;
-  const mover = venc.filter(puedeEditar).length && !esInvitado()
+  const mover = venc.filter(puedePosponer).length && !esInvitado()
     ? `<span class="acc-grupo"><button class="btn texto" data-posponer-vencidas="0">Pasar a hoy</button><button class="btn texto" data-posponer-vencidas="1">A mañana</button></span>` : "";
   let cuerpo = "";
   if (modo === "hoy") {
@@ -1149,15 +1155,19 @@ function vistaInicio() {
       + grupo("Más adelante", fut) + grupo("Sin fecha", activas.filter((t) => !t.fecha_limite))
       + grupo("⏳ Empiezan más adelante", pend.filter((t) => !yaInicio(t)).sort((a, b) => a.fecha_inicio.localeCompare(b.fecha_inicio)))
       || vacio("✨", "No hay tareas pendientes.");
+  } else if (modo === "freedcamp") {
+    const fcs = pend.filter((t) => t.freedcamp_id);
+    cuerpo = grupo("Vencidas", fcs.filter((t) => t.fecha_limite && t.fecha_limite < h), {}, "vencido") + grupo("Pendientes", fcs.filter((t) => !(t.fecha_limite && t.fecha_limite < h)))
+      || vacio("🔗", "No hay tareas pendientes enlazadas con Freedcamp.");
   } else {
     cuerpo = grupo("Sin fecha", activas.filter((t) => !t.fecha_limite)) || vacio("👍", "Todas tus tareas tienen fecha.");
   }
   const proys = modo === "hoy" ? E.proyectos.filter((p) => !p.archivado && p.estado === "activo" && puedeVerProyecto(p.id)) : [];
   const nPosibles = posiblesNuevas().length;
   contenido(`${nPosibles ? `<a class="aviso-posibles" href="#posibles">📥 <span><strong>${nPosibles} ${nPosibles === 1 ? "posible tarea" : "posibles tareas"}</strong> de Freedcamp por revisar</span><span class="flecha">›</span></a>` : ""}${tarjetaRiesgo()}
-    <div class="chips-lista">${chip("hoy", "Hoy")}${chip("semana", "Semana")}${chip("todas", "Todas")}${chip("sinfecha", "Sin fecha")}<a class="pill" href="#completadas">✓ Hechas</a></div>
+    <div class="chips-lista">${chip("hoy", "Hoy")}${chip("semana", "Semana")}${chip("todas", "Todas")}${chip("sinfecha", "Sin fecha")}${n.freedcamp || modo === "freedcamp" ? chip("freedcamp", "🔗 Freedcamp") : ""}<a class="pill" href="#completadas">✓ Hechas</a></div>
     ${cuerpo}
-    ${modo === "hoy" ? `<button class="btn resumen-boton" data-resumen-dia>📝 Lo que se hizo hoy · listo para WhatsApp</button>` : ""}
+    ${modo === "hoy" ? `<button class="btn resumen-boton" data-resumen-semana>📋 Resumen de la semana</button><button class="btn resumen-boton" data-resumen-dia>📝 Lo que se hizo hoy · listo para WhatsApp</button>` : ""}
     ${proys.length ? `<section class="grupo"><h3>🏗️ Proyectos activos</h3>${proys.map((p) => {
       const a = avanceProyecto(p.id);
       return `<a class="mini-proyecto" href="#p/${p.id}"><span class="punto" style="background:${esc(p.color)};margin-left:0"></span>
@@ -1170,7 +1180,7 @@ const puedeVerProyecto = (pid) => esAdmin() || E.miembros.some((m) => m.proyecto
 // Pasa tareas a hoy (0) o mañana (1) — también sin conexión
 async function posponer(ids, dias) {
   const f = sumarDias(hoy(), dias);
-  ids = ids.filter((id) => puedeEditar(tarea(id) || {}));
+  ids = ids.filter((id) => puedePosponer(tarea(id) || {}));
   if (!ids.length) return;
   const antes = ids.map((id) => [id, tarea(id).fecha_limite]);
   ids.forEach((id) => (tarea(id).fecha_limite = f)); render();
@@ -1707,7 +1717,7 @@ function tarjetaTablero(t) {
   const puedeMarcar = puedeEditar(t);
   const fechaTxt = t.fecha_limite ? `<span class="${t.fecha_limite < h ? "rojo-t" : t.fecha_limite === h ? "hoy" : ""}">📅 ${formatoFecha(t.fecha_limite)}${t.hora ? " " + horaCorta(t.hora) : ""}</span>` : "";
   return `<div class="tarjeta-t ${claseEstado(t)}" draggable="${esAdmin() || t.creado_por === E.yo.id || esEncargado(t.proyecto_id)}" data-id="${t.id}">
-    <div class="tt-cab"><button class="check p${t.prioridad}" ${puedeMarcar ? `data-check="${t.id}"` : "disabled"}>✓</button><div class="tarea-titulo">${esc(t.titulo)}</div></div>
+    <div class="tt-cab"><button class="check p${t.prioridad} ${t.estado === "en_progreso" ? "en-prog" : ""}" ${puedeMarcar ? `data-check="${t.id}"` : "disabled"}>✓</button><div class="tarea-titulo">${esc(t.titulo)}</div></div>
     <div class="tarea-meta">${etiquetasDe(t.id).map(chipEtq).join("")}${t.estado === "en_progreso" && !hecha(t) ? `<span class="etiqueta-estado en-proceso">En proceso</span>` : ""}${marcasCom(t, { sinCom: true }).join("")}</div>
     <div class="tt-pie"><span class="tarea-meta" style="margin:0">${fechaTxt}${subs.length ? `<span>☑ ${subs.filter(hecha).length}/${subs.length}</span>` : ""}</span><span class="tt-der">${botonChat(t)}${avatares(t, 2)}</span></div>
   </div>`;
@@ -1850,6 +1860,106 @@ function vistaBuscar() {
       return `<a class="fila-comp" ${dest}>${avatar(autorDe(c))}<span class="fc-txt"><strong>${esc(c.texto.slice(0, 120))}</strong><small>${esc(nombreAutor(c))} · ${esc(donde || "")} · ${fechaHora(c.creado)}</small></span></a>`;
     }).join("")}</section>`;
   }, 350);
+}
+
+// ---------- v3.34 · Resumen de la semana (lunes a domingo, lo más reciente primero) ----------
+async function modalResumenSemana() {
+  const lunes = new Date(); lunes.setHours(0, 0, 0, 0); lunes.setDate(lunes.getDate() - ((lunes.getDay() + 6) % 7));
+  abrirModal(cabezaModal("📋 Resumen de la semana", "De lunes a domingo · lo más reciente primero") + `<div class="modal-cuerpo" id="rs-cuerpo"><div class="spinner chico"></div></div>`);
+  const { data, error } = await sb.from("actividad").select("*").gte("creado", lunes.toISOString()).order("creado", { ascending: false }).limit(600);
+  const c = $("#rs-cuerpo"); if (!c) return;
+  if (error) { c.innerHTML = `<p class="msg">${esc(errorTexto(error))}</p>`; return; }
+  let todo = false;
+  // Lo que me involucra: lo que hice, mis tareas (asignadas o creadas) y los proyectos que tengo a cargo
+  const mio = (a) => { const t = a.tarea_id && tarea(a.tarea_id);
+    return a.usuario_id === E.yo.id || !!(t && (asignadaA(t, E.yo.id) || t.creado_por === E.yo.id || esEncargado(t.proyecto_id)))
+      || (!a.tarea_id && !!a.proyecto_id && esEncargado(a.proyecto_id)); };
+  const pintar = () => {
+    const xs = todo ? data : data.filter(mio);
+    const porDia = {}; xs.forEach((a) => (porDia[isoLocal(new Date(a.creado))] ||= []).push(a));
+    c.innerHTML = (esAdmin() ? `<div class="segmentado mini rs-modo"><button data-rs="0" class="${todo ? "" : "activo"}">Lo mío</button><button data-rs="1" class="${todo ? "activo" : ""}">Todo el equipo</button></div>` : "")
+      + (xs.length ? `<p class="ayuda">${xs.length} ${xs.length === 1 ? "cambio" : "cambios"} esta semana</p>` + Object.entries(porDia).map(([d, ys]) =>
+        `<section class="grupo"><h3>${mayus(fecha(d).toLocaleDateString("es", { weekday: "long", day: "numeric", month: "short" }))} <span class="cant">${ys.length}</span></h3>${ys.map((a) => filaActividad(a)).join("")}</section>`).join("")
+        : vacio("🗓️", "Esta semana aún no hay cambios que te involucren."));
+  };
+  c.onclick = (e) => {
+    const b = e.target.closest("[data-rs]"); if (b) { todo = b.dataset.rs === "1"; return pintar(); }
+    const a = e.target.closest("[data-abrir-tarea]"); if (a) { const t = tarea(a.dataset.abrirTarea); cerrarModal(); if (t) modalTarea(t); }
+  };
+  pintar();
+}
+
+// ---------- v3.34 · Descargar mi historial (PDF): tareas, mensajes y nombres de archivos ----------
+function modalHistorial() {
+  abrirModal(cabezaModal("📄 Descargar mi historial", "Tus tareas, mensajes y archivos") + `<div class="modal-cuerpo">
+    <p>Se arma un documento con <b>todas tus tareas</b> (pendientes y completadas), sus mensajes y los nombres de los archivos que se subieron.</p>
+    <p class="ayuda">Se abre la ventana de imprimir: elige <b>«Guardar como PDF»</b>. Guárdalo antes de que se borre lo antiguo: cuando el espacio pasa del 70 % se avisa a todos y, 7 días después, se borran las tareas completadas hace más de 6 meses.</p>
+    <button type="button" class="btn primario" id="hist-ir">📄 Generar PDF</button></div>`);
+  $("#hist-ir").onclick = () => descargarHistorial($("#hist-ir"));
+}
+async function descargarHistorial(btn) {
+  const w = window.open("", "_blank");   // se abre ya (con el toque) para que el navegador no la bloquee
+  if (w) w.document.write("<p style='font:15px system-ui;padding:2rem'>Preparando tu historial…</p>");
+  btn.disabled = true; btn.textContent = "Preparando…";
+  try {
+    const mias = E.tareas.filter((t) => asignadaA(t, E.yo.id) || t.creado_por === E.yo.id)
+      .sort((a, b) => String(b.completada_en || b.fecha_limite || b.creado || "").localeCompare(String(a.completada_en || a.fecha_limite || a.creado || "")));
+    const coms = [];
+    for (let i = 0; i < mias.length; i += 150) {
+      const { data, error } = await sb.from("comentarios").select("tarea_id,texto,autor_id,autor_externo,creado,archivo_nombre,foto_path")
+        .in("tarea_id", mias.slice(i, i + 150).map((t) => t.id)).order("creado");
+      if (error) throw error;
+      coms.push(...(data || []));
+    }
+    const porT = {}; coms.forEach((c) => (porT[c.tarea_id] ||= []).push(c));
+    const fmt = (x) => x ? new Date(x).toLocaleString("es", { dateStyle: "medium", timeStyle: "short" }) : "";
+    const archivos = coms.filter((c) => c.foto_path).length;
+    const filas = mias.map((t) => {
+      const datos = [proyecto(t.proyecto_id)?.nombre && "Proyecto: " + proyecto(t.proyecto_id).nombre, "Estado: " + (ESTADOS[t.estado] || t.estado),
+        t.fecha_limite && "Fecha: " + formatoFecha(t.fecha_limite), t.completada_en && "Completada: " + fmt(t.completada_en),
+        "Responsables: " + (asignadosDe(t).map((u) => perfil(u)?.nombre).filter(Boolean).join(", ") || "—")].filter(Boolean);
+      return `<article><h2>${hecha(t) ? "✅" : "⬜"} ${esc(t.titulo)}</h2><p class="m">${datos.map(esc).join(" · ")}</p>
+        ${t.descripcion ? `<p>${esc(t.descripcion)}</p>` : ""}
+        ${(porT[t.id] || []).map((c) => `<p class="c"><b>${esc(perfil(c.autor_id)?.nombre || c.autor_externo || "Alguien")}</b> <small>${fmt(c.creado)}</small><br>${esc(c.texto || "")}${c.foto_path ? `<br>📎 ${esc(c.archivo_nombre || String(c.foto_path).split("/").pop())}` : ""}</p>`).join("")}</article>`;
+    }).join("");
+    const html = `<!DOCTYPE html><html lang="es"><head><meta charset="utf-8"><title>Historial de ${esc(E.yo.nombre)}</title>
+      <style>body{font:13px/1.45 system-ui,sans-serif;margin:24px;color:#111}h1{font-size:20px;margin:0 0 4px}article{border-top:1px solid #ccc;padding:8px 0;break-inside:avoid}h2{font-size:15px;margin:4px 0}.m{color:#555;margin:2px 0}.c{margin:6px 0 6px 14px;padding-left:8px;border-left:3px solid #ddd}small{color:#777}</style></head><body>
+      <h1>Historial de ${esc(E.yo.nombre)}</h1><p>${esc(E.equipo?.nombre || "")} · generado el ${fmt(new Date())} · ${mias.length} tareas · ${coms.length} mensajes · ${archivos} archivos (van por nombre; están en la app)</p>
+      ${filas || "<p>No hay tareas.</p>"}<script>setTimeout(function(){print()},500)<\/script></body></html>`;
+    if (w && !w.closed) { w.document.open(); w.document.write(html); w.document.close(); }
+    else {
+      const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([html], { type: "text/html" })); a.download = "historial-tareas.html"; a.click();
+      aviso("📄 Se descargó tu historial: ábrelo y elige Imprimir → Guardar como PDF");
+    }
+    cerrarModal();
+  } catch (err) { try { w?.close(); } catch {} btn.disabled = false; btn.textContent = "📄 Generar PDF"; aviso(errorTexto(err), true); }
+}
+
+// ---------- v3.34 · Escritorio: la hoja de Google del equipo dentro de la app ----------
+function vistaEscritorio() {
+  titulo("Escritorio");
+  const url = E.equipo?.hoja_url, adm = esAdmin();
+  if (!url) {
+    contenido(vacio("📊", adm ? "Aún no conectas la hoja de tu equipo." : "El administrador aún no conecta la hoja del equipo.") + (adm ? `<section class="grupo escritorio-pasos">
+      <ol><li>En Google Drive crea una hoja de cálculo (Google Sheets).</li><li>Toca <b>Compartir</b> y agrega los correos de tu equipo como <b>Editor</b>.</li><li>Copia el enlace de la hoja y pégalo aquí.</li></ol>
+      <button type="button" class="btn primario" data-cambiar-hoja>🔗 Conectar hoja de Google</button></section>` : ""));
+  } else {
+    const m = /^https:\/\/docs\.google\.com\/spreadsheets\/d\/[^/?#]+/.exec(url);
+    const emb = m ? m[0] + "/edit?rm=minimal" : url;
+    contenido(`<div class="escritorio"><div class="esc-barra"><a class="btn chico" href="${esc(url)}" target="_blank" rel="noopener">↗ Abrir en Google Sheets</a>${adm ? `<button type="button" class="btn chico texto" data-cambiar-hoja>Cambiar hoja</button>` : ""}</div>
+      <iframe class="esc-hoja" src="${esc(emb)}" title="Hoja del equipo" allow="clipboard-read; clipboard-write"></iframe>
+      <p class="ayuda">Si no se ve, entra a tu cuenta de Google en este navegador o toca «Abrir en Google Sheets». En el teléfono se abre mejor con la app de Sheets.</p></div>`);
+  }
+  $("[data-cambiar-hoja]")?.addEventListener("click", conectarHoja);
+}
+async function conectarHoja() {
+  const url = prompt("Pega el enlace de la hoja de Google (docs.google.com/spreadsheets/…). Déjalo vacío para quitarla.", E.equipo?.hoja_url || "");
+  if (url == null) return;
+  const v = url.trim() || null;
+  if (v && !/^https:\/\/docs\.google\.com\//.test(v)) return aviso("Ese enlace no es de Google Sheets (debe empezar con https://docs.google.com/)", true);
+  const { error } = await sb.from("equipos").update({ hoja_url: v }).eq("id", E.yo.equipo_id);
+  if (error) return aviso(errorTexto(error), true);
+  E.equipo = { ...(E.equipo || {}), hoja_url: v }; render();
 }
 
 // ---------- Historial de actividad ----------
@@ -2641,6 +2751,7 @@ $("#contenido").addEventListener("click", async (e) => {
   if ((el = q("[data-reporte]"))) return abrirReporte(el.dataset.reporte);
   if ((el = q("[data-hoy-agrupar]"))) { try { localStorage.setItem("hoy-agrupar", el.dataset.hoyAgrupar); } catch {} return render(); }
   if ((el = q("[data-resumen-dia]"))) return modalResumenDia();
+  if ((el = q("[data-resumen-semana]"))) return modalResumenSemana();
   if ((el = q("[data-crear-sug]"))) return crearDesdeSugerencia(el.dataset.crearSug);
   if ((el = q("[data-descartar-sug]"))) return marcarSugerencia(el.dataset.descartarSug, "descartada");
   if ((el = q("[data-restaurar-sug]"))) return marcarSugerencia(el.dataset.restaurarSug, "nueva");
@@ -2649,7 +2760,7 @@ $("#contenido").addEventListener("click", async (e) => {
     return posponer(ids, +el.dataset.posponerVencidas);
   }
   if ((el = q("[data-editar-proy]"))) { e.preventDefault(); e.stopPropagation(); return modalProyecto(proyecto(el.dataset.editarProy), el.dataset.tab || "general"); }
-  if ((el = q("[data-check]"))) { e.stopPropagation(); return alternarCompleta(el.dataset.check); }
+  if ((el = q("[data-check]"))) { e.stopPropagation(); return avanzarEstado(el.dataset.check); }
   if ((el = q("[data-gestionar]")) && !q("[data-ver]")) return modalGestionar(el.dataset.gestionar);
   if ((el = q("[data-ver]"))) { E.persona = el.dataset.ver; E.lista = "todas"; location.hash = "inicio"; return render(); }
   if ((el = q("[data-accion]"))) {
@@ -2739,6 +2850,16 @@ $("#contenido").addEventListener("drop", async (e) => {
   if (error) { aviso(errorTexto(error), true); recargar(); } else aviso("Movida a " + (seccion(sid)?.nombre || "Sin fase"));
 });
 
+// v3.34: botón rápido de estado · 1 toque: en progreso · 2 toques: completada (si ya está hecha, la reabre)
+async function avanzarEstado(id) {
+  const t = tarea(id); if (!t) return;
+  if (hecha(t) || t.estado === "en_progreso") return alternarCompleta(id);
+  const antes = t.estado; t.estado = "en_progreso"; render();
+  try {
+    const r = await escribir({ tabla: "tareas", tipo: "update", ids: [id], datos: { estado: "en_progreso" } });
+    aviso("▶ En progreso · toca otra vez para completarla" + (r.enCola ? " · se enviará al volver la señal" : ""));
+  } catch (err) { t.estado = antes; render(); aviso(errorTexto(err), true); }
+}
 async function alternarCompleta(id) {
   const t = tarea(id);
   if (!t) return;
@@ -2901,6 +3022,7 @@ $("#modal-cuerpo").addEventListener("click", (e) => {
   campo.value = ""; campo.dispatchEvent(new Event("change", { bubbles: true }));
 });
 $("#modal-cuerpo").addEventListener("click", (e) => { if (e.target.closest("[data-cerrar]")) cerrarModal(); });
+$("#modal-cuerpo").addEventListener("click", (e) => { if (e.target.closest("[data-posponer-modal]") && modalTareaId) { const id = modalTareaId; cerrarModal(); posponer([id], 1); } });
 
 // ---------- Tarea ----------
 function modalTarea(t = null, valores = {}) {
@@ -3028,6 +3150,7 @@ function modalTarea(t = null, valores = {}) {
   const accionesRapidas = nueva ? "" : `<div class="acciones-tarea">
       ${!esInvitado() ? `<label class="btn chico">📷 Foto de avance<input type="file" accept="image/*" capture="environment" hidden id="foto-avance" /></label>` : ""}
       ${!esInvitado() && !t.parent_id ? `<button type="button" class="btn chico" id="duplicar-tarea">📄 Duplicar</button>` : ""}
+      ${!editaTodo && !hecha(t) && puedePosponer(t) ? `<button type="button" class="btn chico" data-posponer-modal>→ Pasar para mañana</button>` : ""}
     </div>`;
   const estado = puedeEstado ? `<div><label style="margin-bottom:.35rem">Estado</label><div class="estados">
       ${Object.entries(ESTADOS).map(([k, v]) => `<button type="button" data-estado="${k}" class="${t.estado === k ? "activo" : ""}">${v}</button>`).join("")}
@@ -3038,7 +3161,7 @@ function modalTarea(t = null, valores = {}) {
   const lanzadorChat = nueva ? "" : lanzadorChatHTML(t);
   const historial = nueva ? "" : seccionD("historial", "🕘 Historial", `<div id="lista-hist"><div class="spinner chico"></div></div>`, { resumen: "Quién cambió qué" });
 
-  abrirModal(cabezaModal(nueva ? "Nueva tarea" : t.parent_id ? "Subtarea" : "Tarea", nueva ? "" : (proyecto(t.proyecto_id)?.nombre || "📥 Bandeja")) + `<div class="modal-cuerpo">${lanzadorChat}${accionesRapidas}${estado}${formulario}${!nueva ? `<div class="submenus">${subtareas}${historial}</div>` : ""}</div>`);
+  abrirModal(cabezaModal(nueva ? "Nueva tarea" : `<span class="mt-grande">${esc(t.titulo)}</span>`, nueva ? "" : `${t.parent_id ? "Subtarea" : "Tarea"} · ${proyecto(t.proyecto_id)?.nombre || "📥 Bandeja"}`) + `<div class="modal-cuerpo">${lanzadorChat}${accionesRapidas}${estado}${formulario}${!nueva ? `<div class="submenus">${subtareas}${historial}</div>` : ""}</div>`);
   $("#foto-avance")?.addEventListener("change", async (e) => {
     const f = e.target.files[0]; if (!f) return;
     aviso("Subiendo foto…");
@@ -4649,7 +4772,7 @@ function modalNuevaClave() {
 // =====================================================================
 //  ARRANQUE
 // =====================================================================
-const VERSION_APP = "3.33";
+const VERSION_APP = "3.34";
 // Versión nueva instalada: se borran los datos guardados de la anterior.
 // La sesión, el tema y los cambios sin enviar se conservan (nadie tiene que volver a entrar).
 try {
