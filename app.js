@@ -224,6 +224,15 @@ function avatarEstado(t, p) {
 }
 const avatares = (t, max = 3) => { const ps = asignadosDe(t).map(perfil).filter(Boolean);
   return ps.length ? `<span class="avatares" data-av="${t.id}">${ps.slice(0, max).map((p) => avatarEstado(t, p)).join("")}${ps.length > max ? `<span class="avatar mas-av">+${ps.length - max}</span>` : ""}</span>` : ""; };
+// v3.65 · Personas de la fila de tarea: columna fija, en dos filas; si son muchas se enciman sin salirse del espacio
+const avatares2 = (t) => {
+  const ps = asignadosDe(t).map(perfil).filter(Boolean), MAX = 6;
+  let lista = ps.map((p) => avatarEstado(t, p));
+  if (lista.length > MAX) lista = [...lista.slice(0, MAX - 1), `<span class="avatar mas-av">+${ps.length - MAX + 1}</span>`];
+  const mitad = Math.ceil(lista.length / 2);
+  const filas = lista.length <= 2 ? [lista] : [lista.slice(0, mitad), lista.slice(mitad)];
+  return `<span class="avatares av2" data-av="${t.id}">${filas.filter((f) => f.length).map((f) => `<span class="av2-fila" style="--n:${f.length}">${f.join("")}</span>`).join("")}</span>`;
+};
 
 // =====================================================================
 //  AUTENTICACIÓN
@@ -1011,7 +1020,7 @@ function chipsVistos(t) {
 function lecturaCambio(x) {
   const t = tarea(x.tarea_id);
   if (t) $$(`[data-vistos="${t.id}"]`).forEach((el) => { const n = chipsVistos(t); if (n) el.outerHTML = n; });
-  if (t) $$(`[data-av="${t.id}"]`).forEach((el) => { el.outerHTML = avatares(t); });
+  if (t) $$(`[data-av="${t.id}"]`).forEach((el) => { el.outerHTML = el.classList.contains("av2") ? avatares2(t) : avatares(t); });
   if (chatRef?.tarea_id === x.tarea_id && estadoChat.tarea === x.tarea_id) {
     const per = estadoChat.personas.find((y) => y.usuario_id === x.usuario_id);
     if (per) per.leido = x.visto; else estadoChat.personas.push({ usuario_id: x.usuario_id, leido: x.visto, entregado: x.visto });
@@ -1102,10 +1111,10 @@ function vistaTareaHTML(t) {
 function filaTarea(t, opc = {}) {
   const meta = metaTarea(t, opc);
   const puedeMarcar = puedeEditar(t);
-  return `<div class="tarea ${hecha(t) ? "completa" : ""} ${opc.sub ? "sub" : ""} ${claseEstado(t)} ${t.freedcamp_id ? "es-fc" : ""}" data-id="${t.id}">
+  return `<div class="tarea fila-std ${hecha(t) ? "completa" : ""} ${opc.sub ? "sub" : ""} ${claseEstado(t)} ${t.freedcamp_id ? "es-fc" : ""}" data-id="${t.id}">
     <button class="check p${t.prioridad} ${hecha(t) ? "hecho" : t.estado === "en_progreso" ? "en-prog" : ""}" ${puedeMarcar ? `data-check="${t.id}"` : "disabled"} title="${hecha(t) ? "Reabrir" : t.estado === "en_progreso" ? "En progreso · toca para completarla" : "1 toque: en progreso · 2 toques: completada"}">✓</button>
     <div class="tarea-cuerpo"><div class="tarea-titulo">${esc(t.titulo)}</div>${filaMeta(meta)}</div>
-    ${avatares(t)}${botonChat(t)}
+    ${avatares2(t)}${botonChat(t)}
     ${puedeMarcar ? `<div class="acciones-desliza">${puedePosponer(t) ? `<button data-desliza="manana" aria-label="Pasar a mañana"><span>→</span>Mañana</button>` : ""}${puedeBorrarT(t) ? `<button data-desliza="eliminar" class="rojo" aria-label="Eliminar"><span>🗑</span>Eliminar</button>` : ""}</div>` : ""}
   </div>`;
 }
@@ -3437,7 +3446,9 @@ $("#contenido").addEventListener("click", async (e) => {
   const avs = q("[data-av]");
   if (avs) { e.stopPropagation(); return popEstado(avs.dataset.av, avs); }
   const mas = q("[data-mas]");
-  if (mas) { e.stopPropagation(); mas.closest(".tarea")?.classList.toggle("info-abierta"); return; }
+  if (mas) { e.stopPropagation(); const fila = mas.closest(".tarea");
+    $$(".tarea.info-abierta").forEach((x) => x !== fila && x.classList.remove("info-abierta"));   // v3.65: solo una abierta a la vez
+    fila?.classList.toggle("info-abierta"); return; }
   if (accD) { e.stopPropagation(); const id = accD.closest(".tarea").dataset.id; cerrarBandejas();
     return accD.dataset.desliza === "eliminar" ? eliminarConDeshacer(id) : posponer([id], 1); }
   if ($(".tarea.abierta")) { cerrarBandejas(); return; }
@@ -4383,7 +4394,7 @@ const chatNuevo = (t) => { const c = t && conteosMap.get(t.id); if (!c?.ultimo) 
 function botonChat(t) {
   const n = conteosMap.get(t.id)?.comentarios || 0, nuevo = chatNuevo(t);
   return `<button type="button" class="btn-chat ${n ? "con" : ""} ${nuevo ? "nuevo" : ""}" data-chat="${t.id}" title="Chat de la tarea"
-    aria-label="Chat de la tarea${n ? ` (${n} ${n === 1 ? "mensaje" : "mensajes"})` : ""}${nuevo ? ", con mensajes nuevos" : ""}"><svg class="ico-chat" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4.5h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-8.5L6 21v-3.5H5a2 2 0 0 1-2-2v-9a2 2 0 0 1 2-2Z"/></svg>${n ? `<span class="n">${n}</span>` : ""}</button>`;
+    aria-label="Chat de la tarea${n ? ` (${n} ${n === 1 ? "mensaje" : "mensajes"})` : ""}${nuevo ? ", con mensajes nuevos" : ""}"><svg class="ico-chat" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4.5h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-8.5L6 21v-3.5H5a2 2 0 0 1-2-2v-9a2 2 0 0 1 2-2Z"/></svg>${n ? `<span class="n ${n > 9 ? "largo" : ""}">${n > 99 ? "99+" : n}</span>` : ""}</button>`;
 }
 const pintarPuntosChat = (id) => { const t = tarea(id); if (!t) return; const nuevo = chatNuevo(t);
   $$(`[data-chat="${id}"], [data-chat-abrir="${id}"]`).forEach((b) => b.classList.toggle("nuevo", nuevo)); };
@@ -5821,7 +5832,7 @@ function modalNuevaClave() {
 // =====================================================================
 //  ARRANQUE
 // =====================================================================
-const VERSION_APP = "3.64";
+const VERSION_APP = "3.65";
 // Versión nueva instalada: se borran los datos guardados de la anterior.
 // La sesión, el tema y los cambios sin enviar se conservan (nadie tiene que volver a entrar).
 try {
@@ -5865,6 +5876,9 @@ if ("serviceWorker" in navigator) {
   navigator.serviceWorker.addEventListener("controllerchange", () => { if (!recargado && !modal.open && !chatDlg.open && !actualizando) { recargado = true; location.reload(); } });
 }
 matchMedia("(prefers-color-scheme: dark)").addEventListener?.("change", () => aplicarApariencia());
+// v3.65 · La información rápida («N ⌄») se cierra sola al tocar en cualquier otro lugar
+document.addEventListener("click", (e) => { if (e.target.closest?.("[data-mas], .tarea-extra")) return;
+  $$(".tarea.info-abierta").forEach((x) => x.classList.remove("info-abierta")); }, true);
 // ---------- v3.64: tamaño de los títulos, sin zoom y jalar para actualizar ----------
 $("#tam-titulo").value = apariencia().titulo || 1;
 document.addEventListener("input", (e) => {
