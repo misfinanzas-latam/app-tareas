@@ -2,7 +2,7 @@
 <html lang="es" data-tema="sol" data-modo="auto" data-fondo="burbujas">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
   <title>Tareas</title>
   <meta name="theme-color" content="#121211" />
   <link rel="manifest" href="manifest.json" />
@@ -17,9 +17,10 @@
     // Aplica la apariencia guardada antes de pintar (evita parpadeo)
     try { const a = JSON.parse(localStorage.getItem("apariencia") || "{}");
       for (const k of ["tema", "modo", "fondo"]) if (a[k]) document.documentElement.dataset[k] = a[k];
-      if (a.modo === "intermedio") { document.documentElement.dataset.modo = "oscuro"; document.documentElement.dataset.tono = "intermedio"; } } catch (e) {}
+      if (a.modo === "intermedio") { document.documentElement.dataset.modo = "oscuro"; document.documentElement.dataset.tono = "intermedio"; }
+      if (a.titulo) document.documentElement.style.setProperty("--esc-tit", a.titulo); } catch (e) {}
   </script>
-  <link rel="stylesheet" href="styles.css?v=3.63" />
+  <link rel="stylesheet" href="styles.css?v=3.64" />
 </head>
 <body>
   <div class="fondo-deco"><i></i><i></i><i></i></div>
@@ -75,6 +76,8 @@
         <div id="yo" class="yo"></div>
         <details class="mi-cuenta" open>
           <summary>⚙️ Mi cuenta y la app</summary>
+          <div class="tl-tit">🔠 Letra de las tareas</div>
+          <label class="tam-letra" title="Tamaño de la letra de los títulos de las tareas"><span class="tl-a chica">A</span><input type="range" id="tam-titulo" min="0.7" max="1" step="0.05" aria-label="Tamaño de la letra de las tareas" /><span class="tl-a">A</span></label>
           <button class="btn avisos" id="btn-avisos">🔕 Activar recordatorios</button>
           <a class="btn texto" href="#historial">📄 Descargar mi historial (PDF)</a>
           <button class="btn texto btn-actualizar" id="btn-actualizar" title="Borra lo guardado en este dispositivo y abre la última versión (no cierra tu sesión)">🔄 Actualizar app <small id="version-app"></small></button>
@@ -122,6 +125,6 @@
   <dialog id="modal"><div id="modal-cuerpo"></div></dialog>
   <div id="aviso" class="aviso"></div>
 
-  <script type="module" src="app.js?v=3.63"></script>
+  <script type="module" src="app.js?v=3.64"></script>
 </body>
 </html>
