@@ -669,7 +669,45 @@ function moverIndicador() {
   ind.style.transform = `translateX(${a.offsetLeft}px)`;
 }
 addEventListener("resize", moverIndicador);
-$("#barra-inferior").onclick = (e) => { const a = e.target.closest("a[data-tab]"); if (a) { $$("#barra-inferior a").forEach((x) => x.classList.toggle("activo", x === a)); moverIndicador(); if (location.hash === "#" + a.dataset.tab) render(); else location.hash = a.dataset.tab; window.scrollTo({ top: 0, behavior: "smooth" }); } };
+// v3.73 · La lente de la barra se puede deslizar con el dedo (como WhatsApp en iPhone): crece como lupa y al soltar cae en la pestaña más cercana
+(() => {
+  const nav = $("#barra-inferior"); if (!nav) return;
+  let x0 = 0, y0 = 0, activo = false, sobre = null, toque = false;
+  const tabs = () => [...nav.querySelectorAll("a[data-tab]")];
+  const masCercana = (x) => tabs().reduce((m, a) => { const c = a.offsetLeft + a.offsetWidth / 2; return Math.abs(c - x) < Math.abs(m.d) ? { a, d: c - x } : m; }, { a: null, d: Infinity }).a;
+  const colocar = (cx) => {
+    const ind = nav.querySelector(".bi-indicador"), a0 = nav.querySelector("a.activo") || tabs()[0]; if (!ind || !a0) return;
+    const w = a0.offsetWidth, min = w / 2, max = nav.clientWidth - w / 2;
+    const c = Math.max(min - 6, Math.min(max + 6, cx));
+    ind.style.width = w + "px"; ind.style.transform = `translateX(${c - w / 2}px)`;
+    const a = masCercana(c);
+    if (a !== sobre) { sobre?.classList.remove("bajo-lente"); a?.classList.add("bajo-lente"); if (sobre) navigator.vibrate?.(5); sobre = a; }
+  };
+  const xLocal = (cx) => cx - nav.getBoundingClientRect().left - nav.clientLeft;
+  const inicio = (cx, cy) => { x0 = cx; y0 = cy; activo = false; toque = true; };
+  const mover = (cx, cy, e) => {
+    if (!toque) return;
+    if (!activo) { if (Math.abs(cx - x0) < 7 || Math.abs(cy - y0) > Math.abs(cx - x0)) return; activo = true; nav.classList.add("deslizando"); sobre = null; }
+    e?.cancelable && e.preventDefault(); colocar(xLocal(cx));
+  };
+  const fin = () => {
+    if (!toque) return; toque = false;
+    if (!activo) return; activo = false;
+    nav.classList.remove("deslizando"); sobre?.classList.remove("bajo-lente");
+    const a = sobre; sobre = null; nav.dataset.arrastre = String(Date.now());
+    if (a) { tabs().forEach((x) => x.classList.toggle("activo", x === a)); moverIndicador(); navigator.vibrate?.(10);
+      if (location.hash !== "#" + a.dataset.tab) location.hash = a.dataset.tab; window.scrollTo({ top: 0, behavior: "smooth" }); }
+    else moverIndicador();
+  };
+  nav.addEventListener("touchstart", (e) => { if (e.touches.length === 1) inicio(e.touches[0].clientX, e.touches[0].clientY); }, { passive: true });
+  nav.addEventListener("touchmove", (e) => { const t = e.touches[0]; if (t) mover(t.clientX, t.clientY, e); }, { passive: false });
+  nav.addEventListener("touchend", fin); nav.addEventListener("touchcancel", fin);
+  nav.addEventListener("pointerdown", (e) => { if (e.pointerType === "mouse" && e.button === 0) { inicio(e.clientX, e.clientY); nav.setPointerCapture?.(e.pointerId); } });
+  nav.addEventListener("pointermove", (e) => { if (e.pointerType === "mouse") mover(e.clientX, e.clientY, e); });
+  nav.addEventListener("pointerup", (e) => { if (e.pointerType === "mouse") fin(); });
+})();
+$("#barra-inferior").onclick = (e) => { if (Date.now() - (+$("#barra-inferior").dataset.arrastre || 0) < 400) { e.preventDefault(); return; }
+  const a = e.target.closest("a[data-tab]"); if (a) { $$("#barra-inferior a").forEach((x) => x.classList.toggle("activo", x === a)); moverIndicador(); if (location.hash === "#" + a.dataset.tab) render(); else location.hash = a.dataset.tab; window.scrollTo({ top: 0, behavior: "smooth" }); } };
 $("#nav-principal").onclick = (e) => { const a = e.target.closest("a[data-vista]"); if (a) { location.hash = a.dataset.vista; cerrarMenu(); } };
 // Submenús del menú lateral: recuerdan si estaban abiertos
 $$(".grupo-menu").forEach((d) => {
@@ -5904,7 +5942,7 @@ function modalNuevaClave() {
 // =====================================================================
 //  ARRANQUE
 // =====================================================================
-const VERSION_APP = "3.72";
+const VERSION_APP = "3.73";
 // Versión nueva instalada: se borran los datos guardados de la anterior.
 // La sesión, el tema y los cambios sin enviar se conservan (nadie tiene que volver a entrar).
 try {
