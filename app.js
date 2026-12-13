@@ -471,9 +471,50 @@ addEventListener("online", () => { vaciarCola(); enviarBorradosPend(); recargar(
 addEventListener("offline", () => marcarOffline(true));
 
 let recargaPendiente;
+let canalCambios = null, estadoCanal = "", reintentoCanal = 0;
+const programarRecarga = () => { clearTimeout(recargaPendiente); recargaPendiente = setTimeout(recargar, 400); };
+// v3.48: si la conexión en vivo se cae (pantalla apagada, cambio de señal), se vuelve a conectar sola
+function reconectarCanal(motivo) {
+  clearTimeout(reconectarCanal.t);
+  reconectarCanal.t = setTimeout(() => {
+    const viejo = canalCambios; canalCambios = null; estadoCanal = "";
+    try { if (viejo) sb.removeChannel(viejo); } catch {}
+    crearCanal();
+    refrescoRapido();   // lo que llegó mientras estaba caída
+  }, motivo === "ya" ? 0 : Math.min(30000, 1000 * 2 ** reintentoCanal++));
+}
+// Trae lo nuevo sin recargar toda la app: conteos, burbuja de chats y el chat abierto
+function refrescoRapido() {
+  if (!E.yo) return;
+  refrescarConteos(); contarSinLeer();
+  if (chatDlg.open && chatRef) cargarHilo(chatRef, chatLista);
+}
 function suscribirCambios() {
-  const programar = () => { clearTimeout(recargaPendiente); recargaPendiente = setTimeout(recargar, 400); };
-  const canal = sb.channel("cambios");
+  crearCanal();
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) return;
+    programarRecarga(); revisarAvisos(); registrarUso();
+    if (estadoCanal !== "SUBSCRIBED") reconectarCanal("ya"); else refrescoRapido();
+  });
+  addEventListener("online", () => reconectarCanal("ya"));
+  addEventListener("focus", () => { if (estadoCanal !== "SUBSCRIBED") reconectarCanal("ya"); });
+  // Respaldo: aunque la conexión en vivo falle sin avisar, cada 20 s se revisa si hay mensajes nuevos
+  setInterval(() => { if (!document.hidden && navigator.onLine) vigilarChat(); }, 20000);
+  // Aviso que llega al teléfono con la app abierta: se actualiza al momento
+  navigator.serviceWorker?.addEventListener("message", (e) => { if (e.data?.tipo === "push") refrescoRapido(); });
+}
+async function vigilarChat() {
+  try {
+    const { data } = await sb.from("comentarios").select("id,creado").order("creado", { ascending: false }).limit(1);
+    const ult = data?.[0]?.id || "";
+    if (vigilarChat.ult && ult && ult !== vigilarChat.ult) refrescoRapido();
+    vigilarChat.ult = ult;
+  } catch {}
+}
+function crearCanal() {
+  const programar = programarRecarga;
+  const canal = sb.channel("cambios-" + Date.now());
+  canalCambios = canal;
   for (const tabla of ["tareas", "proyectos", "perfiles", "secciones", "proyecto_miembros", "etiquetas", "tarea_etiquetas", "filtros", "plantillas", "tarea_asignados"])
     canal.on("postgres_changes", { event: "*", schema: "public", table: tabla }, programar);
   let recargaPosibles;
@@ -507,8 +548,13 @@ function suscribirCambios() {
     // Si ese chat está abierto, el mensaje que llega ya se vio
     if (p.eventType === "INSERT" && chatDlg.open && chatRef?.tarea_id === c.tarea_id && c.autor_id !== E.yo.id) {
       clearTimeout(marcarChatVisto.t); marcarChatVisto.t = setTimeout(() => marcarChatVisto(c.tarea_id), 1200); }
-  }).subscribe();
-  document.addEventListener("visibilitychange", () => { if (!document.hidden) { programar(); revisarAvisos(); registrarUso(); } });
+    if (p.eventType === "INSERT") vigilarChat.ult = p.new?.id || vigilarChat.ult;
+  }).subscribe((estado) => {
+    if (canal !== canalCambios) return;
+    estadoCanal = estado;
+    if (estado === "SUBSCRIBED") reintentoCanal = 0;
+    else if (["CHANNEL_ERROR", "TIMED_OUT", "CLOSED"].includes(estado)) reconectarCanal();
+  });
 }
 
 // Tareas "mías" según el filtro de persona
@@ -5407,7 +5453,7 @@ function modalNuevaClave() {
 // =====================================================================
 //  ARRANQUE
 // =====================================================================
-const VERSION_APP = "3.47";
+const VERSION_APP = "3.48";
 // Versión nueva instalada: se borran los datos guardados de la anterior.
 // La sesión, el tema y los cambios sin enviar se conservan (nadie tiene que volver a entrar).
 try {
