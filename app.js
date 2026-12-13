@@ -2713,7 +2713,7 @@ function vistaPosibles() {
   // v3.50 · Tareas de gestión exterior: lo que llega de otras apps + las conexiones posibles
   const OTRAS = [["TD", "Todoist", "Tareas personales y de equipo"], ["TR", "Trello", "Tableros y tarjetas"], ["AS", "Asana", "Proyectos y tareas"], ["MS", "Microsoft To Do / Planner", "Tareas de Microsoft 365"],
     ["GT", "Google Tasks / Keep", "Tareas y notas de Google"], ["NO", "Notion", "Notas, bases de datos y tareas"], ["CU", "ClickUp", "Gestión de proyectos"], ["MD", "Monday", "Tableros de trabajo"]];
-  const pestanas = `<div class="segmentado tabs-equipo">${[["recibidas", `📥 Tareas recibidas${nuevas.length ? ` (${nuevas.length})` : ""}`], ["conexiones", "🔌 Conexiones"]].map(([k, v]) => `<button type="button" data-gest-tab="${k}" class="${pest === k ? "activo" : ""}">${v}</button>`).join("")}</div>`;
+  const pestanas = `<div class="segmentado tabs-equipo">${[["recibidas", `📥 Tareas recibidas${nuevas.length ? ` (${nuevas.length})` : ""}`], ["conexiones", "🔌 Conexiones"]].map(([k, v]) => `<button type="button" data-gest-tab="${k}" class="${pest === k ? "activo" : ""}">${etqTab(v)}</button>`).join("")}</div>`;
   const recibidas = `<p class="ayuda">Tareas que llegan de otras aplicaciones. Tú decides cuáles crear aquí y a quién asignarlas.</p>
     ${!fc ? `<section class="grupo conexion"><p>Todavía no hay ninguna aplicación conectada.</p><button type="button" class="btn primario" data-gest-tab="conexiones">🔌 Ver conexiones</button></section>` : ""}
     ${nuevas.length ? `<section class="lista-posibles">${nuevas.map(tarjeta).join("")}</section>`
@@ -2861,10 +2861,12 @@ async function vistaEquipo() {
 }
 
 // v3.37 · Pestañas de Equipo: Personas · Seguimiento · Ajustes (las dos últimas solo para administradores)
+// v3.52: pestañas parejas: ícono arriba y nombre abajo, todas del mismo ancho
+const etqTab = (v) => { const i = v.indexOf(" "); return `<span class="te-ico">${v.slice(0, i)}</span><span class="te-txt">${v.slice(i + 1)}</span>`; };
 function tabsEquipo(act) {
-  if (!esAdmin()) return `<div class="segmentado tabs-equipo">${[["equipo", "👥 Personas"], ["actividad", "🕘 Actividad"]].map(([k, v]) => `<a href="#${k}" class="${act === k ? "activo" : ""}">${v}</a>`).join("")}</div>`;
+  if (!esAdmin()) return `<div class="segmentado tabs-equipo">${[["equipo", "👥 Personas"], ["actividad", "🕘 Actividad"]].map(([k, v]) => `<a href="#${k}" class="${act === k ? "activo" : ""}">${etqTab(v)}</a>`).join("")}</div>`;
   return `<div class="segmentado tabs-equipo">${[["equipo", "👥 Personas"], ["seguimiento", "👁 Seguimiento"], ["actividad", "🕘 Actividad"], ["ajustes", "⚙️ Ajustes"]]
-    .map(([k, v]) => `<a href="#${k}" class="${act === k ? "activo" : ""}">${v}</a>`).join("")}</div>`;
+    .map(([k, v]) => `<a href="#${k}" class="${act === k ? "activo" : ""}">${etqTab(v)}</a>`).join("")}</div>`;
 }
 async function vistaAjustes() {
   if (!esAdmin()) { location.hash = "equipo"; return; }
@@ -5794,7 +5796,7 @@ function modalNuevaClave() {
 // =====================================================================
 //  ARRANQUE
 // =====================================================================
-const VERSION_APP = "3.51";
+const VERSION_APP = "3.52";
 // Versión nueva instalada: se borran los datos guardados de la anterior.
 // La sesión, el tema y los cambios sin enviar se conservan (nadie tiene que volver a entrar).
 try {
