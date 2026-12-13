@@ -415,6 +415,9 @@ async function cargarTodo() {
   if (co?.data && !co.error) E.conteos = co.data;
   indexarFeriados(); indexarConteos();
   cargarOrden();   // v3.69: orden personal (no detiene la carga)
+  // v3.71: lo que abriste sin señal sigue contando como visto
+  if (E.lecturas) leerLecturasPend().forEach((id) => { const k = `${id}:${E.yo.id}`; if (!E.lecturas.has(k)) E.lecturas.set(k, { tarea_id: id, usuario_id: E.yo.id, visto: new Date().toISOString() }); });
+  setTimeout(enviarLecturasPendientes, 3000);
   // Cambios hechos sin conexión que aún no se envían: se ven aplicados
   leerCola().forEach((op) => { if (op.tabla !== "tareas") return;
     if (op.tipo === "update") op.ids.forEach((id) => { const t = E.tareas.find((x) => x.id === id); if (t) Object.assign(t, op.datos); });
@@ -3760,7 +3763,7 @@ function mostrarPrevia(fc) {
 function abrirModal(html) { $("#modal-cuerpo").innerHTML = html; if (!modal.open) modal.showModal(); }
 function cerrarModal() { modal.close(); }
 // El evento "close" llega después; si ya se abrió otro modal, no se borra
-modal.addEventListener("close", () => { if (!modal.open) { modalTareaId = null; $("#modal-cuerpo").innerHTML = ""; } setTimeout(() => { try { pintarFranjaPendientes(); if ($(".grupo h3.recien") && !modal.open) render(); } catch {} }, 600); });
+modal.addEventListener("close", () => { if (!modal.open) { modalTareaId = null; $("#modal-cuerpo").innerHTML = ""; } setTimeout(() => { try { pintarFranjaPendientes(); if ($(".grupo h3.recien") && !modal.open && !document.body.matches(".modo-sel, .modo-orden")) render(); } catch {} }, 250); });
 modal.addEventListener("click", (e) => { if (e.target === modal) cerrarModal(); });
 const PALETA = ["#ffb300", "#f97316", "#ef4444", "#ec4899", "#8b5cf6", "#3b82f6", "#06b6d4", "#10b981", "#84cc16", "#64748b"];
 const selectorColor = (valor = "#ffb300") => `<div class="colores">${PALETA.map((c) => `<label class="color-op" style="--c:${c}"><input type="radio" name="color_op" value="${c}" ${valor.toLowerCase() === c ? "checked" : ""}/><span></span></label>`).join("")}
@@ -4447,12 +4450,31 @@ async function marcarChatVisto(id) {
   if (!id || !E.yo) return;
   const c = conteosMap.get(id);
   if (c?.ultimo) { E.misLecturas.set(id, c.ultimo); pintarPuntosChat(id); }
+  // v3.71: se marca vista al instante en este teléfono (sin esperar al servidor) y se quitan los avisos
+  const clave = `${id}:${E.yo.id}`, previa = E.lecturas?.get(clave);
+  if (E.lecturas && (!previa || previa.visto < new Date().toISOString())) { E.lecturas.set(clave, { tarea_id: id, usuario_id: E.yo.id, visto: new Date().toISOString() }); refrescarAvisosLectura(id); }
   const { error } = await sb.rpc("marcar_leida", { tarea: id });
-  if (error) return;
+  if (error) { guardarLecturaPendiente(id); return; }
+  quitarLecturaPendiente(id);
   const { data } = await sb.from("lecturas").select("visto").eq("tarea_id", id).eq("usuario_id", E.yo.id).maybeSingle();
   if (data?.visto) { const x = { tarea_id: id, usuario_id: E.yo.id, visto: data.visto };
-    E.misLecturas.set(id, data.visto); E.lecturas.set(`${id}:${E.yo.id}`, x); pintarPuntosChat(id); lecturaCambio(x); }
-  contarSinLeer();
+    E.misLecturas.set(id, data.visto); E.lecturas?.set(clave, x); pintarPuntosChat(id); lecturaCambio(x); }
+  contarSinLeer(); refrescarAvisosLectura(id);
+}
+// Si no hubo señal al abrirla, se vuelve a enviar sola después
+const leerLecturasPend = () => { try { return JSON.parse(localStorage.getItem("lecturas-pend:" + (E.yo?.id || "")) || "[]"); } catch { return []; } };
+const guardarLecturaPendiente = (id) => { try { localStorage.setItem("lecturas-pend:" + E.yo.id, JSON.stringify([...new Set([...leerLecturasPend(), id])].slice(-200))); } catch {} };
+const quitarLecturaPendiente = (id) => { const l = leerLecturasPend(); if (l.includes(id)) try { localStorage.setItem("lecturas-pend:" + E.yo.id, JSON.stringify(l.filter((x) => x !== id))); } catch {} };
+async function enviarLecturasPendientes() {
+  if (!E.yo || !navigator.onLine) return;
+  for (const id of leerLecturasPend()) { if (!tarea(id)) { quitarLecturaPendiente(id); continue; } const { error } = await sb.rpc("marcar_leida", { tarea: id }); if (error) break; quitarLecturaPendiente(id); }
+}
+addEventListener("online", () => setTimeout(enviarLecturasPendientes, 1500));
+document.addEventListener("visibilitychange", () => { if (!document.hidden) setTimeout(enviarLecturasPendientes, 2000); });
+// Quita la tarea de «Recién agregadas» y del aviso de arriba en cuanto se abre
+function refrescarAvisosLectura(id) {
+  try { pintarFranjaPendientes(); } catch {}
+  if (E.vista === "inicio" && !modal.open && !document.body.matches(".modo-sel, .modo-orden") && document.querySelector(`.grupo:has(> h3.recien) [data-id="${id}"]`)) render();
 }
 // Barra de la ventana de la tarea: muestra el último mensaje y abre el chat
 function lanzadorChatHTML(t) {
@@ -5876,7 +5898,7 @@ function modalNuevaClave() {
 // =====================================================================
 //  ARRANQUE
 // =====================================================================
-const VERSION_APP = "3.70";
+const VERSION_APP = "3.71";
 // Versión nueva instalada: se borran los datos guardados de la anterior.
 // La sesión, el tema y los cambios sin enviar se conservan (nadie tiene que volver a entrar).
 try {
