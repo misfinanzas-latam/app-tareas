@@ -1940,3 +1940,64 @@ body { -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; 
 .imp-fila { display: flex; gap: .6rem; align-items: flex-start; padding: .5rem .7rem; border-bottom: 1px solid var(--borde); cursor: pointer; }
 .imp-fila:last-child { border-bottom: none; }
 .imp-fila span { display: flex; flex-direction: column; min-width: 0; } .imp-fila strong { font-size: .88rem; text-transform: uppercase; } .imp-fila small { color: var(--texto-2); font-size: .75rem; }
+
+/* ===== v3.43 · Chat más suave, escáner, menciones, nota de visita, documentos en la nube ===== */
+/* Botón de chats de arriba: suave, centrado y con el número dentro del globo */
+.barra-acciones { align-items: center; }
+.fab-chats.en-barra, .fab-chats.en-barra.con { width: 44px; height: 40px; margin: 0; border-radius: 12px; align-self: center; transform: none;
+  background: color-mix(in srgb, #3b82f6 9%, var(--superficie)); border: 1px solid color-mix(in srgb, #3b82f6 22%, var(--borde)); color: #2563eb; box-shadow: none; }
+.fab-chats.en-barra:active { transform: scale(.96); box-shadow: none; }
+.fab-chats.en-barra .ico-chat { width: 26px; height: 26px; stroke-width: 1.7; }
+.fab-chats.en-barra.con .ico-chat path { fill: #3b82f6; stroke: #3b82f6; }
+.fab-chats.en-barra .n:not(:empty) { position: absolute; top: 50%; left: 50%; right: auto; min-width: 0; height: auto; padding: 0; transform: translate(-50%, -62%);
+  border: 0; border-radius: 0; background: none; box-shadow: none; color: #fff; font-size: .64rem; font-weight: 800; line-height: 1; letter-spacing: -.02em; }
+/* Chat de cada tarea: discreto, sin relieve marcado */
+.tarea .btn-chat, .tarea .btn-chat:not(.con) { height: 36px; min-width: 46px; padding: 0 .6rem; border-radius: 12px; color: var(--gris);
+  background: transparent; border: 1px solid color-mix(in srgb, var(--borde) 80%, transparent); box-shadow: none; font-weight: 700; }
+.tarea .btn-chat.con { color: #2563eb; background: color-mix(in srgb, #3b82f6 8%, var(--superficie)); border-color: color-mix(in srgb, #3b82f6 22%, var(--borde)); box-shadow: none; }
+.tarea .btn-chat:active { transform: scale(.96); box-shadow: none; }
+/* Menú «＋» del chat */
+.chat-mas { border: 0; padding: 0; }
+.chat-barra, .chat-redactar { position: relative; }
+.menu-adjuntar { position: absolute; left: .5rem; bottom: 100%; z-index: 5; display: flex; flex-direction: column; min-width: 260px; margin-bottom: .4rem; padding: .3rem; border-radius: 16px;
+  background: var(--superficie); border: 1px solid var(--borde); box-shadow: 0 12px 30px rgb(15 23 42 / .2); }
+.menu-adjuntar button { padding: .7rem .8rem; border: 0; border-radius: 10px; background: none; text-align: left; font: inherit; font-size: .92rem; color: var(--texto); cursor: pointer; }
+.menu-adjuntar button:active, .menu-adjuntar button:hover { background: var(--superficie-2); }
+/* Sugerencias de # */
+.sug-mencion { position: absolute; left: .5rem; right: .5rem; bottom: 100%; z-index: 5; display: flex; flex-direction: column; margin-bottom: .4rem; padding: .35rem; max-height: 46vh; overflow: auto;
+  border-radius: 14px; background: var(--superficie); border: 1px solid var(--borde); box-shadow: 0 12px 30px rgb(15 23 42 / .2); }
+.sug-mencion > small { padding: .2rem .5rem; }
+.sug-mencion button { display: flex; flex-direction: column; align-items: flex-start; padding: .5rem .6rem; border: 0; border-radius: 10px; background: none; font: inherit; font-weight: 600; color: var(--texto); text-align: left; cursor: pointer; text-transform: uppercase; font-size: .85rem; }
+.sug-mencion button small { text-transform: none; font-weight: 500; color: var(--texto-2); font-size: .72rem; }
+.sug-mencion button:active { background: var(--superficie-2); }
+.men-tarea { display: inline; padding: 0 .3rem; border-radius: 6px; background: color-mix(in srgb, #3b82f6 12%, transparent); color: #1d4ed8; font-weight: 700; text-decoration: none; cursor: pointer; text-transform: uppercase; font-size: .92em; }
+/* Documentos de Google / OneDrive en el chat */
+.doc-nube { display: flex; align-items: center; gap: .55rem; margin: .2rem 0; padding: .5rem .6rem; border-radius: 12px; background: rgb(255 255 255 / .7); border: 1px solid rgb(0 0 0 / .08); color: inherit; text-decoration: none; }
+.dn-ico { display: grid; place-items: center; flex: none; width: 30px; height: 30px; border-radius: 8px; color: #fff; font-weight: 800; }
+.doc-gdoc .dn-ico { background: #4285f4; } .doc-gsheet .dn-ico { background: #0f9d58; } .doc-gslide .dn-ico { background: #f4b400; } .doc-gdrive .dn-ico { background: #5f6368; } .doc-onedrive .dn-ico { background: #0364b8; }
+.dn-txt { display: flex; flex-direction: column; min-width: 0; } .dn-txt b { font-size: .85rem; } .dn-txt small { font-size: .72rem; opacity: .75; }
+/* Escáner */
+dialog.escaner { width: min(560px, 100vw); max-width: 100vw; height: 100dvh; max-height: 100dvh; margin: 0 auto; padding: 0; border: 0; background: #111; color: #fff; display: none; flex-direction: column; }
+dialog.escaner[open] { display: flex; }
+.esc-cab { display: flex; align-items: center; gap: .6rem; padding: calc(.7rem + env(safe-area-inset-top)) .9rem .6rem; }
+.esc-cab strong { flex: 1; } .esc-cab .btn-icono { color: #fff; } .esc-cab .suave { color: #cbd5e1; font-size: .8rem; }
+.esc-area { position: relative; flex: 1; display: grid; place-items: center; overflow: hidden; touch-action: none; padding: 0 .6rem; }
+.esc-area canvas { max-width: 100%; border-radius: 6px; }
+.esc-punto { position: absolute; width: 30px; height: 30px; margin: -15px 0 0 -15px; border-radius: 50%; background: rgb(37 99 235 / .35); border: 3px solid #fff; box-shadow: 0 0 0 2px #2563eb; touch-action: none; cursor: grab; }
+.esc-vacio { color: #cbd5e1; }
+.esc-ayuda { color: #94a3b8; text-align: center; margin: .3rem 0; }
+.esc-pie { display: flex; gap: .5rem; justify-content: space-between; padding: .6rem .9rem calc(.9rem + env(safe-area-inset-bottom)); }
+.esc-pie .btn { flex: 1; }
+/* Nota de visita */
+.nota-visita { display: flex; flex-direction: column; gap: .75rem; }
+.nota-visita label { display: flex; flex-direction: column; gap: .25rem; font-weight: 600; font-size: .85rem; color: var(--texto-2); }
+.nv-tit { display: block; margin-bottom: .3rem; font-weight: 600; font-size: .85rem; color: var(--texto-2); }
+.nv-fila2 { display: grid; grid-template-columns: 1fr 1fr; gap: .6rem; }
+.nv-campo, .nv-pend-txt { display: flex; gap: .35rem; align-items: flex-start; } .nv-campo > :first-child, .nv-pend-txt > textarea { flex: 1; }
+.mic-nota { flex: none; width: 40px; height: 40px; border-radius: 12px; background: var(--superficie-2); font-size: 1.05rem; }
+.mic-nota.escuchando { background: #fee2e2; box-shadow: 0 0 0 3px rgb(239 68 68 / .35); animation: fp-campana 1.2s ease-in-out infinite; }
+#nv-asist { margin-bottom: .4rem; }
+.nv-pend { padding: .55rem; margin-bottom: .5rem; border: 1px solid var(--borde); border-radius: 12px; background: var(--superficie); }
+.nv-pend textarea { min-height: 40px; resize: none; overflow: hidden; }
+.nv-pend-datos { display: flex; gap: .45rem; align-items: flex-end; margin-top: .4rem; } .nv-pend-datos label { flex: 1; font-size: .75rem; }
+.esc-pie .btn:not(.primario) { background: #262626; color: #f1f5f9; border: 1px solid #3f3f46; box-shadow: none; }
