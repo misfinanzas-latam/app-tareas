@@ -934,6 +934,7 @@ function render() {
   if (!fp.value) fp.value = "todos";
   fp.classList.toggle("oculto", ["equipo", "proyectos", "actividad", "buscar", "completadas", "posibles", "seguimiento", "escritorio", "ajustes"].includes(E.vista) || (!esAdmin() && !enProy && E.vista !== "calendario"));
   document.body.classList.toggle("en-inicio", E.vista === "inicio");
+  try { pintarFranjaPendientes(); } catch {}
   // v3.50: en lugar de ☰ se ve tu foto; al tocarla se abre tu cuenta y la app
   const bm = $("#btn-menu"); if (bm && bm.dataset.clave !== (E.yo.foto_url || "") + "|" + E.yo.nombre) { bm.dataset.clave = (E.yo.foto_url || "") + "|" + E.yo.nombre; bm.innerHTML = avatar(E.yo, "av-menu"); bm.dataset.foto = E.yo.foto_url || ""; bm.dataset.ini = E.yo.nombre; bm.classList.add("con-foto"); bm.setAttribute("aria-label", "Mi cuenta y la app"); }
   document.body.classList.toggle("ancho", ["calendario", "proyecto", "proyectos", "escritorio"].includes(E.vista));
@@ -1299,7 +1300,7 @@ function barraFiltros(modo, n, nVenc) {
     ...[...E.extras].map((k) => `<button type="button" class="chip-filtro" data-quitar-filtro="${k}">${EXTRAS[k]} <span aria-hidden="true">✕</span></button>`),
   ].join("");
   return `<div class="filtros">
-    <div class="filtros-fila"><div class="segmentado filtros-seg">${seg("hoy", nVenc ? `Hoy<i class="punto-venc" title="Hay vencidas"></i>` : "Hoy", n.hoy)}${seg("semana", "Semana", n.semana)}${seg("todas", "Todo", n.todas)}</div>
+    <div class="filtros-fila"><div class="segmentado filtros-seg">${seg("hoy", nVenc ? `Hoy<i class="punto-venc" title="Incluye ${nVenc} ${nVenc === 1 ? "tarea vencida" : "tareas vencidas"}" aria-label="incluye ${nVenc} vencidas"></i>` : "Hoy", n.hoy)}${seg("semana", "Semana", n.semana)}${seg("todas", "Todo", n.todas)}</div>
       <button type="button" class="btn-filtros ${activos ? "con" : ""}" data-abrir-filtros aria-label="Filtros${activos ? ` (${activos} activos)` : ""}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M7 12h10M10 18h4"/></svg>${activos ? `<span class="n">${activos}</span>` : ""}</button></div>
     ${chips ? `<div class="filtros-activos">${chips}<button type="button" class="btn texto chico" data-limpiar-filtros>Quitar todos</button></div>` : ""}
   </div>`;
@@ -3702,7 +3703,7 @@ function mostrarPrevia(fc) {
 function abrirModal(html) { $("#modal-cuerpo").innerHTML = html; if (!modal.open) modal.showModal(); }
 function cerrarModal() { modal.close(); }
 // El evento "close" llega después; si ya se abrió otro modal, no se borra
-modal.addEventListener("close", () => { if (!modal.open) { modalTareaId = null; $("#modal-cuerpo").innerHTML = ""; } });
+modal.addEventListener("close", () => { if (!modal.open) { modalTareaId = null; $("#modal-cuerpo").innerHTML = ""; } setTimeout(() => { try { pintarFranjaPendientes(); } catch {} }, 600); });
 modal.addEventListener("click", (e) => { if (e.target === modal) cerrarModal(); });
 const PALETA = ["#ffb300", "#f97316", "#ef4444", "#ec4899", "#8b5cf6", "#3b82f6", "#06b6d4", "#10b981", "#84cc16", "#64748b"];
 const selectorColor = (valor = "#ffb300") => `<div class="colores">${PALETA.map((c) => `<label class="color-op" style="--c:${c}"><input type="radio" name="color_op" value="${c}" ${valor.toLowerCase() === c ? "checked" : ""}/><span></span></label>`).join("")}
@@ -5195,25 +5196,31 @@ function tareasSinAbrir() {
 }
 function pintarFranjaPendientes() {
   const f = $("#franja-pendientes"); if (!f || !E.yo || !E.iniciado) return;
-  const m = sinLeer.total || 0, chats = sinLeer.porTarea?.size || 0, n = tareasSinAbrir().length, p = posiblesNuevas().length;
+  const sa = tareasSinAbrir();
+  const m = sinLeer.total || 0, chats = sinLeer.porTarea?.size || 0, n = sa.length, p = posiblesNuevas().length;
   f.classList.toggle("oculto", !m && !n && !p);
   if (!m && !n && f.dataset.antes) cerrarAvisosPendientes();
   if (!m && !n && !p) { f.dataset.antes = ""; return; }
-  const firma = `${m}|${chats}|${n}|${p}`; if (f.dataset.antes === firma) return; f.dataset.antes = firma;
+  const firma = `${m}|${chats}|${sa.map((t) => t.id).join(",")}|${p}`; if (f.dataset.antes === firma) return; f.dataset.antes = firma;
   // v3.37: un solo aviso arriba con todo lo pendiente (mensajes, tareas sin abrir y posibles de Freedcamp)
   f.innerHTML = `<button type="button" class="fp-linea" data-fp-abrir aria-expanded="${f.classList.contains("abierta")}"><span class="fp-ico" aria-hidden="true">🔔</span><span class="fp-txt">${[
       m && `<b>${m}</b> ${m === 1 ? "mensaje" : "mensajes"}`,
       n && `<b>${n}</b> ${n === 1 ? "tarea sin abrir" : "tareas sin abrir"}`,
       p && `<b>${p}</b> de Freedcamp`].filter(Boolean).join(" · ")}</span><span class="flecha-pl" aria-hidden="true"></span></button>
-    <span class="fp-botones">${m ? `<button type="button" class="btn chico" data-fp="chats">💬 Leer</button>` : ""}${n ? `<button type="button" class="btn chico" data-fp="tarea">📋 Abrir</button>` : ""}${p ? `<button type="button" class="btn chico" data-fp="posibles">📥 Revisar</button>` : ""}</span>`;
+    <div class="fp-botones">
+      ${n ? `<div class="fp-lista"><small class="fp-sub">Tareas sin abrir</small>${sa.slice(0, 5).map((t) => `<button type="button" class="fp-item" data-fp-tarea="${t.id}"><span class="fp-item-tit">${esc(t.titulo)}</span><small>${[t.fecha_limite && formatoFecha(t.fecha_limite), proyecto(t.proyecto_id)?.nombre && esc(proyecto(t.proyecto_id).nombre), estadoLectura(t, E.yo.id, E.lecturas).clase === "cambio" && "con cambios"].filter(Boolean).join(" · ")}</small><span class="fp-ir" aria-hidden="true">›</span></button>`).join("")}${n > 5 ? `<small class="fp-mas">y ${n - 5} más</small>` : ""}</div>` : ""}
+      <div class="fp-acciones">${m ? `<button type="button" class="btn chico" data-fp="chats">💬 Leer ${m === 1 ? "el mensaje" : `los ${m} mensajes`}</button>` : ""}${p ? `<button type="button" class="btn chico" data-fp="posibles">📥 Revisar externas</button>` : ""}</div></div>`;
 }
 document.addEventListener("click", (e) => { const b = e.target.closest("[data-mas-persona]"); if (!b) return; e.preventDefault(); e.stopImmediatePropagation(); b.closest(".persona").classList.toggle("abierta"); }, true);
 // v3.54: «Duplicar» va junto a Imprimir y Editar (ya no ocupa una fila sola)
 document.addEventListener("click", (e) => { if (e.target.closest("[data-duplicar-vt]")) $("#duplicar-tarea")?.click(); });
 $("#franja-pendientes").addEventListener("click", (e) => {
+  // v3.60: cada tarea sin abrir se abre directo desde la lista; si ya no está pendiente, el aviso se actualiza
+  const it = e.target.closest("[data-fp-tarea]");
+  if (it) { const t = tarea(it.dataset.fpTarea); $("#franja-pendientes").dataset.antes = ""; if (t) modalTarea(t); else aviso("Esa tarea ya no está pendiente"); pintarFranjaPendientes(); return; }
   if (e.target.closest("[data-fp-abrir]")) { const f = $("#franja-pendientes"); f.classList.toggle("abierta"); e.target.closest("[data-fp-abrir]").setAttribute("aria-expanded", f.classList.contains("abierta")); return; }
   const b = e.target.closest("[data-fp]"); if (!b) return;
-  if (b.dataset.fp === "chats") abrirBandeja(); else if (b.dataset.fp === "posibles") location.hash = "posibles"; else { const t = tareasSinAbrir()[0]; if (t) modalTarea(t); }
+  if (b.dataset.fp === "chats") abrirBandeja(); else if (b.dataset.fp === "posibles") location.hash = "posibles";
 });
 // El aviso «🔔 Recordatorio» abre aquí: primero los mensajes sin leer; si no hay, la tarea sin abrir más reciente
 function abrirPendientes(intento = 0) {
@@ -5811,7 +5818,7 @@ function modalNuevaClave() {
 // =====================================================================
 //  ARRANQUE
 // =====================================================================
-const VERSION_APP = "3.59";
+const VERSION_APP = "3.60";
 // Versión nueva instalada: se borran los datos guardados de la anterior.
 // La sesión, el tema y los cambios sin enviar se conservan (nadie tiene que volver a entrar).
 try {
