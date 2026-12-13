@@ -1,7 +1,7 @@
 // Service worker: instalación, carga rápida y notificaciones push.
 // Los datos siempre vienen en vivo de Supabase (no se guardan en caché).
 // Si cambias archivos de la app, sube el número de versión.
-const VERSION = "tareas-v42";
+const VERSION = "tareas-v43";
 const ARCHIVOS = ["./", "index.html", "config.js", "manifest.json", "icon-192.png", "icon-512.png"];
 const INSIGNIA = "tareas-insignia";  // cuántos mensajes sin leer muestra la burbuja roja del ícono
 
@@ -41,7 +41,9 @@ self.addEventListener("push", (e) => {
   // Comentario en una tarea: al tocar el aviso se abre directo el chat de esa tarea
   const esChat = (d.title || "").startsWith("💬") && (d.url || "").includes("#t/");
   if (esChat) d.url = d.url.replace("#t/", "#chat/");
-  e.waitUntil(Promise.all([esChat ? sumarInsignia() : null, self.registration.showNotification(d.title || "Tareas", {
+  // Con la app abierta, se le avisa para que muestre el mensaje al momento
+  const avisarApp = self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((vs) => vs.forEach((v) => v.postMessage({ tipo: "push", url: d.url || "" }))).catch(() => {});
+  e.waitUntil(Promise.all([avisarApp, esChat ? sumarInsignia() : null, self.registration.showNotification(d.title || "Tareas", {
     body: d.body || "",
     icon: "icon-192.png",
     badge: "icon-192.png",
