@@ -2287,3 +2287,25 @@ details.plegable > summary small { color: var(--texto-2); font-weight: 500; font
 .buscador-global input { line-height: normal !important; height: 40px; padding: 0 !important; }
 #modal-cuerpo.modo-ver #duplicar-tarea { display: none; }
 #modal-cuerpo.modo-ver .acciones-tarea:not(:has(> :not(#duplicar-tarea))) { display: none; }
+
+/* ===== v3.56 · Equipo: pantalla más limpia y moderna ===== */
+.equipo-info .ei-cab { display: flex; align-items: center; gap: .6rem; }
+.equipo-info .ei-cab > div { flex: 1; min-width: 0; }
+.ei-botones { display: flex; align-items: center; gap: .4rem; flex: none; }
+.ei-btn { width: 36px; height: 36px; border-radius: 11px; background: var(--superficie-2); font-size: .95rem; }
+.aviso-pl { margin: 0 0 .8rem; padding: 0 .9rem !important; border-radius: 14px; }
+.aviso-pl > summary { font-size: .95rem !important; font-weight: 500 !important; color: inherit !important; }
+.aviso-pl > summary > span:not(.flecha-pl) { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.aviso-pl > p { margin: 0 0 .8rem; font-size: .92rem; }
+#lista-equipo .persona { align-items: center; gap: .75rem; padding: .8rem .6rem; }
+#lista-equipo .persona .avatar { width: 42px; height: 42px; flex: none; }
+#lista-equipo .info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: .2rem; }
+.pe-l1 { display: flex; align-items: center; gap: .4rem; flex-wrap: wrap; font-size: 1.05rem; }
+.pe-l2 { font-size: .9rem; color: var(--texto-2); }
+.pe-l2 .ok-t, .pe-l2 .rojo-t { font-weight: 600; }
+.persona-extra { display: none; flex-direction: column; gap: .25rem; margin-top: .35rem; padding-top: .45rem; border-top: 1px dashed var(--borde); font-size: .86rem; color: var(--texto-2); }
+.persona-extra span { overflow: hidden; text-overflow: ellipsis; }
+.persona.abierta .persona-extra { display: flex; }
+.mas-persona { flex: none; display: grid; place-items: center; width: 32px; height: 32px; padding: 0; border: 0; border-radius: 50%; background: var(--superficie-2); color: var(--texto-2); cursor: pointer; }
+.mas-persona .flecha-pl { margin: 0; }
+.persona.abierta .mas-persona .flecha-pl { transform: rotate(-135deg) translate(-2px, -2px); }
