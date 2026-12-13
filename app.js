@@ -3608,6 +3608,17 @@ function mostrarPrevia(fc) {
   pv.innerHTML = (file.type.startsWith("image/") ? `<img class="vista-previa" src="${URL.createObjectURL(file)}" alt="" />` : `<span class="archivo">📄 ${esc(file.name)} <small>${fmtTam(file.size)}</small></span>`)
     + `<button type="button" class="btn-icono quitar-adjunto" title="Quitar el adjunto" aria-label="Quitar el adjunto">✕</button>`;
 }
+// v3.45: con cualquier ventana abierta, la pantalla de atrás queda quieta (en iPhone se arrastraba al deslizar)
+(() => {
+  let y = 0;
+  const revisar = () => {
+    const abierta = [...document.querySelectorAll("dialog")].some((d) => d.open);
+    const b = document.body;
+    if (abierta && !b.classList.contains("fondo-quieto")) { y = scrollY; b.style.top = -y + "px"; b.classList.add("fondo-quieto"); }
+    else if (!abierta && b.classList.contains("fondo-quieto")) { b.classList.remove("fondo-quieto"); b.style.top = ""; scrollTo(0, y); }
+  };
+  new MutationObserver(revisar).observe(document.body, { subtree: true, attributes: true, attributeFilter: ["open"] });
+})();
 function abrirModal(html) { $("#modal-cuerpo").innerHTML = html; if (!modal.open) modal.showModal(); }
 function cerrarModal() { modal.close(); }
 // El evento "close" llega después; si ya se abrió otro modal, no se borra
@@ -5396,7 +5407,7 @@ function modalNuevaClave() {
 // =====================================================================
 //  ARRANQUE
 // =====================================================================
-const VERSION_APP = "3.44";
+const VERSION_APP = "3.45";
 // Versión nueva instalada: se borran los datos guardados de la anterior.
 // La sesión, el tema y los cambios sin enviar se conservan (nadie tiene que volver a entrar).
 try {
