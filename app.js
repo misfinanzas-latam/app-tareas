@@ -1083,15 +1083,17 @@ function vistaTareaHTML(t) {
     .map((x) => `<span class="vt-persona">${avatarEstado(t, x)}<span>${esc(x.nombre.split(" ")[0])}${x.id === t.asignado_a ? " ★" : ""}</span></span>`).join("");
   const vence = t.fecha_limite ? `<span class="${!hecha(t) && t.fecha_limite < h ? "rojo-t" : ""}">${formatoFecha(t.fecha_limite)}${t.hora ? " · " + horaCorta(t.hora) : ""}</span>` : "Sin fecha";
   return `<div class="vista-tarea">
-    <div class="vt-cab"><span class="vt-tit">Información</span><span class="vt-botones">${esAdmin() ? `<button type="button" class="btn chico vt-editar" data-imprimir-tarea="${t.id}">🖨️ Imprimir</button>` : ""}<button type="button" class="btn chico vt-editar" data-editar-tarea>✏️ Editar</button></span></div>
+    <div class="vt-cab"><span class="vt-tit">Información</span><span class="vt-botones">${esAdmin() ? `<button type="button" class="btn chico vt-editar" data-imprimir-tarea="${t.id}">🖨️ Imprimir</button>` : ""}${!esInvitado() && !t.parent_id ? `<button type="button" class="btn chico vt-editar" data-duplicar-vt aria-label="Duplicar">📄</button>` : ""}<button type="button" class="btn chico vt-editar" data-editar-tarea>✏️ Editar</button></span></div>
     ${t.descripcion ? `<p class="vt-desc">${conEnlaces(t.descripcion)}</p>` : ""}
     ${fila("📅", "Vence", vence)}
     ${fila("👥", "Personas", personas || "—")}
+    <details class="plegable vt-mas"><summary>Más detalles<small>${[p && esc(p.nombre), (PRIORIDADES[t.prioridad] || "").split(" · ")[1]].filter(Boolean).join(" · ")}</small><span class="flecha-pl" aria-hidden="true"></span></summary>
     ${fila("📁", "Proyecto", p ? esc(p.nombre) + (s ? ` › ${esc(s.nombre)}` : "") : "")}
     ${fila("🚩", "Prioridad", esc((PRIORIDADES[t.prioridad] || "").split(" · ")[1] || ""))}
     ${t.repetir && t.repetir !== "no" ? fila("🔁", "Se repite", esc(textoRepeticion(t))) : ""}
     ${etq.length ? fila("🏷️", "Etiquetas", etq.map(chipEtq).join("")) : ""}
     ${t.freedcamp_id ? fila(`<span class="m-fc">F</span>`, "Freedcamp", "Enlazada: los cambios se copian allá") : ""}
+    </details>
   </div>`;
 }
 function filaTarea(t, opc = {}) {
@@ -2891,11 +2893,13 @@ async function pintarEquipoInfo() {
   const c = $("#equipo-info"); if (!c) return;
   const eq = E.equipo, n = E.perfiles.length, max = eq?.max_personas || 7, lleno = n >= max, adm = esAdmin();
   c.innerHTML = `<div class="ei-cab"><div><h3>👥 ${esc(eq?.nombre || "Mi equipo")}</h3>
-      <small class="suave">${n} de ${max} personas${lleno ? " · <b class='rojo-t'>equipo lleno</b>" : ""} · solo ustedes ven sus tareas, proyectos y chats</small></div>
+      <small class="suave">${n} de ${max} personas${lleno ? " · <b class='rojo-t'>equipo lleno</b>" : ""}</small></div>
       ${adm ? `<button type="button" class="btn chico" id="ei-renombrar">✏️ Nombre</button>` : ""}</div>
-    ${adm ? `<div class="ei-acciones"><button type="button" class="btn primario chico" id="ei-invitar" ${lleno ? "disabled" : ""}>🔗 Crear enlace de invitación</button></div>
+    ${adm ? `<details class="plegable ei-plegable"><summary>🔗 Invitar personas<span class="flecha-pl" aria-hidden="true"></span></summary>
+      <p class="ayuda">Solo las personas de este equipo ven sus tareas, proyectos y chats.</p>
+      <div class="ei-acciones"><button type="button" class="btn primario chico" id="ei-invitar" ${lleno ? "disabled" : ""}>🔗 Crear enlace de invitación</button></div>
       ${lleno ? `<p class="ayuda">El equipo llegó a ${max} personas. Para ampliarlo, escribe al administrador general.</p>` : `<p class="ayuda">Quien abra el enlace y cree su cuenta entra directo a este equipo. Si ya tiene cuenta en otro equipo, se cambia a este.</p>`}
-      <div id="ei-lista"></div>` : ""}`;
+      <div id="ei-lista"></div></details>` : ""}`;
   if (!adm) return;
   $("#ei-renombrar").onclick = async () => {
     const nombre = prompt("Nombre del equipo", eq?.nombre || ""); if (!nombre?.trim()) return;
@@ -3300,11 +3304,6 @@ function previaRapida() {
 }
 // Buscador global: escribir busca en todo; desde los resultados se puede crear la tarea
 let vistaAntesDeBuscar = "hoy";
-// v3.53: en iPhone el cursor a veces se dibuja más arriba al abrir el teclado; se reacomoda la barra cuando termina de abrirse
-$("#rapida-texto").addEventListener("focus", (e) => {
-  const i = e.target;
-  [180, 420].forEach((ms) => setTimeout(() => { if (document.activeElement !== i) return; i.style.transform = "translateZ(0)"; requestAnimationFrame(() => { i.style.transform = ""; }); }, ms));
-});
 $("#rapida-texto").addEventListener("input", (e) => {
   E.busqueda = e.target.value;
   $("#rapida-limpiar").classList.toggle("oculto", !E.busqueda);
@@ -5195,13 +5194,16 @@ function pintarFranjaPendientes() {
   if (!m && !n && !p) { f.dataset.antes = ""; return; }
   const firma = `${m}|${chats}|${n}|${p}`; if (f.dataset.antes === firma) return; f.dataset.antes = firma;
   // v3.37: un solo aviso arriba con todo lo pendiente (mensajes, tareas sin abrir y posibles de Freedcamp)
-  f.innerHTML = `<span class="fp-ico" aria-hidden="true">🔔</span><span class="fp-txt">${[
+  f.innerHTML = `<button type="button" class="fp-linea" data-fp-abrir aria-expanded="${f.classList.contains("abierta")}"><span class="fp-ico" aria-hidden="true">🔔</span><span class="fp-txt">${[
       m && `<b>${m}</b> ${m === 1 ? "mensaje" : "mensajes"}`,
       n && `<b>${n}</b> ${n === 1 ? "tarea sin abrir" : "tareas sin abrir"}`,
-      p && `<b>${p}</b> de Freedcamp`].filter(Boolean).join(" · ")}</span>
+      p && `<b>${p}</b> de Freedcamp`].filter(Boolean).join(" · ")}</span><span class="flecha-pl" aria-hidden="true"></span></button>
     <span class="fp-botones">${m ? `<button type="button" class="btn chico" data-fp="chats">💬 Leer</button>` : ""}${n ? `<button type="button" class="btn chico" data-fp="tarea">📋 Abrir</button>` : ""}${p ? `<button type="button" class="btn chico" data-fp="posibles">📥 Revisar</button>` : ""}</span>`;
 }
+// v3.54: «Duplicar» va junto a Imprimir y Editar (ya no ocupa una fila sola)
+document.addEventListener("click", (e) => { if (e.target.closest("[data-duplicar-vt]")) $("#duplicar-tarea")?.click(); });
 $("#franja-pendientes").addEventListener("click", (e) => {
+  if (e.target.closest("[data-fp-abrir]")) { const f = $("#franja-pendientes"); f.classList.toggle("abierta"); e.target.closest("[data-fp-abrir]").setAttribute("aria-expanded", f.classList.contains("abierta")); return; }
   const b = e.target.closest("[data-fp]"); if (!b) return;
   if (b.dataset.fp === "chats") abrirBandeja(); else if (b.dataset.fp === "posibles") location.hash = "posibles"; else { const t = tareasSinAbrir()[0]; if (t) modalTarea(t); }
 });
@@ -5801,7 +5803,7 @@ function modalNuevaClave() {
 // =====================================================================
 //  ARRANQUE
 // =====================================================================
-const VERSION_APP = "3.53";
+const VERSION_APP = "3.54";
 // Versión nueva instalada: se borran los datos guardados de la anterior.
 // La sesión, el tema y los cambios sin enviar se conservan (nadie tiene que volver a entrar).
 try {
