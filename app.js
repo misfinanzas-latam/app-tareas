@@ -956,6 +956,25 @@ function filaMeta(meta) {
   return `<div class="tarea-meta">${corto.join("")}${extra.length ? `<button type="button" class="m-mas" data-mas aria-label="Ver más información"><span>${extra.length}</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>` : ""}</div>`
     + (extra.length ? `<div class="tarea-extra">${extra.join("")}</div>` : "");
 }
+// v3.39 · Ficha de solo lectura de la tarea (lo que se ve al tocarla)
+function vistaTareaHTML(t) {
+  const p = proyecto(t.proyecto_id), s = seccion(t.seccion_id), etq = etiquetasDe(t.id), h = hoy();
+  const fila = (ico, lab, val) => val ? `<div class="vt-fila"><span class="vt-ico" aria-hidden="true">${ico}</span><span class="vt-lab">${lab}</span><span class="vt-val">${val}</span></div>` : "";
+  const personas = asignadosDe(t).map(perfil).filter(Boolean)
+    .map((x) => `<span class="vt-persona">${avatarEstado(t, x)}<span>${esc(x.nombre.split(" ")[0])}${x.id === t.asignado_a ? " ★" : ""}</span></span>`).join("");
+  const vence = t.fecha_limite ? `<span class="${!hecha(t) && t.fecha_limite < h ? "rojo-t" : ""}">${formatoFecha(t.fecha_limite)}${t.hora ? " · " + horaCorta(t.hora) : ""}</span>` : "Sin fecha";
+  return `<div class="vista-tarea">
+    <div class="vt-cab"><span class="vt-tit">Información</span><button type="button" class="btn chico vt-editar" data-editar-tarea>✏️ Editar</button></div>
+    ${t.descripcion ? `<p class="vt-desc">${esc(t.descripcion)}</p>` : ""}
+    ${fila("📅", "Vence", vence)}
+    ${fila("👥", "Personas", personas || "—")}
+    ${fila("📁", "Proyecto", p ? esc(p.nombre) + (s ? ` › ${esc(s.nombre)}` : "") : "")}
+    ${fila("🚩", "Prioridad", esc((PRIORIDADES[t.prioridad] || "").split(" · ")[1] || ""))}
+    ${t.repetir && t.repetir !== "no" ? fila("🔁", "Se repite", esc(textoRepeticion(t))) : ""}
+    ${etq.length ? fila("🏷️", "Etiquetas", etq.map(chipEtq).join("")) : ""}
+    ${t.freedcamp_id ? fila(`<span class="m-fc">F</span>`, "Freedcamp", "Enlazada: los cambios se copian allá") : ""}
+  </div>`;
+}
 function filaTarea(t, opc = {}) {
   const meta = metaTarea(t, opc);
   const puedeMarcar = puedeEditar(t);
@@ -3038,8 +3057,10 @@ $("#modal-cuerpo").addEventListener("click", (e) => {
 });
 $("#modal-cuerpo").addEventListener("click", (e) => { if (e.target.closest("[data-cerrar]")) cerrarModal(); });
 $("#modal-cuerpo").addEventListener("click", (e) => {
+  if (e.target.closest("[data-editar-tarea]")) { $("#modal-cuerpo").classList.remove("modo-ver"); $("#modal-cuerpo .modal-cuerpo")?.scrollTo({ top: 0, behavior: "smooth" }); return; }
   if (!e.target.closest("[data-editar-titulo]")) return;
   const i = $("#form-tarea [name=titulo]"); if (!i) return;
+  $("#modal-cuerpo").classList.remove("modo-ver");
   i.classList.remove("oculto"); $("#modal-cuerpo .mc-titulos")?.classList.add("editando"); i.focus(); i.select();
 });
 $("#modal-cuerpo").addEventListener("click", (e) => { if (e.target.closest("[data-posponer-modal]") && modalTareaId) { const id = modalTareaId; cerrarModal(); posponer([id], 1); } });
@@ -3180,7 +3201,13 @@ function modalTarea(t = null, valores = {}) {
   const lanzadorChat = nueva ? "" : lanzadorChatHTML(t);
   const historial = nueva ? "" : seccionD("historial", "🕘 Actividad", `<div id="lecturas-tarea" class="lecturas-tarea"></div><div id="lista-hist"><div class="spinner chico"></div></div>`, { resumen: "Quién la vio y qué cambió" });
 
+  $("#modal-cuerpo").classList.remove("modo-ver");
   abrirModal(cabezaModal(nueva ? "Nueva tarea" : `<span class="mt-grande" ${editaTodo ? `data-editar-titulo title="Toca para editar el título"` : ""}>${esc(t.titulo)}${editaTodo ? ` <small class="mt-lapiz">✏️</small>` : ""}</span>`, nueva ? "" : `${t.parent_id ? "Subtarea" : "Tarea"} · ${proyecto(t.proyecto_id)?.nombre || "📥 Bandeja"}${t.freedcamp_id ? " · 🔗 Freedcamp" : ""}`) + `<div class="modal-cuerpo">${lanzadorChat}${accionesRapidas}${estado}${formulario}${!nueva ? `<div class="submenus">${subtareas}${historial}</div>` : ""}</div>`);
+  // v3.39: la tarea se abre para VER; la configuración solo con «✏️ Editar» (o tocando el título)
+  if (!nueva && editaTodo && !valores.editar && $("#form-tarea")) {
+    $("#modal-cuerpo").classList.add("modo-ver");
+    $("#form-tarea").insertAdjacentHTML("beforebegin", vistaTareaHTML(t));
+  }
   $("#foto-avance")?.addEventListener("change", async (e) => {
     const f = e.target.files[0]; if (!f) return;
     aviso("Subiendo foto…");
@@ -4766,7 +4793,7 @@ function modalNuevaClave() {
 // =====================================================================
 //  ARRANQUE
 // =====================================================================
-const VERSION_APP = "3.38";
+const VERSION_APP = "3.39";
 // Versión nueva instalada: se borran los datos guardados de la anterior.
 // La sesión, el tema y los cambios sin enviar se conservan (nadie tiene que volver a entrar).
 try {
