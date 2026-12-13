@@ -157,7 +157,7 @@ const errorTexto = (e) => (e?.message || String(e)).replace(/new row violates ro
 
 // ---------- Apariencia (tema, modo, fondo) ----------
 const TEMAS = { sol: "Sol", oceano: "Océano", coral: "Coral" };
-const MODOS = { auto: "Automático", claro: "Claro", oscuro: "Oscuro" };
+const MODOS = { auto: "Automático", claro: "Claro", intermedio: "Intermedio", oscuro: "Oscuro" };
 const FONDOS = { liso: "Liso", burbujas: "Burbujas", degradado: "Degradado" };
 const ESTILOS_CHAT = { whatsapp: "WhatsApp", iphone: "iPhone", moderno: "Moderno" };   // cómo se ve el chat (cada quien elige)
 function apariencia() {
@@ -168,10 +168,11 @@ function aplicarApariencia(cambios = {}) {
   const a = { ...apariencia(), ...cambios };
   try { localStorage.setItem("apariencia", JSON.stringify(a)); } catch { /* sin almacenamiento */ }
   const r = document.documentElement;
-  r.dataset.tema = a.tema; r.dataset.modo = a.modo; r.dataset.fondo = a.fondo;
+  // v3.61: «Intermedio» usa todo lo del modo oscuro con un gris pizarra más suave (data-tono)
+  r.dataset.tema = a.tema; r.dataset.modo = a.modo === "intermedio" ? "oscuro" : a.modo; r.dataset.tono = a.modo === "intermedio" ? "intermedio" : ""; r.dataset.fondo = a.fondo;
   document.querySelectorAll("dialog.chat").forEach((d) => (d.dataset.estilo = a.chat));
   const oscuro = a.modo === "oscuro" || (a.modo === "auto" && matchMedia("(prefers-color-scheme: dark)").matches);
-  $('meta[name="theme-color"]')?.setAttribute("content", oscuro ? "#121211" : "#f4f4f0");
+  $('meta[name="theme-color"]')?.setAttribute("content", a.modo === "intermedio" ? "#2a2e35" : oscuro ? "#0d0e10" : "#f4f4f0");
 }
 aplicarApariencia();
 
@@ -5759,7 +5760,7 @@ function modalMiPerfil() {
       </form>`, { abierta: !E.yo.foto_url, resumen: E.yo.foto_url ? `Foto, nombre, meta (${E.yo.meta_diaria || 5}/día)` : `<span class="falta-foto">📷 Falta tu foto</span>` })}
       ${seccionD("apariencia", "🎨 Apariencia", `<div class="seccion-modal"><h4>Tema</h4><div class="temas">${Object.entries(TEMAS).map(([k, v]) => `<button type="button" class="tema-op ${a.tema === k ? "activo" : ""}" data-tema="${k}"><i style="background:${muestra[k]}"></i>${v}</button>`).join("")}</div></div>
       <div class="fila apilar">
-        <div><label style="margin-bottom:.35rem">Modo (claro u oscuro)</label><div class="segmentado" style="margin:0">${Object.entries(MODOS).map(([k, v]) => `<button type="button" data-modo="${k}" class="${a.modo === k ? "activo" : ""}">${v}</button>`).join("")}</div></div>
+        <div><label style="margin-bottom:.35rem">Modo: claro, intermedio u oscuro</label><div class="segmentado" style="margin:0">${Object.entries(MODOS).map(([k, v]) => `<button type="button" data-modo="${k}" class="${a.modo === k ? "activo" : ""}">${v}</button>`).join("")}</div></div>
         <div><label style="margin-bottom:.35rem">Fondo de pantalla</label><div class="segmentado" style="margin:0">${Object.entries(FONDOS).map(([k, v]) => `<button type="button" data-fondo="${k}" class="${a.fondo === k ? "activo" : ""}">${v}</button>`).join("")}</div></div>
       </div>
       <div style="margin-top:.8rem"><label style="margin-bottom:.35rem">💬 Estilo del chat</label><div class="segmentado" style="margin:0">${Object.entries(ESTILOS_CHAT).map(([k, v]) => `<button type="button" data-chat-estilo="${k}" class="${a.chat === k ? "activo" : ""}">${v}</button>`).join("")}</div></div>
@@ -5818,7 +5819,7 @@ function modalNuevaClave() {
 // =====================================================================
 //  ARRANQUE
 // =====================================================================
-const VERSION_APP = "3.60";
+const VERSION_APP = "3.61";
 // Versión nueva instalada: se borran los datos guardados de la anterior.
 // La sesión, el tema y los cambios sin enviar se conservan (nadie tiene que volver a entrar).
 try {
