@@ -2320,3 +2320,17 @@ details.plegable > summary small { color: var(--texto-2); font-weight: 500; font
 @media (max-width: 860px) { body.ancho .barra { padding-left: .9rem; padding-right: .9rem; } }
 /* v3.59 · Cada dato de la persona queda entero en su línea («visto hace 2 h» no se parte) */
 .pe-l2 > a, .pe-l2 > span, .pe-l2 .pe-visto { white-space: nowrap; }
+
+/* ===== v3.60 · Aviso de pendientes: lista de tareas sin abrir, cada una abre su tarea ===== */
+.franja-pendientes .fp-botones { flex-direction: column; gap: .55rem !important; }
+.fp-lista { display: flex; flex-direction: column; gap: .3rem; }
+.fp-sub { font-size: .72rem; text-transform: uppercase; letter-spacing: .05em; opacity: .7; font-weight: 700; }
+.fp-item { display: grid; grid-template-columns: 1fr auto; align-items: center; column-gap: .5rem; width: 100%; padding: .55rem .7rem; border: 1px solid rgb(234 88 12 / .25); border-radius: 12px; background: rgb(255 255 255 / .55); color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.fp-item:active { transform: scale(.98); }
+.fp-item-tit { font-weight: 650; font-size: .95rem; text-transform: uppercase; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fp-item small { grid-column: 1; font-size: .8rem; opacity: .75; }
+.fp-ir { grid-column: 2; grid-row: 1 / span 2; font-size: 1.3rem; opacity: .6; }
+.fp-mas { font-size: .82rem; opacity: .75; }
+.fp-acciones { display: flex; flex-wrap: wrap; gap: .45rem; }
+:root[data-modo="oscuro"] .fp-item { background: rgb(255 255 255 / .05); border-color: rgb(251 146 60 / .25); }
+@media (prefers-color-scheme: dark) { :root[data-modo="auto"] .fp-item { background: rgb(255 255 255 / .05); border-color: rgb(251 146 60 / .25); } }
