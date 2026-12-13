@@ -2812,7 +2812,7 @@ async function vistaEquipo() {
   const lineaEstado = (p) => {
     const x = est[p.id], vivo = E.enLinea.has(p.id);
     // v3.57: aquí también va la conexión que antes estaba en «Seguimiento»
-    const partes = [vivo ? `<span class="ok-t">🟢 En línea</span>` : x?.visto && `<span class="suave">⚪ ${haceCuanto(x.visto)}</span>`, x && !x.avisos && p.rol !== "invitado" && `<span class="rojo-t">🔕 Sin avisos</span>`].filter(Boolean);
+    const partes = [vivo ? `<span class="ok-t">🟢 En línea</span>` : x?.visto && `<span class="suave pe-visto">visto ${haceCuanto(x.visto)}</span>`, x && !x.avisos && p.rol !== "invitado" && `<span class="rojo-t">🔕 Sin avisos</span>`].filter(Boolean);
     return partes.length ? `<small class="estado-app">${partes.join(" · ")}</small>` : "";
   };
   const pintarResumen = () => {
@@ -5811,7 +5811,7 @@ function modalNuevaClave() {
 // =====================================================================
 //  ARRANQUE
 // =====================================================================
-const VERSION_APP = "3.58";
+const VERSION_APP = "3.59";
 // Versión nueva instalada: se borran los datos guardados de la anterior.
 // La sesión, el tema y los cambios sin enviar se conservan (nadie tiene que volver a entrar).
 try {
