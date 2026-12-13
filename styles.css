@@ -1779,3 +1779,32 @@ dialog.chat[data-estilo="whatsapp"] { --ch-tick: #8696a0; --ch-tick-leido: #53bd
   .barra h2 { display: flex; flex-direction: column; line-height: 1.15; white-space: nowrap; overflow: hidden; }
   .barra h2 .subt { display: block !important; font-size: .74rem; margin-top: 2px; }
 }
+
+/* ===== v3.37 · Simplificación (auditoría) ===== */
+/* Un solo aviso delgado arriba */
+#franja-pendientes { padding: .45rem .6rem; gap: .5rem; align-items: center; font-size: .86rem; }
+#franja-pendientes .fp-botones { display: flex; gap: .3rem; flex-wrap: wrap; }
+#franja-pendientes .btn.chico { padding: .2rem .55rem; font-size: .78rem; }
+/* Menú: en el teléfono no se repite lo que ya está en la barra de abajo */
+@media (max-width: 860px) { #nav-principal a.en-barra { display: none; } }
+.mi-cuenta { margin-top: .5rem; }
+.mi-cuenta summary { cursor: pointer; padding: .45rem .4rem; font-weight: 600; color: var(--texto-2); list-style: none; }
+.mi-cuenta summary::-webkit-details-marker { display: none; }
+.mi-cuenta summary::after { content: " ›"; }
+.mi-cuenta[open] summary::after { content: " ⌄"; }
+.mi-cuenta > .btn, .mi-cuenta > a.btn { display: block; width: 100%; text-align: left; margin: .25rem 0; }
+/* Los botones flotantes ya no tapan la última tarea */
+@media (max-width: 860px) { #contenido { padding-bottom: 170px; } }
+/* Título de la tarea: se ve una vez arriba y se edita tocándolo */
+.mt-grande[data-editar-titulo] { cursor: text; }
+.mt-lapiz { font-size: .7rem; opacity: .55; vertical-align: 3px; }
+.mc-titulos.editando .mt-grande { display: none; }
+/* Pestañas de Equipo */
+.tabs-equipo { display: flex; margin: 0 0 .9rem; }
+.tabs-equipo a { flex: 1; text-align: center; text-decoration: none; }
+/* Actividad: filtros */
+.act-filtros { display: flex; gap: .5rem; flex-wrap: wrap; align-items: center; margin-bottom: .7rem; }
+.act-filtros select { flex: 1; min-width: 140px; }
+.tabs-equipo a { padding: .45rem .5rem; border-radius: 10px; color: var(--texto-2); font-weight: 600; font-size: .88rem; }
+.tabs-equipo a.activo { background: var(--superficie); color: var(--texto); box-shadow: 0 1px 3px rgb(0 0 0 / .12); }
+.franja-pendientes .fp-txt { flex: 1 1 10rem; }
