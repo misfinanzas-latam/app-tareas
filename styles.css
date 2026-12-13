@@ -2344,3 +2344,11 @@ details.plegable > summary small { color: var(--texto-2); font-weight: 500; font
 :root[data-tono="intermedio"] .fondo-deco { opacity: .45; }
 :root[data-tono="intermedio"] .barra-inferior { background: linear-gradient(180deg, rgb(70 76 86 / .55), rgb(50 55 63 / .45)); }
 :root[data-tono="intermedio"] .buscador-global:not(.despierta) { background-color: rgb(53 58 67 / .6); }
+/* v3.62 · Intermedio un poco más claro */
+:root[data-tono="intermedio"] {
+  --fondo: #3a3f48; --superficie: #464c56; --superficie-2: #515863; --borde: #5e6672;
+  --texto: #f4f5f7; --texto-2: #d2d6dd; --gris: #a9b0bb;
+}
+:root[data-tono="intermedio"] .barra-inferior { background: linear-gradient(180deg, rgb(88 95 106 / .55), rgb(66 72 82 / .45)); }
+:root[data-tono="intermedio"] .buscador-global:not(.despierta) { background-color: rgb(70 76 86 / .6); }
+.nd-cab #nota-visita { margin-right: .1rem; }
