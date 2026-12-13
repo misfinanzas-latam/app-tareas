@@ -414,6 +414,7 @@ async function cargarTodo() {
   if (fe?.data && !fe.error) E.feriados = fe.data;
   if (co?.data && !co.error) E.conteos = co.data;
   indexarFeriados(); indexarConteos();
+  cargarOrden();   // v3.69: orden personal (no detiene la carga)
   // Cambios hechos sin conexión que aún no se envían: se ven aplicados
   leerCola().forEach((op) => { if (op.tabla !== "tareas") return;
     if (op.tipo === "update") op.ids.forEach((id) => { const t = E.tareas.find((x) => x.id === id); if (t) Object.assign(t, op.datos); });
@@ -1116,7 +1117,7 @@ function filaTarea(t, opc = {}) {
   return `<div class="tarea fila-std ${hecha(t) ? "completa" : ""} ${opc.sub ? "sub" : ""} ${claseEstado(t)} ${t.freedcamp_id ? "es-fc" : ""}" data-id="${t.id}">
     <button class="check p${t.prioridad} ${hecha(t) ? "hecho" : t.estado === "en_progreso" ? "en-prog" : ""}" ${puedeMarcar ? `data-check="${t.id}"` : "disabled"} title="${hecha(t) ? "Reabrir" : t.estado === "en_progreso" ? "En progreso · toca para completarla" : "1 toque: en progreso · 2 toques: completada"}">✓</button>
     <div class="tarea-cuerpo"><div class="tarea-titulo">${esc(t.titulo)}</div>${filaMeta(meta)}</div>
-    ${avatares2(t)}${botonChat(t)}
+    ${avatares2(t)}${botonChat(t)}<span class="asa" data-asa aria-label="Arrastrar para ordenar"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 6h.01M8 12h.01M8 18h.01M16 6h.01M16 12h.01M16 18h.01"/></svg></span>
     ${puedeMarcar ? `<div class="acciones-desliza">${puedePosponer(t) ? `<button data-desliza="manana" aria-label="Pasar a mañana"><span>→</span>Mañana</button>` : ""}${puedeBorrarT(t) ? `<button data-desliza="eliminar" class="rojo" aria-label="Eliminar"><span>🗑</span>Eliminar</button>` : ""}</div>` : ""}
   </div>`;
 }
@@ -1195,7 +1196,7 @@ async function eliminarConDeshacer(id) {
 // Lista con subtareas anidadas debajo de su tarea
 const conSubtareas = (lista, opc = {}) => raiz(lista).map((t) =>
   filaTarea(t, opc) + subtareasDe(t.id).filter((s) => !hecha(s)).map((s) => filaTarea(s, { ...opc, sub: true, padre: false })).join("")).join("");
-const grupo = (tit, lista, opc = {}, clase = "", extra = "") => lista.length || extra
+const grupo = (tit, lista, opc = {}, clase = "", extra = "") => (lista = aplicarOrden(lista)).length || extra
   ? `<section class="grupo"><h3 class="${clase}">${tit} <span class="cant">${lista.length}</span>${extra}</h3>${opc.anidar ? conSubtareas(lista, opc) : lista.map((t) => filaTarea(t, opc)).join("")}</section>` : "";
 
 // ---------- Panel (tipo widget) con productividad ----------
@@ -1401,8 +1402,8 @@ const esRecien = (t) => !!E.lecturas && !!E.yo && asignadaA(t, E.yo.id) && t.cre
   && Date.now() - Date.parse(t.creado) < 7 * 864e5 && !E.lecturas.has(`${t.id}:${E.yo.id}`);
 const puedeVerProyecto = (pid) => esAdmin() || E.miembros.some((m) => m.proyecto_id === pid && m.usuario_id === E.yo.id) || proyecto(pid)?.responsable_id === E.yo.id || E.tareas.some((t) => t.proyecto_id === pid);
 // Pasa tareas a hoy (0) o mañana (1) — también sin conexión
-async function posponer(ids, dias) {
-  const f = sumarDias(hoy(), dias);
+async function posponer(ids, dias, fechaFija) {
+  const f = fechaFija || sumarDias(hoy(), dias);
   ids = ids.filter((id) => puedePosponer(tarea(id) || {}));
   if (!ids.length) return;
   const antes = ids.map((id) => [id, tarea(id).fecha_limite]);
@@ -1411,7 +1412,7 @@ async function posponer(ids, dias) {
     const r = await escribir({ tabla: "tareas", tipo: "update", ids, datos: { fecha_limite: f } });
     // v3.68: con «Deshacer» (devuelve cada tarea a su fecha anterior)
     const a = $("#aviso");
-    a.innerHTML = `📅 ${ids.length === 1 ? "Tarea pasada" : ids.length + " tareas pasadas"} a ${dias ? "mañana" : "hoy"}${r.enCola ? " · sin señal" : ""} <button class="deshacer">Deshacer</button>`;
+    a.innerHTML = `📅 ${ids.length === 1 ? "Tarea pasada" : ids.length + " tareas pasadas"} a ${fechaFija ? "el " + formatoFecha(f).toLowerCase() : dias ? "mañana" : "hoy"}${r.enCola ? " · sin señal" : ""} <button class="deshacer">Deshacer</button>`;
     a.className = "aviso visible con-accion";
     a.querySelector(".deshacer").onclick = () => { a.className = "aviso"; deshacerPosponer(antes); };
     clearTimeout(aviso.t); aviso.t = setTimeout(() => (a.className = "aviso"), 6000);
@@ -3455,6 +3456,7 @@ function cerrarBandejas(excepto) {
   const c = $("#contenido");
   let fila = null, x0 = 0, y0 = 0, dx = 0, activo = false;
   c.addEventListener("touchstart", (e) => {
+    if (document.body.classList.contains("modo-sel")) return;
     const f = e.target.closest(".tarea"); if (!f || e.target.closest("button,a,input,select,textarea") || f.closest(".lista-act")) return;
     fila = f; x0 = e.touches[0].clientX; y0 = e.touches[0].clientY; dx = 0; activo = false;
   }, { passive: true });
@@ -5874,7 +5876,7 @@ function modalNuevaClave() {
 // =====================================================================
 //  ARRANQUE
 // =====================================================================
-const VERSION_APP = "3.68";
+const VERSION_APP = "3.69";
 // Versión nueva instalada: se borran los datos guardados de la anterior.
 // La sesión, el tema y los cambios sin enviar se conservan (nadie tiene que volver a entrar).
 try {
@@ -5938,7 +5940,7 @@ jalar.id = "jalar"; jalar.setAttribute("aria-hidden", "true"); jalar.innerHTML =
 document.body.append(jalar);
 const JALAR_UMBRAL = 70;
 let jy = null, jx = 0, jd = 0, jalando = false, actualizandoJalar = false;
-const puedeJalar = (e) => !actualizandoJalar && scrollY <= 0 && E.yo && !document.querySelector("dialog[open]") && !$("#lateral").classList.contains("abierto") && !e.target.closest(".notas-flotantes, input, textarea, [contenteditable]");
+const puedeJalar = (e) => !actualizandoJalar && !document.body.classList.contains("modo-sel") && scrollY <= 0 && E.yo && !document.querySelector("dialog[open]") && !$("#lateral").classList.contains("abierto") && !e.target.closest(".notas-flotantes, input, textarea, [contenteditable]");
 document.addEventListener("touchstart", (e) => { jy = e.touches.length === 1 && puedeJalar(e) ? e.touches[0].clientY : null; jx = e.touches[0]?.clientX || 0; jd = 0; jalando = false; }, { passive: true });
 document.addEventListener("touchmove", (e) => {
   if (jy === null) return;
@@ -5960,4 +5962,137 @@ document.addEventListener("touchend", async () => {
   catch { aviso("No se pudo actualizar. Revisa tu conexión.", true); }
   finally { jalar.classList.remove("girando", "listo"); jalar.style.transform = ""; jalar.style.opacity = ""; actualizandoJalar = false; }
 });
+// =====================================================================
+//  v3.69 · Sostener 1 segundo: seleccionar varias, moverlas de fecha y ordenarlas a tu gusto
+// =====================================================================
+const claveOrden = () => "orden-tareas:" + (E.yo?.id || "");
+E.orden = new Map();
+function aplicarOrden(lista) {
+  if (!E.orden?.size || lista.length < 2) return lista;
+  const idx = []; lista.forEach((t, i) => { if (E.orden.has(t.id)) idx.push(i); });
+  if (idx.length < 2) return lista;
+  const ord = idx.map((i) => lista[i]).sort((a, b) => E.orden.get(a.id) - E.orden.get(b.id));
+  const out = [...lista]; idx.forEach((i, k) => (out[i] = ord[k])); return out;
+}
+async function cargarOrden() {
+  try { const c = JSON.parse(localStorage.getItem(claveOrden()) || "null"); if (c && !E.orden.size) E.orden = new Map(c); } catch {}
+  const { data, error } = await sb.from("orden_tareas").select("tarea_id,pos").limit(20000);
+  if (error || !data) return;
+  const antes = JSON.stringify([...E.orden]);
+  E.orden = new Map(data.map((x) => [x.tarea_id, x.pos]));
+  try { localStorage.setItem(claveOrden(), JSON.stringify([...E.orden])); } catch {}
+  if (antes !== JSON.stringify([...E.orden]) && !document.body.classList.contains("modo-sel")) render();
+}
+async function guardarOrden(ids) {
+  const filas = ids.map((id, i) => ({ tarea_id: id, pos: i * 10 }));
+  filas.forEach((x) => E.orden.set(x.tarea_id, x.pos));
+  try { localStorage.setItem(claveOrden(), JSON.stringify([...E.orden])); } catch {}
+  const { error } = await sb.from("orden_tareas").upsert(filas, { onConflict: "usuario_id,tarea_id" });
+  if (error) aviso(esErrorRed(error) ? "📴 Sin señal: el orden quedó solo en este teléfono por ahora" : "No se pudo guardar el orden: " + errorTexto(error), true);
+}
+// ---- Modo selección ----
+const SEL = new Set();
+document.body.insertAdjacentHTML("beforeend", `<div id="barra-sel" class="barra-sel" role="toolbar" aria-label="Tareas seleccionadas">
+  <div class="bs-fila"><button type="button" class="bs-x" data-sel-salir aria-label="Salir">✕</button><span class="bs-n" id="bs-n">1 seleccionada</span><button type="button" class="bs-todas" data-sel-todas>Todas</button></div>
+  <div class="bs-fila bs-acc"><button type="button" class="bs-btn" data-sel-mover="0">📅 Hoy</button><button type="button" class="bs-btn" data-sel-mover="1">➡️ Mañana</button><label class="bs-btn bs-fecha">🗓 Otra fecha<input type="date" id="bs-fecha" /></label></div>
+  <small class="bs-ayuda">Toca para elegir más · arrastra <b>⋮⋮</b> para ordenarlas a tu gusto</small></div>`);
+const filasVisibles = () => $$("#contenido .tarea.fila-std");
+function pintarSel() {
+  filasVisibles().forEach((f) => f.classList.toggle("sel", SEL.has(f.dataset.id)));
+  const n = SEL.size; $("#bs-n").textContent = `${n} ${n === 1 ? "seleccionada" : "seleccionadas"}`;
+  $("[data-sel-todas]").textContent = n && n === filasVisibles().length ? "Ninguna" : "Todas";
+  $$("#barra-sel [data-sel-mover], #barra-sel .bs-fecha").forEach((b) => b.classList.toggle("apagado", !n));
+}
+function entrarSel(id) {
+  if (esInvitado()) return;
+  cerrarBandejas(); $$(".tarea.info-abierta").forEach((x) => x.classList.remove("info-abierta"));
+  SEL.clear(); if (id) SEL.add(id);
+  document.body.classList.add("modo-sel"); navigator.vibrate?.(25); pintarSel();
+}
+function salirSel() { SEL.clear(); document.body.classList.remove("modo-sel"); filasVisibles().forEach((f) => f.classList.remove("sel")); }
+addEventListener("hashchange", () => { if (document.body.classList.contains("modo-sel")) salirSel(); });
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && document.body.classList.contains("modo-sel") && !modal.open) salirSel(); });
+// Después de cada repintado, se conservan las marcas
+new MutationObserver(() => { if (document.body.classList.contains("modo-sel")) pintarSel(); }).observe($("#contenido"), { childList: true });
+// Sostener 1 segundo sobre una tarea
+(() => {
+  let t = null, x0 = 0, y0 = 0, fila = null;
+  const cancelar = () => { clearTimeout(t); t = null; fila?.classList.remove("sosteniendo"); fila = null; };
+  $("#contenido").addEventListener("pointerdown", (e) => {
+    if (document.body.classList.contains("modo-sel") || e.button > 0) return;
+    const f = e.target.closest(".tarea.fila-std"); if (!f || e.target.closest("[data-asa], .acciones-desliza")) return;
+    fila = f; x0 = e.clientX; y0 = e.clientY;
+    setTimeout(() => fila === f && f.classList.add("sosteniendo"), 250);
+    t = setTimeout(() => { const id = f.dataset.id; cancelar(); suprimirClic = true; setTimeout(() => (suprimirClic = false), 500); entrarSel(id); }, 1000);
+  });
+  $("#contenido").addEventListener("pointermove", (e) => { if (t && Math.hypot(e.clientX - x0, e.clientY - y0) > 8) cancelar(); });
+  ["pointerup", "pointercancel", "pointerleave"].forEach((ev) => $("#contenido").addEventListener(ev, () => t && cancelar()));
+  addEventListener("scroll", () => t && cancelar(), { passive: true });
+  $("#contenido").addEventListener("contextmenu", (e) => { if (e.target.closest(".tarea")) e.preventDefault(); });
+})();
+// En modo selección, tocar una tarea la marca o desmarca (no la abre)
+$("#contenido").addEventListener("click", (e) => {
+  if (!document.body.classList.contains("modo-sel")) return;
+  const f = e.target.closest(".tarea.fila-std"); if (!f && !e.target.closest(".grupo")) return;
+  e.preventDefault(); e.stopImmediatePropagation();
+  if (!f || e.target.closest("[data-asa]") || suprimirClic) return;   // el toque que suelta la pulsación larga no desmarca
+  SEL.has(f.dataset.id) ? SEL.delete(f.dataset.id) : SEL.add(f.dataset.id); navigator.vibrate?.(8); pintarSel();
+}, true);
+$("#barra-sel").addEventListener("click", (e) => {
+  const b = e.target.closest("button"); if (!b) return;
+  if (b.matches("[data-sel-salir]")) return salirSel();
+  if (b.matches("[data-sel-todas]")) { const todas = filasVisibles().map((f) => f.dataset.id); if (SEL.size === todas.length) SEL.clear(); else todas.forEach((id) => SEL.add(id)); return pintarSel(); }
+  if (b.matches("[data-sel-mover]") && SEL.size) { const ids = [...SEL], no = ids.filter((id) => !puedePosponer(tarea(id) || {})).length; salirSel(); posponer(ids, +b.dataset.selMover);
+    if (no) setTimeout(() => aviso(`${no} no se ${no === 1 ? "movió" : "movieron"}: no tienes permiso para cambiar su fecha`, true), 6200); }
+});
+$("#bs-fecha").addEventListener("click", (e) => { if (!SEL.size) e.preventDefault(); else try { e.target.showPicker?.(); } catch {} });
+$("#bs-fecha").addEventListener("change", (e) => { const v = e.target.value; e.target.value = ""; if (!v || !SEL.size) return; const ids = [...SEL]; salirSel(); posponer(ids, 0, v); });
+// Arrastrar ⋮⋮ para ordenar dentro de su grupo (el orden es solo tuyo) · movimiento fluido estilo iPhone
+(() => {
+  let fila = null, grupoEl = null, yIni = 0, topIni = 0, ultimoY = 0, rafScroll = 0, alto = 0;
+  const filas = () => [...grupoEl.children].filter((x) => x.matches(".tarea.fila-std"));
+  // FLIP: las demás tareas se deslizan a su nuevo lugar en vez de saltar
+  const animarHermanos = (antes) => filas().forEach((h) => { if (h === fila) return;
+    const d = antes.get(h) - h.getBoundingClientRect().top; if (!d) return;
+    h.style.transition = "none"; h.style.transform = `translateY(${d}px)`;
+    requestAnimationFrame(() => { h.style.transition = "transform .28s cubic-bezier(.2,.9,.25,1)"; h.style.transform = ""; }); });
+  const colocar = () => { fila.style.transform = `translateY(${topIni + (ultimoY - yIni) - fila.offsetTop}px) scale(1.035)`; };
+  const mover = (y) => {
+    ultimoY = y;
+    const centro = topIni + (y - yIni) + alto / 2;
+    const otros = filas().filter((h) => h !== fila);
+    const destino = otros.find((h) => h.offsetTop + h.offsetHeight / 2 > centro);
+    const yaEsta = destino ? fila.nextElementSibling === destino : otros.length && otros[otros.length - 1].nextElementSibling === fila;
+    if (!yaEsta && otros.length) {
+      const antes = new Map(otros.map((h) => [h, h.getBoundingClientRect().top]));
+      destino ? grupoEl.insertBefore(fila, destino) : otros[otros.length - 1].after(fila);
+      animarHermanos(antes); navigator.vibrate?.(4);
+    }
+    colocar();
+  };
+  const autoScroll = () => { if (!fila) return; const v = ultimoY < 120 ? -Math.ceil((120 - ultimoY) / 10) : ultimoY > innerHeight - 160 ? Math.ceil((ultimoY - innerHeight + 160) / 10) : 0;
+    if (v) { const antes = scrollY; scrollBy(0, v); yIni -= scrollY - antes; mover(ultimoY); } rafScroll = requestAnimationFrame(autoScroll); };
+  $("#contenido").addEventListener("pointerdown", (e) => {
+    const a = e.target.closest("[data-asa]"); if (!a || !document.body.classList.contains("modo-sel")) return;
+    e.preventDefault(); fila = a.closest(".tarea"); grupoEl = fila.parentElement;
+    yIni = ultimoY = e.clientY; topIni = fila.offsetTop; alto = fila.offsetHeight;
+    fila.style.transition = "transform .16s ease, box-shadow .16s ease"; fila.classList.add("arrastrando"); colocar();
+    setTimeout(() => fila && (fila.style.transition = "box-shadow .16s ease"), 160);
+    a.setPointerCapture?.(e.pointerId); rafScroll = requestAnimationFrame(autoScroll); navigator.vibrate?.(12);
+  });
+  document.addEventListener("pointermove", (e) => { if (fila) { e.preventDefault(); mover(e.clientY); } }, { passive: false });
+  const soltar = () => {
+    if (!fila) return; cancelAnimationFrame(rafScroll);
+    const f = fila, g = grupoEl; fila = null;
+    f.style.transition = "transform .34s cubic-bezier(.3,1.35,.5,1), box-shadow .3s ease"; f.style.transform = "";
+    f.classList.remove("arrastrando"); f.classList.add("soltando");
+    setTimeout(() => { f.style.transition = ""; f.classList.remove("soltando"); }, 360);
+    const ids = [...g.children].filter((x) => x.matches(".tarea.fila-std")).map((x) => x.dataset.id);
+    const previo = aplicarOrden(ids.map(tarea).filter(Boolean)).map((t) => t.id);
+    if (ids.join() !== previo.join() || ids.some((id) => !E.orden.has(id))) guardarOrden(ids);
+  };
+  ["pointerup", "pointercancel"].forEach((ev) => document.addEventListener(ev, soltar));
+  // En el iPhone, mientras se arrastra no debe moverse la pantalla
+  document.addEventListener("touchmove", (e) => { if (fila) e.preventDefault(); }, { passive: false });
+})();
 iniciar();
