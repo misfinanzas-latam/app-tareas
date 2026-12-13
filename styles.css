@@ -1881,3 +1881,41 @@ body { -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; 
 .vt-persona .avatar { width: 24px; height: 24px; font-size: .58rem; }
 /* Títulos de las tareas siempre en MAYÚSCULAS (solo en pantalla; lo guardado no cambia) */
 .tarea-titulo, .tarjeta-t .tarea-titulo, .mt-grande, #form-tarea .titulo-grande, .chat-cab .chat-tit strong { text-transform: uppercase; letter-spacing: .01em; }
+
+/* ===== v3.40 · Chat en pastilla 3D, fotos separadas y estado al tocarlas ===== */
+/* Botón de chats de arriba: azul, resaltado */
+.fab-chats.en-barra, .fab-chats.en-barra.con { width: 46px; height: 42px; border-radius: 14px; color: #fff;
+  background: linear-gradient(180deg, #5b9bff 0%, #2563eb 60%, #1d4ed8 100%); border: 1px solid #1d4ed8;
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / .4), 0 3px 0 #1e3a8a, 0 8px 18px rgb(37 99 235 / .35); }
+.fab-chats.en-barra:active { transform: translateY(2px); box-shadow: inset 0 1px 0 rgb(255 255 255 / .35), 0 1px 0 #1e3a8a, 0 4px 10px rgb(37 99 235 / .3); }
+.fab-chats.en-barra .ico-chat { width: 22px; height: 22px; stroke-width: 2.1; }
+.fab-chats.en-barra .n:not(:empty) { top: -7px; right: -7px; min-width: 21px; height: 21px; font-size: .7rem; line-height: 17px; box-shadow: 0 2px 6px rgb(220 38 38 / .45); }
+/* Chat de cada tarea: pastilla 3D grande para el dedo */
+.tarea .btn-chat, .tarea .btn-chat:not(.con) { height: 40px; min-width: 54px; padding: 0 .75rem; gap: .3rem; border-radius: 999px; font-size: .85rem; font-weight: 800; color: #475569;
+  background: linear-gradient(180deg, var(--superficie) 0%, color-mix(in srgb, var(--superficie-2) 85%, #dbe2ec) 100%);
+  border: 1px solid color-mix(in srgb, var(--borde) 70%, #c8d0dc);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / .8), 0 2px 0 color-mix(in srgb, var(--borde) 60%, #b9c2cf), 0 4px 10px rgb(15 23 42 / .08); opacity: 1; }
+.tarea .btn-chat.con { color: #fff; border-color: #1d4ed8;
+  background: linear-gradient(180deg, #5b9bff 0%, #2563eb 65%, #1d4ed8 100%);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / .35), 0 2px 0 #1e3a8a, 0 6px 14px rgb(37 99 235 / .3); }
+.tarea .btn-chat:active { transform: translateY(2px); box-shadow: 0 0 0 transparent, 0 2px 6px rgb(15 23 42 / .12); }
+.tarea .btn-chat .ico-chat { width: 19px; height: 19px; stroke-width: 2; }
+.tarea .btn-chat .n { color: inherit; }
+/* Fotos separadas (sin encimarse) y tocables */
+.tarea > .avatares { gap: 5px; cursor: pointer; padding: 6px 4px; border-radius: 12px; }
+.tarea > .avatares:active { background: var(--superficie-2); }
+.tarea > .avatares .av-est + .av-est, .tarea > .avatares .av-est + .avatar, .tarea > .avatares .avatar + .av-est, .tarea > .avatares .avatar + .avatar { margin-left: 0; }
+/* Ventanita de estado */
+.pop-estado { position: fixed; z-index: 80; width: min(300px, calc(100vw - 20px)); padding: .7rem .8rem .6rem; border-radius: 16px; background: var(--superficie); color: var(--texto);
+  border: 1px solid var(--borde); box-shadow: 0 12px 34px rgb(15 23 42 / .22); animation: pe-entra .14s ease-out; }
+@keyframes pe-entra { from { opacity: 0; transform: translateY(-4px) scale(.98); } to { opacity: 1; transform: none; } }
+.pe-tit { font-size: .72rem; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--texto-2); margin-bottom: .35rem; }
+.pe-fila { display: flex; align-items: center; gap: .6rem; padding: .45rem 0; border-top: 1px solid color-mix(in srgb, var(--borde) 60%, transparent); }
+.pe-fila:first-of-type { border-top: none; }
+.pe-fila .avatar { width: 30px; height: 30px; font-size: .68rem; }
+.pe-txt { display: flex; flex-direction: column; min-width: 0; }
+.pe-txt strong { font-size: .9rem; }
+.pe-txt small { font-size: .76rem; color: var(--texto-2); }
+.pe-visto .pe-txt small { color: #15803d; } .pe-trabajando .pe-txt small { color: #1d4ed8; } .pe-cambio .pe-txt small { color: #b45309; }
+.pe-leyenda { display: flex; flex-wrap: wrap; gap: .3rem .6rem; margin-top: .45rem; padding-top: .45rem; border-top: 1px dashed var(--borde); font-size: .68rem; color: var(--texto-2); }
+.pe-l.pe-visto { color: #15803d; } .pe-l.pe-trabajando { color: #1d4ed8; } .pe-l.pe-cambio { color: #b45309; }
