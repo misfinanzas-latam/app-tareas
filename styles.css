@@ -2480,3 +2480,25 @@ body.modo-sel .barra-inferior, body.modo-sel .fab { opacity: 0; pointer-events: 
 .bs-fecha input { position: absolute; inset: 0; opacity: 0; width: 100%; height: 100%; cursor: pointer; }
 .bs-ayuda { display: block; text-align: center; margin-top: .4rem; color: var(--texto-2); font-size: .74rem; }
 body.modo-sel main { padding-bottom: 12rem; }
+/* v3.70 · Sostener y arrastrar como los íconos del iPhone (proyectos y notas) */
+.tarjeta-proy, .postit { -webkit-touch-callout: none; }
+.tarjeta-proy { -webkit-user-select: none; user-select: none; }
+.sosteniendo-o { scale: .965; transition: scale .75s cubic-bezier(.3,.7,.4,1) !important; }
+.ordenando { position: relative; }
+.ordenando > .tarjeta-proy, .ordenando > .postit { touch-action: none; cursor: grab; -webkit-user-select: none; user-select: none; animation: temblor .32s ease-in-out infinite alternate; }
+.ordenando > :nth-child(2n) { animation-delay: -.16s; animation-duration: .29s; }
+.ordenando > :nth-child(3n) { animation-delay: -.08s; animation-duration: .35s; }
+.ordenando > .tarjeta-proy *, .ordenando > .postit * { pointer-events: none; }
+@keyframes temblor { from { rotate: -.9deg; } to { rotate: .9deg; } }
+.ordenando > .arrastrando-o { animation: none; z-index: 50; scale: 1.06; cursor: grabbing; box-shadow: 0 24px 48px -14px rgb(0 0 0 / .5) !important; transition: scale .18s ease, box-shadow .18s ease; }
+.soltando-o { z-index: 49; position: relative; }
+.btn-listo-orden { position: fixed; left: 50%; bottom: calc(18px + env(safe-area-inset-bottom)); z-index: 90; translate: -50% 160%; opacity: 0; padding: .7rem 1.6rem; border: 0; border-radius: 999px;
+  background: linear-gradient(135deg, #3b82f6, #2563eb); color: #fff; font-weight: 800; font-size: 1rem; box-shadow: 0 12px 28px -8px rgb(37 99 235 / .6); cursor: pointer;
+  transition: translate .38s cubic-bezier(.2,1.2,.35,1), opacity .25s; }
+.btn-listo-orden.visible { translate: -50% 0; opacity: 1; }
+.btn-listo-orden:active { scale: .95; }
+body.modo-orden .barra-inferior, body.modo-orden .fab { opacity: 0; pointer-events: none; transition: opacity .2s; }
+dialog .btn-listo-orden { position: absolute; }
+/* Proyectos: al ordenar tareas con subtareas, estas se esconden un momento */
+.sin-subs > .tarea.sub { display: none !important; }
+.tarea.sub > .asa { visibility: hidden; }
