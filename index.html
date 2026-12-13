@@ -18,7 +18,7 @@
     try { const a = JSON.parse(localStorage.getItem("apariencia") || "{}");
       for (const k of ["tema", "modo", "fondo"]) if (a[k]) document.documentElement.dataset[k] = a[k]; } catch (e) {}
   </script>
-  <link rel="stylesheet" href="styles.css?v=3.45" />
+  <link rel="stylesheet" href="styles.css?v=3.46" />
 </head>
 <body>
   <div class="fondo-deco"><i></i><i></i><i></i></div>
@@ -116,10 +116,10 @@
 
     <!-- Barra inferior (celular y tablet) -->
     <nav class="barra-inferior" id="barra-inferior" aria-label="Navegación principal">
-      <a data-tab="inicio"><svg viewBox="0 0 24 24"><path d="M3 11.5 12 4l9 7.5"/><path d="M5.5 10v9.5h13V10"/><path d="M10 19.5v-5h4v5"/></svg><span>Inicio</span><em class="insignia" id="bi-hoy"></em></a>
-      <a data-tab="calendario"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M3 10h18M8 3v4M16 3v4"/></svg><span>Calendario</span></a>
-      <a data-tab="proyectos"><svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg><span>Proyectos</span></a>
-      <a data-tab="equipo"><svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.6-3.6 3.3-5.5 6.5-5.5s5.9 1.9 6.5 5.5"/><circle cx="17" cy="9" r="2.6"/><path d="M16.5 14.6c2.6.2 4.4 1.9 5 4.9"/></svg><span>Equipo</span></a>
+      <a data-tab="inicio" aria-label="Inicio" title="Inicio"><svg viewBox="0 0 24 24"><path d="M3 11.5 12 4l9 7.5"/><path d="M5.5 10v9.5h13V10"/><path d="M10 19.5v-5h4v5"/></svg><span>Inicio</span><em class="insignia" id="bi-hoy"></em></a>
+      <a data-tab="calendario" aria-label="Calendario" title="Calendario"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M3 10h18M8 3v4M16 3v4"/></svg><span>Calendario</span></a>
+      <a data-tab="proyectos" aria-label="Proyectos" title="Proyectos"><svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg><span>Proyectos</span></a>
+      <a data-tab="equipo" aria-label="Equipo" title="Equipo"><svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.6-3.6 3.3-5.5 6.5-5.5s5.9 1.9 6.5 5.5"/><circle cx="17" cy="9" r="2.6"/><path d="M16.5 14.6c2.6.2 4.4 1.9 5 4.9"/></svg><span>Equipo</span></a>
     </nav>
   </div>
 
@@ -127,6 +127,6 @@
   <dialog id="modal"><div id="modal-cuerpo"></div></dialog>
   <div id="aviso" class="aviso"></div>
 
-  <script type="module" src="app.js?v=3.45"></script>
+  <script type="module" src="app.js?v=3.46"></script>
 </body>
 </html>
