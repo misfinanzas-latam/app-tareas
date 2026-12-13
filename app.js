@@ -161,7 +161,7 @@ const MODOS = { auto: "Automático", claro: "Claro", intermedio: "Intermedio", o
 const FONDOS = { liso: "Liso", burbujas: "Burbujas", degradado: "Degradado" };
 const ESTILOS_CHAT = { whatsapp: "WhatsApp", iphone: "iPhone", moderno: "Moderno" };   // cómo se ve el chat (cada quien elige)
 function apariencia() {
-  const base = { tema: "sol", modo: "auto", fondo: "burbujas", chat: "whatsapp" };
+  const base = { tema: "sol", modo: "auto", fondo: "burbujas", chat: "whatsapp", titulo: 1 };
   try { const a = { ...base, ...JSON.parse(localStorage.getItem("apariencia") || "{}") }; if (!ESTILOS_CHAT[a.chat]) a.chat = "whatsapp"; return a; } catch { return base; }
 }
 function aplicarApariencia(cambios = {}) {
@@ -170,9 +170,10 @@ function aplicarApariencia(cambios = {}) {
   const r = document.documentElement;
   // v3.61: «Intermedio» usa todo lo del modo oscuro con un gris pizarra más suave (data-tono)
   r.dataset.tema = a.tema; r.dataset.modo = a.modo === "intermedio" ? "oscuro" : a.modo; r.dataset.tono = a.modo === "intermedio" ? "intermedio" : ""; r.dataset.fondo = a.fondo;
+  r.style.setProperty("--esc-tit", Math.min(1, Math.max(.7, +a.titulo || 1)));   // v3.64: tamaño de los títulos (el máximo es el de siempre)
   document.querySelectorAll("dialog.chat").forEach((d) => (d.dataset.estilo = a.chat));
   const oscuro = a.modo === "oscuro" || (a.modo === "auto" && matchMedia("(prefers-color-scheme: dark)").matches);
-  $('meta[name="theme-color"]')?.setAttribute("content", a.modo === "intermedio" ? "#3a3f48" : oscuro ? "#0d0e10" : "#f4f4f0");
+  $('meta[name="theme-color"]')?.setAttribute("content", a.modo === "intermedio" ? "#474d57" : oscuro ? "#0d0e10" : "#f4f4f0");
 }
 aplicarApariencia();
 
@@ -5764,6 +5765,7 @@ function modalMiPerfil() {
         <div><label style="margin-bottom:.35rem">Fondo de pantalla</label><div class="segmentado" style="margin:0">${Object.entries(FONDOS).map(([k, v]) => `<button type="button" data-fondo="${k}" class="${a.fondo === k ? "activo" : ""}">${v}</button>`).join("")}</div></div>
       </div>
       <div style="margin-top:.8rem"><label style="margin-bottom:.35rem">💬 Estilo del chat</label><div class="segmentado" style="margin:0">${Object.entries(ESTILOS_CHAT).map(([k, v]) => `<button type="button" data-chat-estilo="${k}" class="${a.chat === k ? "activo" : ""}">${v}</button>`).join("")}</div></div>
+      <div style="margin-top:.8rem"><label style="margin-bottom:.35rem">🔠 Letra de los títulos de las tareas</label><label class="tam-letra"><span class="tl-a chica">A</span><input type="range" id="tam-titulo-2" min="0.7" max="1" step="0.05" value="${a.titulo || 1}" aria-label="Tamaño de la letra de las tareas" /><span class="tl-a">A</span></label></div>
       <p class="ayuda">Los cambios de apariencia se aplican al instante en este dispositivo.</p>`, { resumen: resAp() })}
       ${seccionD("calendario", "📆 Calendario", `<p class="ayuda">Ver mis tareas en Google Calendar u Outlook.</p>
         <div id="cal-feed"><button type="button" class="btn primario" id="cal-generar">Generar mi enlace privado</button></div>`, { resumen: "Google / Outlook" })}
@@ -5819,7 +5821,7 @@ function modalNuevaClave() {
 // =====================================================================
 //  ARRANQUE
 // =====================================================================
-const VERSION_APP = "3.63";
+const VERSION_APP = "3.64";
 // Versión nueva instalada: se borran los datos guardados de la anterior.
 // La sesión, el tema y los cambios sin enviar se conservan (nadie tiene que volver a entrar).
 try {
@@ -5863,4 +5865,43 @@ if ("serviceWorker" in navigator) {
   navigator.serviceWorker.addEventListener("controllerchange", () => { if (!recargado && !modal.open && !chatDlg.open && !actualizando) { recargado = true; location.reload(); } });
 }
 matchMedia("(prefers-color-scheme: dark)").addEventListener?.("change", () => aplicarApariencia());
+// ---------- v3.64: tamaño de los títulos, sin zoom y jalar para actualizar ----------
+$("#tam-titulo").value = apariencia().titulo || 1;
+document.addEventListener("input", (e) => {
+  if (e.target.id !== "tam-titulo" && e.target.id !== "tam-titulo-2") return;
+  aplicarApariencia({ titulo: +e.target.value });
+  ["#tam-titulo", "#tam-titulo-2"].forEach((q) => { const x = $(q); if (x && x !== e.target) x.value = e.target.value; });
+});
+// Sin zoom de dos dedos ni doble toque (iPhone ignora user-scalable en algunos casos)
+["gesturestart", "gesturechange"].forEach((t) => document.addEventListener(t, (e) => e.preventDefault()));
+document.addEventListener("touchmove", (e) => { if (e.touches.length > 1) e.preventDefault(); }, { passive: false });
+// El doble toque lo bloquea el CSS (touch-action), así no se pierden toques rápidos en botones
+// Jalar hacia abajo (estando arriba del todo) para traer lo nuevo
+const jalar = document.createElement("div");
+jalar.id = "jalar"; jalar.setAttribute("aria-hidden", "true"); jalar.innerHTML = `<svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.34-5.66M20 4v5h-5"/></svg>`;
+document.body.append(jalar);
+const JALAR_UMBRAL = 70;
+let jy = null, jx = 0, jd = 0, jalando = false, actualizandoJalar = false;
+const puedeJalar = (e) => !actualizandoJalar && scrollY <= 0 && E.yo && !document.querySelector("dialog[open]") && !$("#lateral").classList.contains("abierto") && !e.target.closest(".notas-flotantes, input, textarea, [contenteditable]");
+document.addEventListener("touchstart", (e) => { jy = e.touches.length === 1 && puedeJalar(e) ? e.touches[0].clientY : null; jx = e.touches[0]?.clientX || 0; jd = 0; jalando = false; }, { passive: true });
+document.addEventListener("touchmove", (e) => {
+  if (jy === null) return;
+  const dy = e.touches[0].clientY - jy, dx = Math.abs(e.touches[0].clientX - jx);
+  if (!jalando && (dy < 8 || dx > dy)) { if (dy < 0 || dx > 12) jy = null; return; }
+  if (scrollY > 0) { jy = null; return; }
+  jalando = true; e.preventDefault();
+  jd = Math.min(120, dy * .5);
+  jalar.style.transform = `translate(-50%, ${jd}px) rotate(${jd * 3}deg)`;
+  jalar.style.opacity = Math.min(1, jd / JALAR_UMBRAL);
+  jalar.classList.toggle("listo", jd >= JALAR_UMBRAL);
+}, { passive: false });
+document.addEventListener("touchend", async () => {
+  if (!jalando) { jy = null; return; }
+  jalando = false; jy = null;
+  if (jd < JALAR_UMBRAL) { jalar.style.transform = ""; jalar.style.opacity = ""; jalar.classList.remove("listo"); return; }
+  actualizandoJalar = true; jalar.classList.add("girando"); jalar.style.transform = `translate(-50%, ${JALAR_UMBRAL}px)`;
+  try { await recargar(); refrescoRapido(); if (typeof pintarFranjaPendientes === "function") pintarFranjaPendientes(); }
+  catch { aviso("No se pudo actualizar. Revisa tu conexión.", true); }
+  finally { jalar.classList.remove("girando", "listo"); jalar.style.transform = ""; jalar.style.opacity = ""; actualizandoJalar = false; }
+});
 iniciar();
