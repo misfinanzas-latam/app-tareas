@@ -899,6 +899,8 @@ const marcasCom = (t, { sinCom = false } = {}) => { const c = conteosMap.get(t.i
 function metaTarea(t, { sinProyecto = false, padre = true } = {}) {
   const p = proyecto(t.proyecto_id), h = hoy();
   const meta = [];
+  // v3.35: las tareas enlazadas con Freedcamp llevan su marca al inicio
+  if (t.freedcamp_id) meta.push(`<span class="m-fc" title="Enlazada con Freedcamp: lo que cambies aquí se copia allá">🔗 Freedcamp</span>`);
   if (t.fecha_limite) {
     const cls = !hecha(t) && t.fecha_limite < h ? "vence" : t.fecha_limite === h ? "hoy" : "";
     meta.push(`<span class="m-fecha ${cls}">${formatoFecha(t.fecha_limite)}${t.hora ? " · " + horaCorta(t.hora) : ""}${t.repetir && t.repetir !== "no" ? ` <span class="m-rep" title="${esc(textoRepeticion(t))}">↻</span>` : ""}</span>`);
@@ -941,7 +943,7 @@ function lecturaCambio(x) {
 function filaTarea(t, opc = {}) {
   const meta = metaTarea(t, opc);
   const puedeMarcar = puedeEditar(t);
-  return `<div class="tarea ${hecha(t) ? "completa" : ""} ${opc.sub ? "sub" : ""} ${claseEstado(t)}" data-id="${t.id}">
+  return `<div class="tarea ${hecha(t) ? "completa" : ""} ${opc.sub ? "sub" : ""} ${claseEstado(t)} ${t.freedcamp_id ? "es-fc" : ""}" data-id="${t.id}">
     <button class="check p${t.prioridad} ${hecha(t) ? "hecho" : t.estado === "en_progreso" ? "en-prog" : ""}" ${puedeMarcar ? `data-check="${t.id}"` : "disabled"} title="${hecha(t) ? "Reabrir" : t.estado === "en_progreso" ? "En progreso · toca para completarla" : "1 toque: en progreso · 2 toques: completada"}">✓</button>
     <div class="tarea-cuerpo"><div class="tarea-titulo">${esc(t.titulo)}</div>${meta.length ? `<div class="tarea-meta">${meta.join("")}</div>` : ""}</div>
     ${avatares(t)}${botonChat(t)}
@@ -1716,9 +1718,9 @@ function tarjetaTablero(t) {
   const h = hoy(), subs = subtareasDe(t.id);
   const puedeMarcar = puedeEditar(t);
   const fechaTxt = t.fecha_limite ? `<span class="${t.fecha_limite < h ? "rojo-t" : t.fecha_limite === h ? "hoy" : ""}">📅 ${formatoFecha(t.fecha_limite)}${t.hora ? " " + horaCorta(t.hora) : ""}</span>` : "";
-  return `<div class="tarjeta-t ${claseEstado(t)}" draggable="${esAdmin() || t.creado_por === E.yo.id || esEncargado(t.proyecto_id)}" data-id="${t.id}">
+  return `<div class="tarjeta-t ${claseEstado(t)} ${t.freedcamp_id ? "es-fc" : ""}" draggable="${esAdmin() || t.creado_por === E.yo.id || esEncargado(t.proyecto_id)}" data-id="${t.id}">
     <div class="tt-cab"><button class="check p${t.prioridad} ${t.estado === "en_progreso" ? "en-prog" : ""}" ${puedeMarcar ? `data-check="${t.id}"` : "disabled"}>✓</button><div class="tarea-titulo">${esc(t.titulo)}</div></div>
-    <div class="tarea-meta">${etiquetasDe(t.id).map(chipEtq).join("")}${t.estado === "en_progreso" && !hecha(t) ? `<span class="etiqueta-estado en-proceso">En proceso</span>` : ""}${marcasCom(t, { sinCom: true }).join("")}</div>
+    <div class="tarea-meta">${t.freedcamp_id ? `<span class="m-fc">🔗 Freedcamp</span>` : ""}${etiquetasDe(t.id).map(chipEtq).join("")}${t.estado === "en_progreso" && !hecha(t) ? `<span class="etiqueta-estado en-proceso">En proceso</span>` : ""}${marcasCom(t, { sinCom: true }).join("")}</div>
     <div class="tt-pie"><span class="tarea-meta" style="margin:0">${fechaTxt}${subs.length ? `<span>☑ ${subs.filter(hecha).length}/${subs.length}</span>` : ""}</span><span class="tt-der">${botonChat(t)}${avatares(t, 2)}</span></div>
   </div>`;
 }
@@ -3161,7 +3163,7 @@ function modalTarea(t = null, valores = {}) {
   const lanzadorChat = nueva ? "" : lanzadorChatHTML(t);
   const historial = nueva ? "" : seccionD("historial", "🕘 Historial", `<div id="lista-hist"><div class="spinner chico"></div></div>`, { resumen: "Quién cambió qué" });
 
-  abrirModal(cabezaModal(nueva ? "Nueva tarea" : `<span class="mt-grande">${esc(t.titulo)}</span>`, nueva ? "" : `${t.parent_id ? "Subtarea" : "Tarea"} · ${proyecto(t.proyecto_id)?.nombre || "📥 Bandeja"}`) + `<div class="modal-cuerpo">${lanzadorChat}${accionesRapidas}${estado}${formulario}${!nueva ? `<div class="submenus">${subtareas}${historial}</div>` : ""}</div>`);
+  abrirModal(cabezaModal(nueva ? "Nueva tarea" : `<span class="mt-grande">${esc(t.titulo)}</span>`, nueva ? "" : `${t.parent_id ? "Subtarea" : "Tarea"} · ${proyecto(t.proyecto_id)?.nombre || "📥 Bandeja"}${t.freedcamp_id ? " · 🔗 Freedcamp" : ""}`) + `<div class="modal-cuerpo">${lanzadorChat}${accionesRapidas}${estado}${formulario}${!nueva ? `<div class="submenus">${subtareas}${historial}</div>` : ""}</div>`);
   $("#foto-avance")?.addEventListener("change", async (e) => {
     const f = e.target.files[0]; if (!f) return;
     aviso("Subiendo foto…");
@@ -4772,7 +4774,7 @@ function modalNuevaClave() {
 // =====================================================================
 //  ARRANQUE
 // =====================================================================
-const VERSION_APP = "3.34";
+const VERSION_APP = "3.35";
 // Versión nueva instalada: se borran los datos guardados de la anterior.
 // La sesión, el tema y los cambios sin enviar se conservan (nadie tiene que volver a entrar).
 try {
