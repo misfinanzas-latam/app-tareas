@@ -1734,3 +1734,7 @@ dialog.chat[data-estilo="whatsapp"] { --ch-tick: #8696a0; --ch-tick-leido: #53bd
 .escritorio .esc-barra { display: flex; gap: .5rem; flex-wrap: wrap; margin-bottom: .6rem; }
 .esc-hoja { width: 100%; height: calc(100dvh - 230px); min-height: 420px; border: 1px solid var(--borde); border-radius: 12px; background: #fff; }
 .escritorio-pasos ol { margin: .2rem 0 1rem 1.1rem; padding: 0; line-height: 1.6; }
+
+/* ---------- v3.35 · Tareas enlazadas con Freedcamp ---------- */
+.m-fc { display: inline-flex; align-items: center; padding: .05rem .45rem; border-radius: 999px; background: #0f9d58; color: #fff; font-size: .7rem; font-weight: 700; letter-spacing: .01em; }
+.tarea.es-fc, .tarjeta-t.es-fc { box-shadow: inset 4px 0 0 #0f9d58; }
