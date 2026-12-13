@@ -1330,7 +1330,7 @@ function vistaInicio() {
   if (["sinfecha", "freedcamp"].includes(E.lista)) { E.extras = new Set([E.lista]); E.lista = "todas"; guardarExtras(); }
   const modo = E.lista || "hoy";
   const quien = esAdmin() && E.persona !== "yo" ? (E.persona === "todos" ? "Todo el equipo" : esc(perfil(E.persona)?.nombre || "")) : "";
-  titulo(`<span class="saludo">${quien || `Hola, ${esc(E.yo.nombre.split(" ")[0])}`}</span> <span class="subt fecha-hoy">${new Date().toLocaleDateString("es", { weekday: "long", day: "numeric", month: "short" }).replace(".", "")}</span>`);
+  titulo(`<span class="saludo">${quien || `Hola, ${esc(E.yo.nombre.split(" ")[0])}`}</span> <span class="subt fecha-hoy">${new Date().toLocaleDateString("es", { weekday: innerWidth < 430 ? "short" : "long", day: "numeric", month: "short" }).replace(/\./g, "")}</span>`);
   const pend = ordenar(tareasDelFiltro().filter((t) => !hecha(t) && pasaExtras(t, h)));
   const activas = pend.filter(yaInicio);
   const venc = activas.filter((t) => t.fecha_limite && t.fecha_limite < h);
@@ -1697,8 +1697,8 @@ function calendarioSemana(seg) {
 
 // ---------- Proyectos: vista general ----------
 function vistaProyectos() {
-  titulo(`Proyectos ${esAdmin() ? `<button class="btn primario chico" id="nuevo-proy-2">＋ Proyecto</button>` : ""}
-    ${!esInvitado() ? `<button class="btn chico" id="btn-mtto">🛠 <span class="solo-ancho">Mantenimiento</span></button>` : ""}`);
+  titulo(`Proyectos ${esAdmin() ? `<button class="btn primario chico titulo-btn" id="nuevo-proy-2" aria-label="Nuevo proyecto">＋ Nuevo</button>` : ""}
+    ${!esInvitado() ? `<button class="btn chico titulo-btn" id="btn-mtto" aria-label="Plan de mantenimiento" title="Plan de mantenimiento">🛠 <span class="solo-ancho">Mantenimiento</span></button>` : ""}`);
   $("#nuevo-proy-2")?.addEventListener("click", () => modalProyecto());
   $("#btn-mtto")?.addEventListener("click", () => modalMantenimiento());
   const gestiona = esAdmin() || E.proyectos.some((p) => esEncargado(p.id));
@@ -4285,17 +4285,19 @@ document.addEventListener("click", async (e) => {
 });
 // Fotos: JPG liviano (máx. 1280 px desde v3.32, antes 1600). Capturas, planos y BMP: PNG nítido (máx. 2400 px). Si no se puede, va el original.
 async function comprimirImagen(file) {
-  const plano = /^image\/(png|bmp|x-ms-bmp)$/.test(file.type), max = plano ? 2400 : 1280;
+  // v3.58: todo se guarda como JPG (más liviano). Fotos hasta 1280 px; capturas y planos (PNG/BMP) hasta 1800 px para que se lean
+  const plano = /^image\/(png|bmp|x-ms-bmp)$/.test(file.type), max = plano ? 1800 : 1280;
   try {
     const bmp = await createImageBitmap(file);
     const k = Math.min(1, max / Math.max(bmp.width, bmp.height));
     const c = document.createElement("canvas");
     c.width = Math.max(1, Math.round(bmp.width * k)); c.height = Math.max(1, Math.round(bmp.height * k));
-    c.getContext("2d").drawImage(bmp, 0, 0, c.width, c.height);
+    const x = c.getContext("2d"); x.fillStyle = "#fff"; x.fillRect(0, 0, c.width, c.height);   // fondo blanco para PNG transparentes
+    x.drawImage(bmp, 0, 0, c.width, c.height);
     bmp.close?.();
-    const blob = await new Promise((r) => c.toBlob(r, plano ? "image/png" : "image/jpeg", 0.82));
+    const blob = await new Promise((r) => c.toBlob(r, "image/jpeg", plano ? 0.8 : 0.72));
     if (!blob) return null;
-    if (file.type === "image/png" && k === 1 && blob.size >= file.size) return null;  // ya estaba bien
+    if (file.type === "image/jpeg" && k === 1 && blob.size >= file.size) return null;  // ya estaba bien
     return blob;
   } catch { return null; }
 }
@@ -4318,7 +4320,7 @@ async function subirArchivo(bucket, ruta, blob, nombre, alProgreso) {
     x.onload = () => {
       if (x.status >= 200 && x.status < 300) return ok();
       let m = ""; try { const j = JSON.parse(x.responseText); m = j.message || j.error || ""; } catch {}
-      mal(new Error(/exceed|size/i.test(m) ? "El archivo pesa más de lo permitido (10 MB)." : `No se pudo subir el archivo${m ? ": " + m : ""} (error ${x.status}).`));
+      mal(new Error(/exceed|size/i.test(m) ? "El archivo pesa más de lo permitido (5 MB). Compártelo como enlace de Google Drive u OneDrive." : `No se pudo subir el archivo${m ? ": " + m : ""} (error ${x.status}).`));
     };
     x.onerror = () => { sinRespuesta = true; ok(); };
     x.ontimeout = () => mal(new Error("La subida tardó más de 3 minutos y se canceló. Revisa tu señal e intenta de nuevo."));
@@ -4329,14 +4331,14 @@ async function subirArchivo(bucket, ruta, blob, nombre, alProgreso) {
   if (error) throw new Error(esErrorRed(error) ? "No se pudo subir el archivo: se cortó la conexión. Revisa tu señal e intenta de nuevo." : errorTexto(error));
 }
 async function guardarComentario(ref, texto, archivo, alProgreso, extra = {}) {
-  if (archivo && archivo.size > 25 * 1048576) throw new Error("El archivo pesa más de 25 MB. Reduce su tamaño antes de subirlo.");
+  if (archivo && archivo.size > 25 * 1048576) throw new Error("El archivo pesa más de 25 MB. Compártelo como enlace de Google Drive u OneDrive (clip ＋ → Enlace).");
   const fila = { ...(ref.tarea_id ? { tarea_id: ref.tarea_id } : { proyecto_id: ref.proyecto_id, seccion_id: ref.seccion_id || null }), autor_id: E.yo.id, texto, ...extra };
   const carpeta = ref.tarea_id || ref.proyecto_id;
   if (archivo) {
     const esImg = /^image\/(jpeg|png|webp|heic|heif|bmp|x-ms-bmp)$/.test(archivo.type);
     const reducida = esImg ? await comprimirImagen(archivo) : null;
     const blob = reducida || archivo;
-    if (blob.size > 10 * 1048576) throw new Error("El archivo pesa más de 10 MB (máximo permitido).");
+    if (blob.size > 5 * 1048576) throw new Error("El archivo pesa más de 5 MB (máximo). Compártelo como enlace de Google Drive u OneDrive: clip ＋ → «Enlace de Google Drive, Docs u OneDrive».");
     const ext = reducida ? (reducida.type === "image/png" ? "png" : "jpg") : "";
     const nombre = reducida ? `${reducida.type === "image/png" ? "imagen" : "foto"}.${ext}` : archivo.name.replace(/[^\w.\-]+/g, "_").slice(-80);
     fila.foto_path = `${carpeta}/${Date.now()}-${Math.random().toString(36).slice(2, 7)}-${nombre}`;
@@ -5809,7 +5811,7 @@ function modalNuevaClave() {
 // =====================================================================
 //  ARRANQUE
 // =====================================================================
-const VERSION_APP = "3.57";
+const VERSION_APP = "3.58";
 // Versión nueva instalada: se borran los datos guardados de la anterior.
 // La sesión, el tema y los cambios sin enviar se conservan (nadie tiene que volver a entrar).
 try {
