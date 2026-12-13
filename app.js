@@ -1345,15 +1345,19 @@ function vistaInicio() {
   const modo = E.lista || "hoy";
   const quien = esAdmin() && E.persona !== "yo" ? (E.persona === "todos" ? "Todo el equipo" : esc(perfil(E.persona)?.nombre || "")) : "";
   titulo(`<span class="saludo">${quien || `Hola, ${esc(E.yo.nombre.split(" ")[0])}`}</span> <span class="subt fecha-hoy">${new Date().toLocaleDateString("es", { weekday: innerWidth < 430 ? "short" : "long", day: "numeric", month: "short" }).replace(/\./g, "")}</span>`);
-  const pend = ordenar(tareasDelFiltro().filter((t) => !hecha(t) && pasaExtras(t, h)));
+  const pendTodas = ordenar(tareasDelFiltro().filter((t) => !hecha(t) && pasaExtras(t, h)));
+  // v3.68: «Recién agregadas» arriba; al abrirlas pasan a su lugar normal
+  const recien = pendTodas.filter(esRecien), idsRecien = new Set(recien.map((t) => t.id));
+  const pend = pendTodas.filter((t) => !idsRecien.has(t.id));
   const activas = pend.filter(yaInicio);
   const venc = activas.filter((t) => t.fecha_limite && t.fecha_limite < h);
+  const activasT = pendTodas.filter(yaInicio);
   const n = {
-    hoy: activas.filter((t) => t.fecha_limite && t.fecha_limite <= h).length,
-    semana: activas.filter((t) => t.fecha_limite && t.fecha_limite <= lim).length,
-    todas: pend.length,
-    sinfecha: activas.filter((t) => !t.fecha_limite).length,
-    freedcamp: pend.filter((t) => t.freedcamp_id).length,
+    hoy: activasT.filter((t) => t.fecha_limite && t.fecha_limite <= h).length,
+    semana: activasT.filter((t) => t.fecha_limite && t.fecha_limite <= lim).length,
+    todas: pendTodas.length,
+    sinfecha: activasT.filter((t) => !t.fecha_limite).length,
+    freedcamp: pendTodas.filter((t) => t.freedcamp_id).length,
   };
   const chip = (k, txt) => `<button class="pill ${modo === k ? "activo" : ""}" data-lista="${k}">${txt}${n[k] ? ` <b>${n[k]}</b>` : ""}</button>`;
   const mover = venc.filter(puedePosponer).length && !esInvitado()
@@ -1383,6 +1387,7 @@ function vistaInicio() {
   } else {
     cuerpo = grupo("Sin fecha", activas.filter((t) => !t.fecha_limite)) || vacio("👍", "Todas tus tareas tienen fecha.");
   }
+  if (recien.length) cuerpo = grupo("✨ Recién agregadas", recien, {}, "recien") + (cuerpo.includes('class="vacio') ? "" : cuerpo);
   const proys = modo === "hoy" ? E.proyectos.filter((p) => !p.archivado && p.estado === "activo" && puedeVerProyecto(p.id)) : [];
   const nPosibles = posiblesNuevas().length;
   contenido(`${tarjetaRiesgo()}
@@ -1391,6 +1396,9 @@ function vistaInicio() {
     
     ${activas.length ? `<p class="ayuda tip-deslizar">Desliza una tarea → para archivarla · ← para pasarla a mañana o eliminarla</p>` : ""}`);
 }
+// Asignada a mí por otra persona en los últimos 7 días y que aún no he abierto
+const esRecien = (t) => !!E.lecturas && !!E.yo && asignadaA(t, E.yo.id) && t.creado_por && t.creado_por !== E.yo.id && !t.parent_id
+  && Date.now() - Date.parse(t.creado) < 7 * 864e5 && !E.lecturas.has(`${t.id}:${E.yo.id}`);
 const puedeVerProyecto = (pid) => esAdmin() || E.miembros.some((m) => m.proyecto_id === pid && m.usuario_id === E.yo.id) || proyecto(pid)?.responsable_id === E.yo.id || E.tareas.some((t) => t.proyecto_id === pid);
 // Pasa tareas a hoy (0) o mañana (1) — también sin conexión
 async function posponer(ids, dias) {
@@ -1401,8 +1409,41 @@ async function posponer(ids, dias) {
   ids.forEach((id) => (tarea(id).fecha_limite = f)); render();
   try {
     const r = await escribir({ tabla: "tareas", tipo: "update", ids, datos: { fecha_limite: f } });
-    aviso(`${ids.length === 1 ? "Tarea pasada" : ids.length + " tareas pasadas"} a ${dias ? "mañana" : "hoy"}${r.enCola ? " · se enviará al volver la señal" : ""}`);
+    // v3.68: con «Deshacer» (devuelve cada tarea a su fecha anterior)
+    const a = $("#aviso");
+    a.innerHTML = `📅 ${ids.length === 1 ? "Tarea pasada" : ids.length + " tareas pasadas"} a ${dias ? "mañana" : "hoy"}${r.enCola ? " · sin señal" : ""} <button class="deshacer">Deshacer</button>`;
+    a.className = "aviso visible con-accion";
+    a.querySelector(".deshacer").onclick = () => { a.className = "aviso"; deshacerPosponer(antes); };
+    clearTimeout(aviso.t); aviso.t = setTimeout(() => (a.className = "aviso"), 6000);
   } catch (err) { antes.forEach(([id, d]) => (tarea(id).fecha_limite = d)); render(); aviso(errorTexto(err), true); }
+}
+async function deshacerPosponer(antes) {
+  antes = antes.filter(([id]) => tarea(id));
+  antes.forEach(([id, d]) => (tarea(id).fecha_limite = d)); render();
+  const porFecha = new Map(); antes.forEach(([id, d]) => { const k = d || ""; porFecha.set(k, [...(porFecha.get(k) || []), id]); });
+  try {
+    for (const [d, ids] of porFecha) await escribir({ tabla: "tareas", tipo: "update", ids, datos: { fecha_limite: d || null } });
+    aviso(`↩️ ${antes.length === 1 ? "La tarea volvió" : "Las tareas volvieron"} a su fecha anterior`);
+  } catch (err) { aviso(errorTexto(err), true); }
+}
+// v3.68: elegir cuáles vencidas mover (todas o solo algunas)
+function elegirVencidas(dias) {
+  const h = hoy();
+  const lista = ordenar(tareasDelFiltro().filter((t) => !hecha(t) && t.fecha_limite && t.fecha_limite < h && puedePosponer(t)));
+  if (!lista.length) return;
+  if (lista.length === 1) return posponer([lista[0].id], dias);
+  const destino = dias ? "mañana" : "hoy";
+  abrirModal(cabezaModal(`📅 Pasar a ${destino}`, `${lista.length} vencidas · elige cuáles`) + `<div class="modal-cuerpo">
+    <label class="ev-todas"><input type="checkbox" id="ev-todas" checked /> <b>Todas</b></label>
+    <div class="ev-lista">${lista.map((t) => `<label class="ev-item"><input type="checkbox" value="${t.id}" checked /><span class="ev-tit">${esc(t.titulo)}</span><small>${formatoFecha(t.fecha_limite)}${proyecto(t.proyecto_id) ? " · " + esc(proyecto(t.proyecto_id).nombre) : ""}</small></label>`).join("")}</div>
+    <div class="acciones"><button type="button" class="btn" data-cerrar>Cancelar</button><button type="button" class="btn primario" id="ev-ok">Pasar ${lista.length} a ${destino}</button></div></div>`);
+  const cajas = () => $$(".ev-lista input", $("#modal-cuerpo"));
+  const pintar = () => { const n = cajas().filter((c) => c.checked).length, b = $("#ev-ok");
+    b.textContent = n ? `Pasar ${n} a ${destino}` : "Elige al menos una"; b.disabled = !n;
+    const t = $("#ev-todas"); t.checked = n === cajas().length; t.indeterminate = n > 0 && n < cajas().length; };
+  $("#ev-todas").onchange = (e) => { cajas().forEach((c) => (c.checked = e.target.checked)); pintar(); };
+  cajas().forEach((c) => (c.onchange = pintar));
+  $("#ev-ok").onclick = () => { const ids = cajas().filter((c) => c.checked).map((c) => c.value); cerrarModal(); posponer(ids, dias); };
 }
 // Resumen del día listo para WhatsApp
 function modalResumenDia() {
@@ -3474,8 +3515,7 @@ $("#contenido").addEventListener("click", async (e) => {
   if ((el = q("[data-descartar-sug]"))) return marcarSugerencia(el.dataset.descartarSug, "descartada");
   if ((el = q("[data-restaurar-sug]"))) return marcarSugerencia(el.dataset.restaurarSug, "nueva");
   if ((el = q("[data-posponer-vencidas]"))) {
-    const h = hoy(); const ids = tareasDelFiltro().filter((t) => !hecha(t) && t.fecha_limite && t.fecha_limite < h).map((t) => t.id);
-    return posponer(ids, +el.dataset.posponerVencidas);
+    return elegirVencidas(+el.dataset.posponerVencidas);
   }
   if ((el = q("[data-editar-proy]"))) { e.preventDefault(); e.stopPropagation(); return modalProyecto(proyecto(el.dataset.editarProy), el.dataset.tab || "general"); }
   if ((el = q("[data-check]"))) { e.stopPropagation(); return avanzarEstado(el.dataset.check); }
@@ -3718,7 +3758,7 @@ function mostrarPrevia(fc) {
 function abrirModal(html) { $("#modal-cuerpo").innerHTML = html; if (!modal.open) modal.showModal(); }
 function cerrarModal() { modal.close(); }
 // El evento "close" llega después; si ya se abrió otro modal, no se borra
-modal.addEventListener("close", () => { if (!modal.open) { modalTareaId = null; $("#modal-cuerpo").innerHTML = ""; } setTimeout(() => { try { pintarFranjaPendientes(); } catch {} }, 600); });
+modal.addEventListener("close", () => { if (!modal.open) { modalTareaId = null; $("#modal-cuerpo").innerHTML = ""; } setTimeout(() => { try { pintarFranjaPendientes(); if ($(".grupo h3.recien") && !modal.open) render(); } catch {} }, 600); });
 modal.addEventListener("click", (e) => { if (e.target === modal) cerrarModal(); });
 const PALETA = ["#ffb300", "#f97316", "#ef4444", "#ec4899", "#8b5cf6", "#3b82f6", "#06b6d4", "#10b981", "#84cc16", "#64748b"];
 const selectorColor = (valor = "#ffb300") => `<div class="colores">${PALETA.map((c) => `<label class="color-op" style="--c:${c}"><input type="radio" name="color_op" value="${c}" ${valor.toLowerCase() === c ? "checked" : ""}/><span></span></label>`).join("")}
@@ -5834,7 +5874,7 @@ function modalNuevaClave() {
 // =====================================================================
 //  ARRANQUE
 // =====================================================================
-const VERSION_APP = "3.67";
+const VERSION_APP = "3.68";
 // Versión nueva instalada: se borran los datos guardados de la anterior.
 // La sesión, el tema y los cambios sin enviar se conservan (nadie tiene que volver a entrar).
 try {
