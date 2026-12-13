@@ -2811,7 +2811,8 @@ async function vistaEquipo() {
   // Avisos activos y versión de la app de cada persona (el admin ve a todos; cada uno, lo suyo)
   const lineaEstado = (p) => {
     const x = est[p.id], vivo = E.enLinea.has(p.id);
-    const partes = [vivo && `<span class="ok-t">🟢 En línea</span>`, x && !x.avisos && p.rol !== "invitado" && `<span class="rojo-t">🔕 Sin avisos</span>`].filter(Boolean);
+    // v3.57: aquí también va la conexión que antes estaba en «Seguimiento»
+    const partes = [vivo ? `<span class="ok-t">🟢 En línea</span>` : x?.visto && `<span class="suave">⚪ ${haceCuanto(x.visto)}</span>`, x && !x.avisos && p.rol !== "invitado" && `<span class="rojo-t">🔕 Sin avisos</span>`].filter(Boolean);
     return partes.length ? `<small class="estado-app">${partes.join(" · ")}</small>` : "";
   };
   const pintarResumen = () => {
@@ -2868,7 +2869,7 @@ async function vistaEquipo() {
 const etqTab = (v) => { const i = v.indexOf(" "); return `<span class="te-ico">${v.slice(0, i)}</span><span class="te-txt">${v.slice(i + 1)}</span>`; };
 function tabsEquipo(act) {
   if (!esAdmin()) return `<div class="segmentado tabs-equipo">${[["equipo", "👥 Personas"], ["actividad", "🕘 Actividad"]].map(([k, v]) => `<a href="#${k}" class="${act === k ? "activo" : ""}">${etqTab(v)}</a>`).join("")}</div>`;
-  return `<div class="segmentado tabs-equipo">${[["equipo", "👥 Personas"], ["seguimiento", "👁 Seguimiento"], ["actividad", "🕘 Actividad"], ["ajustes", "⚙️ Ajustes"]]
+  return `<div class="segmentado tabs-equipo">${[["equipo", "👥 Personas"], ["actividad", "🕘 Actividad"], ["ajustes", "⚙️ Ajustes"]]
     .map(([k, v]) => `<a href="#${k}" class="${act === k ? "activo" : ""}">${etqTab(v)}</a>`).join("")}</div>`;
 }
 async function vistaAjustes() {
@@ -3067,6 +3068,8 @@ function estadoLectura(t, uid, lecturas) {
   return { clase: "leida", txt: `Leída ${fechaHora(l.visto)}`, orden: 2, visto: l.visto };
 }
 async function vistaSeguimiento() {
+  // v3.57: «Seguimiento» se unió a «Personas» (conexión y avisos); la lectura de tareas se quitó
+  location.hash = "equipo"; return;
   if (!esAdmin()) { location.hash = "inicio"; return; }
   titulo("Equipo");
   const st = E.seg || (E.seg = { filtro: "pendientes", persona: "todos", mias: false });
@@ -5806,7 +5809,7 @@ function modalNuevaClave() {
 // =====================================================================
 //  ARRANQUE
 // =====================================================================
-const VERSION_APP = "3.56";
+const VERSION_APP = "3.57";
 // Versión nueva instalada: se borran los datos guardados de la anterior.
 // La sesión, el tema y los cambios sin enviar se conservan (nadie tiene que volver a entrar).
 try {
