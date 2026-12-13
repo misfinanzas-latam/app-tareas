@@ -1808,3 +1808,58 @@ dialog.chat[data-estilo="whatsapp"] { --ch-tick: #8696a0; --ch-tick-leido: #53bd
 .tabs-equipo a { padding: .45rem .5rem; border-radius: 10px; color: var(--texto-2); font-weight: 600; font-size: .88rem; }
 .tabs-equipo a.activo { background: var(--superficie); color: var(--texto); box-shadow: 0 1px 3px rgb(0 0 0 / .12); }
 .franja-pendientes .fp-txt { flex: 1 1 10rem; }
+
+/* ===== v3.38 · Diseño más elegante y filas compactas ===== */
+/* Tipografía y superficies más finas */
+:root { --sombra: 0 1px 2px rgb(16 24 40 / .04), 0 4px 16px rgb(16 24 40 / .06); --borde: #e7e7e2; }
+:root[data-modo="oscuro"] { --borde: #2f2f2b; }
+body { -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; }
+.barra h2, #titulo-vista { font-weight: 750; letter-spacing: -.02em; }
+.grupo { border: 1px solid color-mix(in srgb, var(--borde) 70%, transparent); border-radius: 20px; box-shadow: var(--sombra); }
+.grupo > h3 { font-size: .8rem; text-transform: uppercase; letter-spacing: .06em; font-weight: 700; color: var(--texto-2); padding-top: .45rem; padding-bottom: .45rem; }
+.grupo > h3 .cant { font-size: .72rem; }
+.pill { font-weight: 600; letter-spacing: -.005em; }
+
+/* Fila de tarea: título en máximo 2 líneas, debajo solo F + fecha y la flecha */
+.tarea { align-items: center; padding-top: .7rem; padding-bottom: .7rem; }
+.tarea .check { align-self: flex-start; margin-top: 1px; }
+.tarea-titulo { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font-size: .98rem; font-weight: 600; line-height: 1.3; }
+.tarea.info-abierta .tarea-titulo { -webkit-line-clamp: unset; display: block; }
+.tarea-meta { margin-top: .3rem; gap: .35rem .5rem; font-size: .78rem; }
+.tarea-meta .m-fecha { font-weight: 600; }
+.m-fc { display: inline-grid; place-items: center; width: 18px; height: 18px; padding: 0; border-radius: 50%; background: #16a34a; color: #fff; font-size: .62rem; font-weight: 800; letter-spacing: 0; line-height: 1; }
+.m-mas { display: inline-flex; align-items: center; gap: 1px; height: 20px; padding: 0 .35rem 0 .45rem; border: 1px solid var(--borde); border-radius: 999px; background: var(--superficie); color: var(--texto-2); font-size: .7rem; font-weight: 700; cursor: pointer; }
+.m-mas svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; transition: transform .15s; }
+.tarea.info-abierta .m-mas svg { transform: rotate(180deg); }
+.tarea-extra { display: none; flex-wrap: wrap; gap: .3rem .55rem; margin-top: .45rem; font-size: .76rem; color: var(--texto-2); align-items: center; }
+.tarea.info-abierta .tarea-extra { display: flex; }
+
+/* Personas con estado de lectura en su foto */
+.av-est { position: relative; display: inline-flex; border-radius: 50%; }
+.avatares .av-est + .av-est, .avatares .av-est + .avatar, .avatares .avatar + .av-est { margin-left: -8px; }
+.av-est .avatar { box-shadow: 0 0 0 2px var(--superficie); }
+.av-est::after { position: absolute; right: -3px; bottom: -3px; display: grid; place-items: center; width: 13px; height: 13px; border-radius: 50%; border: 1.5px solid var(--superficie); color: #fff; font-size: 7px; font-weight: 900; line-height: 1; }
+.av-visto .avatar { box-shadow: 0 0 0 2px var(--superficie), 0 0 0 3.5px #16a34a; }
+.av-visto::after { content: "✓"; background: #16a34a; }
+.av-trabajando .avatar { box-shadow: 0 0 0 2px var(--superficie), 0 0 0 3.5px #2563eb; }
+.av-trabajando::after { content: "▶"; background: #2563eb; font-size: 6px; padding-left: 1px; }
+.av-cambio .avatar { box-shadow: 0 0 0 2px var(--superficie), 0 0 0 3.5px #f59e0b; }
+.av-cambio::after { content: "!"; background: #f59e0b; }
+.av-sin .avatar { filter: grayscale(1); opacity: .5; }
+.tarea > .avatares { align-self: center; margin-top: 0; padding: 4px 2px; }
+
+/* Botón de chat de cada tarea: discreto, con ícono dibujado */
+.ico-chat { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linejoin: round; }
+.tarea .btn-chat { height: 36px; min-width: 36px; padding: 0 .5rem; gap: .25rem; border-radius: 12px; border-color: transparent; background: var(--superficie-2); font-size: .8rem; opacity: 1; }
+.tarea .btn-chat:not(.con) { color: var(--gris); background: transparent; }
+.tarea .btn-chat.con { color: #2563eb; background: color-mix(in srgb, #2563eb 9%, var(--superficie)); border-color: transparent; }
+
+/* Botón de chats fijo en la barra de arriba */
+.fab-chats.en-barra { position: relative; inset: auto; width: 40px; height: 40px; border-radius: 12px; background: var(--superficie-2); color: var(--texto); box-shadow: none; font-size: 1rem; touch-action: manipulation; opacity: 1; }
+.fab-chats.en-barra.con { background: color-mix(in srgb, #2563eb 12%, var(--superficie)); color: #2563eb; }
+.fab-chats.en-barra .ico-chat { width: 21px; height: 21px; }
+.fab-chats.en-barra .n:not(:empty) { top: -5px; right: -6px; min-width: 19px; height: 19px; padding: 0 5px; font-size: .66rem; border-radius: 10px; }
+@media (max-width: 860px) { .fab-chats.en-barra { right: auto; bottom: auto; } }
+.barra-acciones { gap: .4rem; }
+.tarea > .avatares .av-est + .av-est, .tarea > .avatares .av-est + .avatar, .tarea > .avatares .avatar + .av-est { margin-left: -2px; }
+.tarea > .avatares .avatar { width: 26px; height: 26px; font-size: .6rem; }
