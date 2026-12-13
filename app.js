@@ -664,6 +664,7 @@ $$(".grupo-menu").forEach((d) => {
 $("#btn-menu").onclick = () => { $("#lateral").classList.add("abierto"); $("#velo").classList.add("visible"); };
 $("#velo").onclick = cerrarMenu;
 function cerrarMenu() { $("#lateral").classList.remove("abierto"); $("#velo").classList.remove("visible"); }
+$("#lateral").addEventListener("click", (e) => { if (e.target.closest(".mi-cuenta a, #yo, #nav-principal a")) setTimeout(cerrarMenu, 50); });
 $("#filtro-persona").onchange = (e) => { const v = e.target.value; if (E.vista === "proyecto") E.personaProy = v; else if (E.vista === "calendario") E.personaCal = v; else E.persona = v; render(); };
 $("#btn-nueva").onclick = () => modalRapida();
 $("#fab").onclick = () => modalRapida();
@@ -933,12 +934,15 @@ function render() {
   if (!fp.value) fp.value = "todos";
   fp.classList.toggle("oculto", ["equipo", "proyectos", "actividad", "buscar", "completadas", "posibles", "seguimiento", "escritorio", "ajustes"].includes(E.vista) || (!esAdmin() && !enProy && E.vista !== "calendario"));
   document.body.classList.toggle("en-inicio", E.vista === "inicio");
+  // v3.50: en lugar de ☰ se ve tu foto; al tocarla se abre tu cuenta y la app
+  const bm = $("#btn-menu"); if (bm && bm.dataset.clave !== (E.yo.foto_url || "") + "|" + E.yo.nombre) { bm.dataset.clave = (E.yo.foto_url || "") + "|" + E.yo.nombre; bm.innerHTML = avatar(E.yo, "av-menu"); bm.dataset.foto = E.yo.foto_url || ""; bm.dataset.ini = E.yo.nombre; bm.classList.add("con-foto"); bm.setAttribute("aria-label", "Mi cuenta y la app"); }
   document.body.classList.toggle("ancho", ["calendario", "proyecto", "proyectos", "escritorio"].includes(E.vista));
   $("#rapida").classList.remove("oculto");
   if (E.vista !== "buscar" && $("#rapida-texto").value && document.activeElement !== $("#rapida-texto")) { $("#rapida-texto").value = ""; E.busqueda = ""; $("#rapida-limpiar").classList.add("oculto"); }
 
   // Menú lateral
-  $$("#nav-principal a").forEach((a) => a.classList.toggle("activo", a.dataset.vista === (["seguimiento", "ajustes"].includes(E.vista) ? "equipo" : E.vista)));
+  $$("#nav-principal a").forEach((a) => a.classList.toggle("activo", a.dataset.vista === (["seguimiento", "ajustes", "actividad"].includes(E.vista) ? "equipo" : E.vista)));
+  $("#btn-gestion")?.classList.toggle("activo", E.vista === "posibles");
   const aAct = $(`#nav-principal a[data-vista="${E.vista}"]`); const gAct = aAct?.closest(".grupo-menu"); if (gAct && !gAct.open) gAct.open = true;
   const tabActiva = E.vista === "proyecto" ? "proyectos" : E.vista === "actividad" ? "equipo" : E.vista;
   $$("#barra-inferior a").forEach((a) => a.classList.toggle("activo", a.dataset.tab === tabActiva));
@@ -947,7 +951,7 @@ function render() {
   const base = mias(), h = hoy();
   $("#c-hoy").textContent = base.filter((t) => !hecha(t) && yaInicio(t) && t.fecha_limite && t.fecha_limite <= h).length || "";
   $("#bi-hoy").textContent = $("#c-hoy").textContent;
-  $("#c-posibles").textContent = posiblesNuevas().length || "";
+  { const np = posiblesNuevas().length, g = $("#btn-gestion .n"); if (g) g.textContent = np > 99 ? "99+" : np || ""; $("#btn-gestion")?.classList.toggle("con", np > 0); }
 
   const vistas = { inicio: vistaInicio, calendario: vistaCalendario, completadas: vistaCompletadas, proyectos: vistaProyectos,
     proyecto: vistaProyecto, equipo: vistaEquipo, actividad: vistaActividad, buscar: vistaBuscar, posibles: vistaPosibles, seguimiento: vistaSeguimiento, escritorio: vistaEscritorio, ajustes: vistaAjustes };
@@ -1324,7 +1328,7 @@ function vistaInicio() {
   if (["sinfecha", "freedcamp"].includes(E.lista)) { E.extras = new Set([E.lista]); E.lista = "todas"; guardarExtras(); }
   const modo = E.lista || "hoy";
   const quien = esAdmin() && E.persona !== "yo" ? (E.persona === "todos" ? "Todo el equipo" : esc(perfil(E.persona)?.nombre || "")) : "";
-  titulo(`${quien || `Hola, ${esc(E.yo.nombre.split(" ")[0])}`} <span class="subt">${new Date().toLocaleDateString("es", { weekday: "long", day: "numeric", month: "long" })}</span>`);
+  titulo(`<span class="saludo">${quien || `Hola, ${esc(E.yo.nombre.split(" ")[0])}`}</span> <span class="subt fecha-hoy">${new Date().toLocaleDateString("es", { weekday: "long", day: "numeric", month: "short" }).replace(".", "")}</span>`);
   const pend = ordenar(tareasDelFiltro().filter((t) => !hecha(t) && pasaExtras(t, h)));
   const activas = pend.filter(yaInicio);
   const venc = activas.filter((t) => t.fecha_limite && t.fecha_limite < h);
@@ -2605,13 +2609,13 @@ async function conectarHoja() {
 
 // ---------- Historial de actividad ----------
 async function vistaActividad() {
-  titulo("Actividad");
+  titulo("Equipo");
   const adm = esAdmin(), st = E.act || (E.act = { periodo: "semana", quien: adm ? "todos" : "mio" });
   const desde = new Date(); desde.setHours(0, 0, 0, 0);
   if (st.periodo === "semana") desde.setDate(desde.getDate() - ((desde.getDay() + 6) % 7));
   if (st.periodo === "30") desde.setDate(desde.getDate() - 29);
   const quienes = [["mio", "Lo mío"], ["todos", "Todo el equipo"], ...(adm ? E.perfiles.map((p) => [p.id, p.nombre]) : [])];
-  contenido(`<div class="act-filtros"><div class="segmentado mini">${[["hoy", "Hoy"], ["semana", "Esta semana"], ["30", "30 días"]]
+  contenido(`${tabsEquipo("actividad")}<div class="act-filtros"><div class="segmentado mini">${[["hoy", "Hoy"], ["semana", "Esta semana"], ["30", "30 días"]]
       .map(([k, v]) => `<button type="button" data-act-per="${k}" class="${st.periodo === k ? "activo" : ""}">${v}</button>`).join("")}</div>
       <select id="act-quien" aria-label="De quién">${quienes.map(([k, v]) => `<option value="${k}" ${st.quien === k ? "selected" : ""}>${esc(v)}</option>`).join("")}</select></div>
     <button type="button" class="btn resumen-boton" data-resumen-dia>📝 Lo que se hizo hoy · listo para WhatsApp</button>
@@ -2683,7 +2687,8 @@ async function sincronizarAhora(boton) {
 }
 function vistaPosibles() {
   const fc = conexion("freedcamp");
-  titulo(`Posibles tareas ${fc ? `<button class="btn chico" id="btn-sincronizar">🔄 Revisar ahora</button>` : ""}`);
+  titulo(`Gestión exterior ${fc ? `<button class="btn chico" id="btn-sincronizar">🔄 Revisar</button>` : ""}`);
+  const pest = E.gestTab || "recibidas";
   const nuevas = posiblesNuevas(), descartadas = E.sugerencias.filter((x) => x.estado === "descartada");
   const estadoFc = !fc ? `<section class="grupo conexion">
       <h3>🔗 Conecta tu Freedcamp</h3>
@@ -2705,10 +2710,20 @@ function vistaPosibles() {
         ? `<button class="btn primario chico" data-crear-sug="${x.id}">＋ Crear tarea</button><button class="btn chico" data-descartar-sug="${x.id}">Descartar</button>`
         : `<button class="btn chico" data-restaurar-sug="${x.id}">↩️ Volver a posibles</button>`}
         ${x.enlace ? `<a class="btn texto chico" href="${esc(x.enlace)}" target="_blank" rel="noopener">Ver en Freedcamp ↗</a>` : ""}</div></article>`;
-  contenido(`${estadoFc}
+  // v3.50 · Tareas de gestión exterior: lo que llega de otras apps + las conexiones posibles
+  const OTRAS = [["TD", "Todoist", "Tareas personales y de equipo"], ["TR", "Trello", "Tableros y tarjetas"], ["AS", "Asana", "Proyectos y tareas"], ["MS", "Microsoft To Do / Planner", "Tareas de Microsoft 365"],
+    ["GT", "Google Tasks / Keep", "Tareas y notas de Google"], ["NO", "Notion", "Notas, bases de datos y tareas"], ["CU", "ClickUp", "Gestión de proyectos"], ["MD", "Monday", "Tableros de trabajo"]];
+  const pestanas = `<div class="segmentado tabs-equipo">${[["recibidas", `📥 Tareas recibidas${nuevas.length ? ` (${nuevas.length})` : ""}`], ["conexiones", "🔌 Conexiones"]].map(([k, v]) => `<button type="button" data-gest-tab="${k}" class="${pest === k ? "activo" : ""}">${v}</button>`).join("")}</div>`;
+  const recibidas = `<p class="ayuda">Tareas que llegan de otras aplicaciones. Tú decides cuáles crear aquí y a quién asignarlas.</p>
+    ${!fc ? `<section class="grupo conexion"><p>Todavía no hay ninguna aplicación conectada.</p><button type="button" class="btn primario" data-gest-tab="conexiones">🔌 Ver conexiones</button></section>` : ""}
     ${nuevas.length ? `<section class="lista-posibles">${nuevas.map(tarjeta).join("")}</section>`
-      : fc ? vacio("📭", "No hay posibles tareas nuevas. Cuando aparezca algo en Freedcamp lo verás aquí.") : ""}
-    ${descartadas.length ? `<details class="grupo"><summary><strong>Descartadas</strong> <span class="subt">${descartadas.length}</span></summary><div class="lista-posibles">${descartadas.map(tarjeta).join("")}</div></details>` : ""}`);
+      : fc ? vacio("📭", "No hay tareas nuevas. Cuando aparezca algo en Freedcamp lo verás aquí.") : ""}
+    ${descartadas.length ? `<details class="grupo"><summary><strong>Descartadas</strong> <span class="subt">${descartadas.length}</span></summary><div class="lista-posibles">${descartadas.map(tarjeta).join("")}</div></details>` : ""}`;
+  const conexiones = `${estadoFc}
+    <section class="grupo"><h3>Otras aplicaciones</h3><p class="ayuda">Conexiones posibles con apps de tareas y notas. Dinos cuál usa tu equipo y se conecta igual que Freedcamp.</p>
+      <div class="lista-apps">${OTRAS.map(([ini, n, d]) => `<div class="app-ext"><span class="conexion-logo">${ini}</span><div class="info"><strong>${n}</strong><small>${d}</small></div><span class="chip-pronto">Próximamente</span></div>`).join("")}</div></section>`;
+  contenido(`${pestanas}${pest === "conexiones" ? conexiones : recibidas}`);
+  $$("[data-gest-tab]").forEach((b) => b.addEventListener("click", () => { E.gestTab = b.dataset.gestTab; vistaPosibles(); }));
   $("#btn-conectar-fc")?.addEventListener("click", modalFreedcamp);
   $("#btn-sincronizar")?.addEventListener("click", (e) => sincronizarAhora(e.currentTarget));
 }
@@ -2847,8 +2862,8 @@ async function vistaEquipo() {
 
 // v3.37 · Pestañas de Equipo: Personas · Seguimiento · Ajustes (las dos últimas solo para administradores)
 function tabsEquipo(act) {
-  if (!esAdmin()) return "";
-  return `<div class="segmentado tabs-equipo">${[["equipo", "👥 Personas"], ["seguimiento", "👁 Seguimiento"], ["ajustes", "⚙️ Ajustes"]]
+  if (!esAdmin()) return `<div class="segmentado tabs-equipo">${[["equipo", "👥 Personas"], ["actividad", "🕘 Actividad"]].map(([k, v]) => `<a href="#${k}" class="${act === k ? "activo" : ""}">${v}</a>`).join("")}</div>`;
+  return `<div class="segmentado tabs-equipo">${[["equipo", "👥 Personas"], ["seguimiento", "👁 Seguimiento"], ["actividad", "🕘 Actividad"], ["ajustes", "⚙️ Ajustes"]]
     .map(([k, v]) => `<a href="#${k}" class="${act === k ? "activo" : ""}">${v}</a>`).join("")}</div>`;
 }
 async function vistaAjustes() {
@@ -5204,6 +5219,13 @@ async function ponerInsignia(n) {
 // ---------- Botón flotante 💬: cada quien lo pone donde le quede mejor (se arrastra y se queda ahí) ----------
 $("#filtro-persona").insertAdjacentHTML("afterend", `<button type="button" class="fab-chats en-barra" id="fab-chats" aria-label="Chats"><svg class="ico-chat" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4.5h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-8.5L6 21v-3.5H5a2 2 0 0 1-2-2v-9a2 2 0 0 1 2-2Z"/></svg><span class="n"></span></button>`);
 $("#fab-chats").before($("#btn-notas"));   // v3.49: notas a la par del botón de mensajes
+// v3.50: gestión exterior, nota de visita e imprimir también van arriba, a la par de las notas
+$("#btn-notas").insertAdjacentHTML("beforebegin", `<button type="button" class="btn-herr en-barra herramienta" id="btn-gestion" aria-label="Tareas de gestión exterior" title="Tareas de gestión exterior"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 13.5 6.5 5h11l2.5 8.5V19a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 19Z"/><path d="M4 13.5h4.5l1.2 2.2h4.6l1.2-2.2H20M12 3.5v6.5M9.5 7.5 12 10l2.5-2.5"/></svg><span class="n"></span></button>
+  <button type="button" class="btn-herr en-barra herramienta no-invitado" id="btn-visita" aria-label="Nota de visita" title="Nota de visita"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 4V2.8h6V4M8.5 9.5h7M8.5 13h7M8.5 16.5h4"/></svg></button>
+  <button type="button" class="btn-herr en-barra herramienta solo-admin" id="btn-imprimir" aria-label="Imprimir tareas" title="Imprimir tareas"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 8V3.5h10V8M7 17H4.5A1.5 1.5 0 0 1 3 15.5v-6A1.5 1.5 0 0 1 4.5 8h15A1.5 1.5 0 0 1 21 9.5v6a1.5 1.5 0 0 1-1.5 1.5H17"/><path d="M7 14h10v6.5H7z"/></svg></button>`);
+$("#btn-gestion").addEventListener("click", () => (location.hash = "posibles"));
+$("#btn-visita").addEventListener("click", () => modalNotaVisita());
+$("#btn-imprimir").addEventListener("click", () => modalImprimir());
 const fabChats = $("#fab-chats");
 const leerPosFab = () => { try { return JSON.parse(localStorage.getItem("pos-chats") || "null"); } catch { return null; } };
 function ubicarFab() {
@@ -5770,7 +5792,7 @@ function modalNuevaClave() {
 // =====================================================================
 //  ARRANQUE
 // =====================================================================
-const VERSION_APP = "3.49";
+const VERSION_APP = "3.50";
 // Versión nueva instalada: se borran los datos guardados de la anterior.
 // La sesión, el tema y los cambios sin enviar se conservan (nadie tiene que volver a entrar).
 try {
