@@ -2309,3 +2309,12 @@ details.plegable > summary small { color: var(--texto-2); font-weight: 500; font
 .mas-persona { flex: none; display: grid; place-items: center; width: 32px; height: 32px; padding: 0; border: 0; border-radius: 50%; background: var(--superficie-2); color: var(--texto-2); cursor: pointer; }
 .mas-persona .flecha-pl { margin: 0; }
 .persona.abierta .mas-persona .flecha-pl { transform: rotate(-135deg) translate(-2px, -2px); }
+
+/* ===== v3.58 · Encabezados ordenados: título a la izquierda junto a la foto y botones pequeños en la misma línea ===== */
+@media (max-width: 860px) {
+  body:not(.en-inicio) .barra h2 { flex-direction: row !important; align-items: center !important; justify-content: flex-start !important; gap: .45rem; flex-wrap: nowrap; text-align: left; overflow: visible; }
+  .barra h2 .titulo-btn, .barra h2 > .btn { flex: none; height: 30px; padding: 0 .65rem !important; font-size: .8rem !important; border-radius: 10px; box-shadow: none !important; margin: 0 !important; }
+  .barra h2 .titulo-btn.primario { padding: 0 .7rem !important; }
+  .barra .barra-acciones select { height: 34px; padding-top: 0; padding-bottom: 0; font-size: .82rem; max-width: 118px; }
+}
+@media (max-width: 860px) { body.ancho .barra { padding-left: .9rem; padding-right: .9rem; } }
