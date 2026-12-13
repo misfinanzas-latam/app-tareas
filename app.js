@@ -179,7 +179,7 @@ aplicarApariencia();
 const E = {
   yo: null, perfiles: [], proyectos: [], tareas: [], miembros: [], secciones: [],
   etiquetas: [], tareaEtiquetas: [], coasig: [], filtros: [], plantillas: [], recordatorios: [],
-  feriados: [], conteos: [], enLinea: new Map(), misLecturas: new Map(), lecturas: new Map(),
+  feriados: [], conteos: [], enLinea: new Map(), misLecturas: new Map(), lecturas: new Map(), recep: new Map(),
   vista: "hoy", proyectoId: null, pestañaProy: "lista", verTerminados: false,
   persona: "yo", personaProy: "todos",
   calModo: "mes", personaCal: "todos", calRangos: false, calMes: hoy().slice(0, 7), calDia: hoy(), calSemana: lunesDe(hoy()),
@@ -216,7 +216,7 @@ const puedeEditar = (t) => esAdmin() || t.creado_por === E.yo.id || asignadaA(t,
 function avatarEstado(t, p) {
   if (!E.lecturas || p.id === E.yo?.id || hecha(t)) return avatar(p);
   const e = estadoLectura(t, p.id, E.lecturas);
-  const [cls, txt] = e.clase === "sin-leer" ? ["av-sin", "aún no la abre"] : e.clase === "cambio" ? ["av-cambio", "la vio antes del último cambio"]
+  const [cls, txt] = e.clase === "sin-leer" ? ["av-sin", "aún no la recibe"] : e.clase === "recibida" ? ["av-recibida", `la recibió ${cuandoCorto(e.recibido)} · aún no la abre`] : e.clase === "cambio" ? ["av-cambio", "la vio antes del último cambio"]
     : t.estado === "en_progreso" ? ["av-trabajando", `la vio (${cuandoCorto(e.visto)}) · en progreso`] : ["av-visto", `la vio ${cuandoCorto(e.visto)}`];
   return `<span class="av-est ${cls}" title="${esc(p.nombre.split(" ")[0])}: ${txt}">${avatar(p)}</span>`;
 }
@@ -381,7 +381,8 @@ async function cargarTodo() {
     sb.from("feriados").select("fecha,nombre").order("fecha"),
     sb.from("conteo_comentarios").select("tarea_id,comentarios,adjuntos,ultimo").limit(20000),
     sb.from("lecturas").select("tarea_id,usuario_id,visto").limit(20000),   // v3.32: también las de las demás personas de mis tareas
-  ]).catch(() => [{}, {}, {}]);
+    sb.from("recepciones").select("tarea_id,usuario_id,recibido,abierta").limit(20000),   // v3.41: constancia de recepción
+  ]).catch(() => [{}, {}, {}, {}]);
   const r = await Promise.all(consultas);
   const err = r.find((x) => x.error)?.error;
   if (err && esErrorRed(err)) {
@@ -393,7 +394,8 @@ async function cargarTodo() {
   }
   if (err) aviso("Error al cargar: " + errorTexto(err), true);
   [E.perfiles, E.proyectos, E.tareas, E.miembros, E.secciones, E.etiquetas, E.tareaEtiquetas, E.filtros, E.plantillas, E.recordatorios, E.coasig] = r.map((x) => x.data || []);
-  const [fe, co, le] = await extras;
+  const [fe, co, le, rc] = await extras;
+  if (rc?.data && !rc.error) { E.recep = new Map(rc.data.map((x) => [`${x.tarea_id}:${x.usuario_id}`, x])); setTimeout(marcarRecibidas, 1500); }
   if (le?.data && !le.error) {
     E.lecturas = new Map(le.data.map((x) => [`${x.tarea_id}:${x.usuario_id}`, x]));
     E.misLecturas = new Map(le.data.filter((x) => x.usuario_id === E.yo.id).map((x) => [x.tarea_id, x.visto]));
@@ -480,6 +482,9 @@ function suscribirCambios() {
       clearTimeout(recargaPosibles); recargaPosibles = setTimeout(() => cargarIntegraciones().then(render), 600); });
   // Feriados (cambian las repeticiones) y lecturas (página de seguimiento del admin)
   canal.on("postgres_changes", { event: "*", schema: "public", table: "feriados" }, () => recargarFeriados().then(() => render()));
+  canal.on("postgres_changes", { event: "*", schema: "public", table: "recepciones" }, (p) => {
+    const x = p.new; if (x?.tarea_id && x.usuario_id) { E.recep.set(`${x.tarea_id}:${x.usuario_id}`, x); lecturaCambio(x); }
+  });
   canal.on("postgres_changes", { event: "*", schema: "public", table: "lecturas" }, (p) => {
     const x = p.new; if (x?.usuario_id && x.usuario_id === E.yo?.id) { E.misLecturas.set(x.tarea_id, x.visto); pintarPuntosChat(x.tarea_id); contarSinLeer(); }
     if (x?.tarea_id && x.usuario_id) { E.lecturas.set(`${x.tarea_id}:${x.usuario_id}`, x); lecturaCambio(x); }
@@ -549,6 +554,7 @@ function leerRuta() {
     if (t && !hecha(t) && puedeEditar(t)) setTimeout(() => alternarCompleta(t.id), 300); else if (!t) aviso("No se encontró la tarea", true); }
   else if (h === "buscar-ya") { history.replaceState(null, "", "#inicio"); E.vista = "inicio"; setTimeout(() => $("#rapida-texto").focus(), 400); }
   else if (h === "historial") { abrir = "historial"; E.vista = "inicio"; }
+  else if (h === "imprimir") { abrir = "imprimir"; E.vista = "inicio"; }
   else if (h === "nueva") { abrir = "nueva"; E.vista = "inicio"; }
   else if (h === "pendientes") { abrir = "pendientes"; E.vista = "inicio"; }
   else if (VISTAS.includes(h)) E.vista = h;
@@ -558,6 +564,7 @@ function leerRuta() {
   if (abrir === "nueva") { history.replaceState(null, "", "#inicio"); if (!esInvitado()) modalTarea(); }
   else if (abrir === "pendientes") { history.replaceState(null, "", "#inicio"); setTimeout(abrirPendientes, 500); }
   else if (abrir === "historial") { history.replaceState(null, "", "#inicio"); modalHistorial(); }
+  else if (abrir === "imprimir") { history.replaceState(null, "", "#inicio"); if (esAdmin()) modalImprimir(); else aviso("La impresión es solo para la administración", true); }
   else if (abrir?.startsWith("chat:")) { history.replaceState(null, "", "#inicio"); abrirChat(tarea(abrir.slice(5))); }
   else if (abrir) {
     history.replaceState(null, "", "#inicio");
@@ -964,28 +971,49 @@ document.addEventListener("keydown", (e) => { if (e.key === "Enter" && e.target.
 function popEstado(tid, el) {
   $("#pop-estado")?.remove();
   const t = tarea(tid); if (!t) return;
+  const seg = (x) => x ? new Date(x).toLocaleString("es", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", second: "2-digit" }) : "—";
   const filas = asignadosDe(t).map(perfil).filter(Boolean).map((p) => {
     let txt, cls = "";
+    const r = E.recep.get(`${t.id}:${p.id}`), con = E.estadoEquipo?.[p.id]?.visto;
     if (p.id === E.yo.id) txt = "Tú";
     else {
       const e = estadoLectura(t, p.id, E.lecturas || new Map());
-      if (e.clase === "sin-leer") { txt = "Aún no la abre"; cls = "pe-sin"; }
-      else if (e.clase === "cambio") { txt = `Vio una versión anterior (${fechaHora(e.visto)}) · no ha visto el último cambio`; cls = "pe-cambio"; }
-      else if (t.estado === "en_progreso" && !hecha(t)) { txt = `Vista ${fechaHora(e.visto)} · tarea en progreso`; cls = "pe-trabajando"; }
-      else { txt = `Vista ${fechaHora(e.visto)}`; cls = "pe-visto"; }
+      if (e.clase === "sin-leer") { txt = `Aún no la recibe${con ? ` · última conexión ${fechaHora(con)}` : ""}`; cls = "pe-sin"; }
+      else if (e.clase === "recibida") { txt = "Recibida · aún no la abre"; cls = "pe-recibida"; }
+      else if (e.clase === "cambio") { txt = "Vio una versión anterior · no ha visto el último cambio"; cls = "pe-cambio"; }
+      else if (t.estado === "en_progreso" && !hecha(t)) { txt = "Vista · tarea en progreso"; cls = "pe-trabajando"; }
+      else { txt = "Vista"; cls = "pe-visto"; }
     }
-    return `<div class="pe-fila ${cls}">${avatarEstado(t, p)}<div class="pe-txt"><strong>${esc(p.nombre)}${p.id === t.asignado_a ? " ★" : ""}</strong><small>${txt}</small></div></div>`;
+    const l = E.lecturas?.get(`${t.id}:${p.id}`);
+    const constancia = p.id === E.yo.id || !(r || l) ? "" : `<span class="pe-const">📥 Recibida: ${seg(r?.recibido)}<br>👁 Abierta 1.ª vez: ${seg(r?.abierta)}<br>🕘 Última vista: ${seg(l?.visto)}</span>`;
+    return `<div class="pe-fila ${cls}">${avatarEstado(t, p)}<div class="pe-txt"><strong>${esc(p.nombre)}${p.id === t.asignado_a ? " ★" : ""}</strong><small>${txt}</small>${constancia}</div></div>`;
   }).join("");
   document.body.insertAdjacentHTML("beforeend", `<div id="pop-estado" class="pop-estado" role="dialog" aria-label="Quién vio la tarea">
-    <div class="pe-tit">¿Quién la vio?</div>${filas}
-    <div class="pe-leyenda"><span class="pe-l pe-visto">✓ vista</span><span class="pe-l pe-trabajando">▶ en progreso</span><span class="pe-l pe-cambio">! falta ver cambio</span><span class="pe-l pe-sin">sin abrir</span></div></div>`);
+    <div class="pe-tit">¿Quién la recibió y la vio?</div>${filas}
+    <div class="pe-leyenda"><span class="pe-l pe-recibida">✓✓ recibida</span><span class="pe-l pe-visto">✓ vista</span><span class="pe-l pe-trabajando">▶ en progreso</span><span class="pe-l pe-cambio">! falta ver cambio</span><span class="pe-l pe-sin">sin recibir</span></div></div>`);
   const pop = $("#pop-estado"), r = el.getBoundingClientRect();
   const arriba = r.bottom + pop.offsetHeight + 12 > innerHeight;
   pop.style.top = Math.max(10, arriba ? r.top - pop.offsetHeight - 8 : r.bottom + 8) + "px";
   pop.style.left = Math.max(10, Math.min(r.left + r.width / 2 - pop.offsetWidth / 2, innerWidth - pop.offsetWidth - 10)) + "px";
   const cerrar = (ev) => { if (ev.type === "click" && ev.target.closest("#pop-estado")) return; pop.remove(); document.removeEventListener("click", cerrar, true); removeEventListener("scroll", cerrar, true); };
   setTimeout(() => { document.addEventListener("click", cerrar, true); addEventListener("scroll", cerrar, true); }, 0);
+  // La última conexión de cada persona (para saber si entró a la app y no la abrió)
+  if (!E.estadoEquipo && !popEstado.cargando) {
+    popEstado.cargando = true;
+    sb.rpc("estado_equipo").then(({ data }) => { popEstado.cargando = false; if (!data) return; E.estadoEquipo = Object.fromEntries(data.map((x) => [x.usuario_id, x]));
+      if ($("#pop-estado")) popEstado(tid, el); });
+  }
 }
+// v3.41 · Constancia: la app anota sola qué tareas asignadas ya le llegaron a esta persona (una sola vez por tarea)
+async function marcarRecibidas() {
+  if (!E.yo || !navigator.onLine) return;
+  const ids = E.tareas.filter((t) => !t.archivada && asignadaA(t, E.yo.id) && !E.recep.has(`${t.id}:${E.yo.id}`)).map((t) => t.id).slice(0, 500);
+  if (!ids.length) return;
+  const { error } = await sb.rpc("marcar_recibidas", { ids });
+  if (!error) { const ahora = new Date().toISOString(); ids.forEach((id) => { const k = `${id}:${E.yo.id}`; if (!E.recep.has(k)) E.recep.set(k, { tarea_id: id, usuario_id: E.yo.id, recibido: ahora }); }); }
+}
+setInterval(marcarRecibidas, 60000);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) setTimeout(marcarRecibidas, 1500); });
 // v3.39 · Ficha de solo lectura de la tarea (lo que se ve al tocarla)
 function vistaTareaHTML(t) {
   const p = proyecto(t.proyecto_id), s = seccion(t.seccion_id), etq = etiquetasDe(t.id), h = hoy();
@@ -994,7 +1022,7 @@ function vistaTareaHTML(t) {
     .map((x) => `<span class="vt-persona">${avatarEstado(t, x)}<span>${esc(x.nombre.split(" ")[0])}${x.id === t.asignado_a ? " ★" : ""}</span></span>`).join("");
   const vence = t.fecha_limite ? `<span class="${!hecha(t) && t.fecha_limite < h ? "rojo-t" : ""}">${formatoFecha(t.fecha_limite)}${t.hora ? " · " + horaCorta(t.hora) : ""}</span>` : "Sin fecha";
   return `<div class="vista-tarea">
-    <div class="vt-cab"><span class="vt-tit">Información</span><button type="button" class="btn chico vt-editar" data-editar-tarea>✏️ Editar</button></div>
+    <div class="vt-cab"><span class="vt-tit">Información</span><span class="vt-botones">${esAdmin() ? `<button type="button" class="btn chico vt-editar" data-imprimir-tarea="${t.id}">🖨️ Imprimir</button>` : ""}<button type="button" class="btn chico vt-editar" data-editar-tarea>✏️ Editar</button></span></div>
     ${t.descripcion ? `<p class="vt-desc">${esc(t.descripcion)}</p>` : ""}
     ${fila("📅", "Vence", vence)}
     ${fila("👥", "Personas", personas || "—")}
@@ -1969,6 +1997,149 @@ async function descargarHistorial(btn) {
   } catch (err) { try { w?.close(); } catch {} btn.disabled = false; btn.textContent = "📄 Generar PDF"; aviso(errorTexto(err), true); }
 }
 
+// ---------- v3.41 · Imprimir tareas (solo administración): lista general o detalle, con fecha y hora ----------
+function modalImprimir() {
+  if (!esAdmin()) return aviso("La impresión es solo para la administración", true);
+  const st = E.imp || (E.imp = { formato: "lista", persona: "todos", proyecto: "", estado: "pendientes", desde: "", hasta: "", chat: true, historial: true, constancia: true, quitadas: new Set() });
+  const opts = (lista, val) => lista.map(([k, v]) => `<option value="${esc(k)}" ${val === k ? "selected" : ""}>${esc(v)}</option>`).join("");
+  abrirModal(cabezaModal("🖨️ Imprimir tareas", "Solo administración · con fecha y hora") + `<div class="modal-cuerpo imp-cuerpo">
+    <div class="segmentado imp-formato">${[["lista", "📋 Lista general"], ["detalle", "📄 Detalle de cada tarea"]].map(([k, v]) => `<button type="button" data-imp-formato="${k}" class="${st.formato === k ? "activo" : ""}">${v}</button>`).join("")}</div>
+    <div class="imp-filtros">
+      <label>Persona<select id="imp-persona">${opts([["todos", "Todo el equipo"], ...E.perfiles.map((p) => [p.id, p.nombre])], st.persona)}</select></label>
+      <label>Proyecto<select id="imp-proyecto">${opts([["", "Todos"], ["-", "Sin proyecto"], ...E.proyectos.map((p) => [p.id, p.nombre])], st.proyecto)}</select></label>
+      <label>Estado<select id="imp-estado">${opts([["pendientes", "Pendientes"], ["completadas", "Completadas"], ["todas", "Todas"]], st.estado)}</select></label>
+      <label>Vence desde<input type="date" id="imp-desde" value="${st.desde}" /></label>
+      <label>Vence hasta<input type="date" id="imp-hasta" value="${st.hasta}" /></label>
+    </div>
+    <div class="imp-incluir" id="imp-incluir">
+      <label class="check-inline"><input type="checkbox" id="imp-constancia" ${st.constancia ? "checked" : ""}/> Constancia de recepción (recibida, abierta, última vista)</label>
+      <label class="check-inline"><input type="checkbox" id="imp-historial" ${st.historial ? "checked" : ""}/> Historial de cambios</label>
+      <label class="check-inline"><input type="checkbox" id="imp-chat" ${st.chat ? "checked" : ""}/> Mensajes del chat</label>
+    </div>
+    <div class="imp-lista-cab"><strong id="imp-cuenta"></strong><span><button type="button" class="btn texto chico" data-imp-todas="1">Marcar todas</button><button type="button" class="btn texto chico" data-imp-todas="0">Ninguna</button></span></div>
+    <div class="imp-lista" id="imp-lista"></div>
+    <div class="modal-pie"><div class="der"><button type="button" class="btn" data-cerrar>Cancelar</button><button type="button" class="btn primario" id="imp-ir">🖨️ Imprimir</button></div></div>
+  </div>`);
+  const elegidas = () => {
+    const h = hoy();
+    return E.tareas.filter((t) => !t.archivada
+      && (st.estado === "todas" || (st.estado === "completadas" ? hecha(t) : !hecha(t)))
+      && (st.persona === "todos" || asignadaA(t, st.persona))
+      && (!st.proyecto || (st.proyecto === "-" ? !t.proyecto_id : t.proyecto_id === st.proyecto))
+      && (!st.desde || (t.fecha_limite && t.fecha_limite >= st.desde))
+      && (!st.hasta || (t.fecha_limite && t.fecha_limite <= st.hasta)))
+      .sort((a, b) => (a.fecha_limite || "9999").localeCompare(b.fecha_limite || "9999") || a.titulo.localeCompare(b.titulo, "es"));
+  };
+  const pintar = () => {
+    const ts = elegidas(), marcadas = ts.filter((t) => !st.quitadas.has(t.id));
+    $("#imp-incluir").classList.toggle("oculto", st.formato !== "detalle");
+    $("#imp-cuenta").textContent = `${marcadas.length} de ${ts.length} ${ts.length === 1 ? "tarea" : "tareas"}`;
+    $("#imp-ir").textContent = `🖨️ Imprimir (${marcadas.length})`; $("#imp-ir").disabled = !marcadas.length;
+    $("#imp-lista").innerHTML = ts.map((t) => `<label class="imp-fila"><input type="checkbox" data-imp-t="${t.id}" ${st.quitadas.has(t.id) ? "" : "checked"} />
+      <span><strong>${esc(t.titulo)}</strong><small>${[t.fecha_limite ? formatoFecha(t.fecha_limite) : "Sin fecha", asignadosDe(t).map((u) => perfil(u)?.nombre.split(" ")[0]).filter(Boolean).join(", "), proyecto(t.proyecto_id)?.nombre].filter(Boolean).map(esc).join(" · ")}</small></span></label>`).join("")
+      || `<p class="suave">No hay tareas con esos filtros.</p>`;
+  };
+  const c = $("#modal-cuerpo");
+  c.querySelector(".imp-cuerpo").addEventListener("change", (e) => {
+    const x = e.target;
+    if (x.dataset.impT) { x.checked ? st.quitadas.delete(x.dataset.impT) : st.quitadas.add(x.dataset.impT); return pintar(); }
+    const mapa = { "imp-persona": "persona", "imp-proyecto": "proyecto", "imp-estado": "estado", "imp-desde": "desde", "imp-hasta": "hasta" };
+    if (mapa[x.id]) { st[mapa[x.id]] = x.value; st.quitadas.clear(); return pintar(); }
+    if (x.id === "imp-chat" || x.id === "imp-historial" || x.id === "imp-constancia") st[x.id.slice(4)] = x.checked;
+  });
+  c.querySelector(".imp-cuerpo").addEventListener("click", (e) => {
+    const f = e.target.closest("[data-imp-formato]"); if (f) { st.formato = f.dataset.impFormato; c.querySelectorAll("[data-imp-formato]").forEach((b) => b.classList.toggle("activo", b === f)); return pintar(); }
+    const tod = e.target.closest("[data-imp-todas]"); if (tod) { if (tod.dataset.impTodas === "1") st.quitadas.clear(); else elegidas().forEach((t) => st.quitadas.add(t.id)); return pintar(); }
+  });
+  $("#imp-ir").onclick = () => {
+    const ids = elegidas().filter((t) => !st.quitadas.has(t.id)).map((t) => t.id);
+    const txtFiltros = [st.persona === "todos" ? "Todo el equipo" : perfil(st.persona)?.nombre, st.proyecto ? (st.proyecto === "-" ? "Sin proyecto" : proyecto(st.proyecto)?.nombre) : "Todos los proyectos",
+      { pendientes: "Pendientes", completadas: "Completadas", todas: "Todas" }[st.estado], st.desde && `vence desde ${fechaCorta(st.desde)}`, st.hasta && `hasta ${fechaCorta(st.hasta)}`].filter(Boolean).join(" · ");
+    imprimirTareas(ids, { formato: st.formato, chat: st.chat, historial: st.historial, constancia: st.constancia, filtros: txtFiltros });
+  };
+  pintar();
+}
+async function imprimirTareas(ids, o) {
+  if (!esAdmin()) return aviso("La impresión es solo para la administración", true);
+  const w = window.open("", "_blank");   // se abre ya (con el toque) para que el navegador no la bloquee
+  if (w) w.document.write("<p style='font:15px system-ui;padding:2rem'>Preparando el reporte…</p>");
+  try {
+    const ts = ids.map(tarea).filter(Boolean);
+    const ahora = new Date();
+    const f = (x) => x ? new Date(x).toLocaleString("es", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit" }) : "—";
+    const fd = (d) => d ? fecha(d).toLocaleDateString("es", { day: "2-digit", month: "2-digit", year: "numeric" }) : "—";
+    const nom = (u) => esc(perfil(u)?.nombre || "—");
+    const lotes = async (tabla, campos, orden) => { const out = [];
+      for (let i = 0; i < ts.length; i += 150) {
+        const { data, error } = await sb.from(tabla).select(campos).in("tarea_id", ts.slice(i, i + 150).map((t) => t.id)).order(orden);
+        if (error) throw error; out.push(...(data || []));
+      } return out; };
+    const detalle = o.formato === "detalle";
+    const coms = detalle && o.chat ? await lotes("comentarios", "tarea_id,texto,autor_id,autor_externo,creado,archivo_nombre,foto_path", "creado") : [];
+    const acts = detalle && o.historial ? await lotes("actividad", "tarea_id,usuario_id,accion,detalle,creado", "creado") : [];
+    const porT = (lista) => { const m = {}; lista.forEach((x) => (m[x.tarea_id] ||= []).push(x)); return m; };
+    const cT = porT(coms), aT = porT(acts);
+    const constancia = (t) => asignadosDe(t).map((u) => { const r = E.recep.get(`${t.id}:${u}`), l = E.lecturas.get(`${t.id}:${u}`);
+      return { u, recibido: r?.recibido, abierta: r?.abierta, vista: l?.visto }; });
+    const estadoTxt = (t) => hecha(t) ? "Completada" : ESTADOS[t.estado] || t.estado;
+    let cuerpo;
+    if (!detalle) {
+      cuerpo = `<table class="lista"><thead><tr><th>#</th><th>Tarea</th><th>Proyecto</th><th>Responsables</th><th>Estado</th><th>Vence</th><th>Creada</th><th>Constancia (recibida / abierta)</th></tr></thead><tbody>${ts.map((t, i) => `<tr>
+        <td>${i + 1}</td><td class="tit">${esc(t.titulo)}${t.freedcamp_id ? " <span class='fc'>F</span>" : ""}</td><td>${esc(proyecto(t.proyecto_id)?.nombre || "—")}</td>
+        <td>${asignadosDe(t).map((u) => nom(u) + (u === t.asignado_a ? " ★" : "")).join("<br>") || "—"}</td><td>${estadoTxt(t)}${hecha(t) && t.completada_en ? `<br><small>${f(t.completada_en)}</small>` : ""}</td>
+        <td>${fd(t.fecha_limite)}${t.hora ? " " + horaCorta(t.hora) : ""}</td><td><small>${f(t.creado)}</small></td>
+        <td><small>${constancia(t).map((x) => `${nom(x.u).split(" ")[0]}: ${x.recibido ? f(x.recibido) : "no recibida"} / ${x.abierta ? f(x.abierta) : x.vista ? f(x.vista) : "no abierta"}`).join("<br>") || "—"}</small></td></tr>`).join("")}</tbody></table>`;
+    } else {
+      cuerpo = ts.map((t, i) => { const subs = subtareasDe(t.id), p = proyecto(t.proyecto_id), s = seccion(t.seccion_id);
+        return `<section class="tarea"><h2><span class="folio">${i + 1}</span>${esc(t.titulo)}</h2>
+        <table class="datos"><tr><th>Proyecto</th><td>${esc(p?.nombre || "Sin proyecto")}${s ? " › " + esc(s.nombre) : ""}</td><th>Estado</th><td>${estadoTxt(t)}</td></tr>
+          <tr><th>Responsables</th><td>${asignadosDe(t).map((u) => nom(u) + (u === t.asignado_a ? " ★" : "")).join(", ") || "—"}</td><th>Prioridad</th><td>${esc((PRIORIDADES[t.prioridad] || "").split(" · ")[1] || "—")}</td></tr>
+          <tr><th>Creada por</th><td>${nom(t.creado_por)} · ${f(t.creado)}</td><th>Vence</th><td>${fd(t.fecha_limite)}${t.hora ? " " + horaCorta(t.hora) : ""}</td></tr>
+          <tr><th>Completada</th><td>${hecha(t) && t.completada_en ? f(t.completada_en) : "—"}</td><th>Freedcamp</th><td>${t.freedcamp_id ? "Enlazada" : "No"}</td></tr>
+          ${t.repetir && t.repetir !== "no" ? `<tr><th>Repetición</th><td colspan="3">${esc(textoRepeticion(t))}</td></tr>` : ""}</table>
+        ${t.descripcion ? `<p class="desc">${esc(t.descripcion)}</p>` : ""}
+        ${subs.length ? `<h3>Subtareas</h3><ul>${subs.map((x) => `<li>${hecha(x) ? "☑" : "☐"} ${esc(x.titulo)}</li>`).join("")}</ul>` : ""}
+        ${o.constancia ? `<h3>Constancia de recepción</h3><table class="tabla"><tr><th>Persona</th><th>Recibida en su app</th><th>Abierta por primera vez</th><th>Última vez que la vio</th></tr>
+          ${constancia(t).map((x) => `<tr><td>${nom(x.u)}</td><td>${f(x.recibido)}</td><td>${x.abierta ? f(x.abierta) : "—"}</td><td>${f(x.vista)}</td></tr>`).join("")}</table>` : ""}
+        ${o.historial ? `<h3>Historial de cambios</h3>${(aT[t.id] || []).length ? `<table class="tabla"><tr><th>Fecha y hora</th><th>Quién</th><th>Qué hizo</th></tr>${aT[t.id].map((a) => `<tr><td>${f(a.creado)}</td><td>${nom(a.usuario_id)}</td><td>${esc(a.accion)}${a.detalle ? ": " + esc(a.detalle) : ""}</td></tr>`).join("")}</table>` : "<p class='suave'>Sin cambios registrados.</p>"}` : ""}
+        ${o.chat ? `<h3>Mensajes del chat</h3>${(cT[t.id] || []).length ? `<table class="tabla"><tr><th>Fecha y hora</th><th>Autor</th><th>Mensaje</th></tr>${cT[t.id].map((c) => `<tr><td>${f(c.creado)}</td><td>${esc(perfil(c.autor_id)?.nombre || c.autor_externo || "—")}</td><td>${esc(c.texto || "")}${c.foto_path ? `<br>📎 ${esc(c.archivo_nombre || String(c.foto_path).split("/").pop())}` : ""}</td></tr>`).join("")}</table>` : "<p class='suave'>Sin mensajes.</p>"}` : ""}
+        </section>`; }).join("");
+    }
+    // Huella del contenido: si alguien cambia el texto impreso, ya no coincide con la que genera la app
+    const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(cuerpo + ahora.toISOString()));
+    const huella = [...new Uint8Array(bytes)].slice(0, 6).map((b) => b.toString(16).padStart(2, "0")).join("").toUpperCase().replace(/(.{4})(?=.)/g, "$1-");
+    const pie = `${esc(E.equipo?.nombre || "")} · Impreso por ${esc(E.yo.nombre)} el ${f(ahora)} · Huella ${huella}`;
+    const html = `<!DOCTYPE html><html lang="es"><head><meta charset="utf-8"><title>Reporte de tareas ${f(ahora)}</title><style>
+      @page { size: ${detalle ? "portrait" : "landscape"}; margin: 14mm 12mm 16mm; }
+      body { font: 11px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: #111; margin: 0; }
+      header { display: flex; justify-content: space-between; align-items: flex-end; border-bottom: 2px solid #111; padding-bottom: 6px; margin-bottom: 10px; }
+      header h1 { font-size: 17px; margin: 0; } header .meta { text-align: right; font-size: 10px; color: #444; }
+      .filtros { font-size: 10px; color: #444; margin-bottom: 8px; }
+      table { border-collapse: collapse; width: 100%; } th, td { border: 1px solid #bbb; padding: 4px 5px; vertical-align: top; text-align: left; }
+      th { background: #f1f1f1; font-weight: 700; } .lista td.tit, .tarea h2 { text-transform: uppercase; } .lista tr { break-inside: avoid; }
+      .tarea { break-inside: avoid-page; margin-bottom: 14px; padding-bottom: 8px; border-bottom: 1px dashed #999; }
+      .tarea h2 { font-size: 13px; margin: 6px 0; } .folio { display: inline-block; min-width: 22px; margin-right: 6px; padding: 1px 6px; border-radius: 4px; background: #111; color: #fff; font-size: 11px; text-align: center; }
+      .tarea h3 { font-size: 11px; margin: 8px 0 3px; text-transform: uppercase; letter-spacing: .04em; color: #333; }
+      .datos th { width: 15%; } .desc { white-space: pre-wrap; margin: 6px 0; } .suave { color: #666; margin: 2px 0; }
+      .fc { display: inline-block; width: 13px; height: 13px; border-radius: 50%; background: #16a34a; color: #fff; font-size: 8px; text-align: center; line-height: 13px; font-weight: 800; }
+      footer { position: fixed; bottom: 0; left: 0; right: 0; font-size: 9px; color: #555; border-top: 1px solid #bbb; padding-top: 3px; background: #fff; }
+      body { padding-bottom: 26px; } @media print { body { padding-bottom: 0; } footer { bottom: -9mm; } }
+      .firmas { display: flex; gap: 40px; margin-top: 28px; } .firmas div { flex: 1; border-top: 1px solid #111; padding-top: 3px; text-align: center; font-size: 10px; }
+    </style></head><body>
+      <header><div><h1>Reporte de tareas${detalle ? " · detalle" : ""}</h1><div>${esc(E.equipo?.nombre || "")}</div></div>
+        <div class="meta">Impreso por <b>${esc(E.yo.nombre)}</b><br>${f(ahora)}<br>${ts.length} ${ts.length === 1 ? "tarea" : "tareas"} · Huella ${huella}</div></header>
+      <div class="filtros">Filtros: ${esc(o.filtros || "—")}${detalle ? ` · Incluye: ${[o.constancia && "constancia de recepción", o.historial && "historial", o.chat && "chat"].filter(Boolean).join(", ") || "solo datos"}` : ""}</div>
+      ${cuerpo || "<p>No hay tareas.</p>"}
+      <div class="firmas"><div>Elaboró</div><div>Revisó</div><div>Recibió</div></div>
+      <footer>${pie}</footer>
+      <script>setTimeout(function(){print()},500)<\/script></body></html>`;
+    if (w && !w.closed) { w.document.open(); w.document.write(html); w.document.close(); }
+    else {
+      const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([html], { type: "text/html" })); a.download = `reporte-tareas-${isoLocal(ahora)}.html`; a.click();
+      aviso("🖨️ Se descargó el reporte: ábrelo y elige Imprimir");
+    }
+  } catch (err) { try { w?.close(); } catch {} aviso(errorTexto(err), true); }
+}
 // ---------- v3.34 · Escritorio: la hoja de Google del equipo dentro de la app ----------
 function vistaEscritorio() {
   titulo("Escritorio");
@@ -2431,7 +2602,8 @@ const haceCuanto = (ts) => { if (!ts) return ""; const m = Math.round((Date.now(
 // Estado de lectura de una persona en una tarea: leída, vio una versión anterior o sin leer
 function estadoLectura(t, uid, lecturas) {
   const l = lecturas.get(`${t.id}:${uid}`), cambio = t.cambiado || t.creado;
-  if (!l) return { clase: "sin-leer", txt: "Sin leer", orden: 0 };
+  if (!l) { const r = E.recep?.get(`${t.id}:${uid}`);
+    return r ? { clase: "recibida", txt: `Recibida ${fechaHora(r.recibido)} · aún no la abre`, orden: 0.5, recibido: r.recibido } : { clase: "sin-leer", txt: "Sin recibir", orden: 0 }; }
   if (cambio && l.visto < cambio && t.cambiado_por !== uid) return { clase: "cambio", txt: `Vio antes del cambio de ${fechaHora(cambio)}`, orden: 1, visto: l.visto };
   return { clase: "leida", txt: `Leída ${fechaHora(l.visto)}`, orden: 2, visto: l.visto };
 }
@@ -2471,7 +2643,7 @@ async function vistaSeguimiento() {
       const personas = asignadosDe(t).filter((u) => u !== E.yo.id && (st.persona === "todos" || u === st.persona));
       if (!personas.length) continue;
       const estados = personas.map((u) => ({ u, ...estadoLectura(t, u, lecturas) }));
-      const pasa = st.filtro === "todas" || estados.some((x) => st.filtro === "pendientes" ? x.clase !== "leida" : x.clase === st.filtro);
+      const pasa = st.filtro === "todas" || estados.some((x) => st.filtro === "pendientes" ? x.clase !== "leida" : st.filtro === "sin-leer" ? ["sin-leer", "recibida"].includes(x.clase) : x.clase === st.filtro);
       if (pasa) filas.push({ t, estados, orden: Math.min(...estados.map((x) => x.orden)) });
     }
     filas.sort((a, b) => a.orden - b.orden || (a.t.fecha_limite || "9999").localeCompare(b.t.fecha_limite || "9999"));
@@ -2480,7 +2652,7 @@ async function vistaSeguimiento() {
         <div class="fl-titulo"><strong>${esc(t.titulo)}</strong><small>${[t.fecha_limite && `📅 ${formatoFecha(t.fecha_limite)}`, proyecto(t.proyecto_id)?.nombre && esc(proyecto(t.proyecto_id).nombre),
           perfil(t.creado_por) && `creada por ${esc(perfil(t.creado_por).nombre.split(" ")[0])}`].filter(Boolean).join(" · ")}</small></div>
         <div class="fl-personas">${estados.map((x) => `<span class="lectura ${x.clase}" title="${esc(x.txt)}">${avatar(perfil(x.u))}<span>${esc(perfil(x.u)?.nombre.split(" ")[0] || "")}
-          <em>${x.clase === "leida" ? "✓✓ " + esc(fechaHora(x.visto)) : x.clase === "cambio" ? "✓ vio antes del cambio" : "sin leer"}</em></span></span>`).join("")}</div></div>`).join("")
+          <em>${x.clase === "leida" ? "✓✓ " + esc(fechaHora(x.visto)) : x.clase === "cambio" ? "✓ vio antes del cambio" : x.clase === "recibida" ? "recibida " + esc(fechaHora(x.recibido)) : "sin recibir"}</em></span></span>`).join("")}</div></div>`).join("")
       || vacio("📬", st.filtro === "pendientes" ? "Todo leído: nadie tiene tareas sin ver." : "No hay tareas con ese filtro.");
   };
   const cargar = async () => {
@@ -3089,6 +3261,8 @@ $("#modal-cuerpo").addEventListener("click", (e) => {
 });
 $("#modal-cuerpo").addEventListener("click", (e) => { if (e.target.closest("[data-cerrar]")) cerrarModal(); });
 $("#modal-cuerpo").addEventListener("click", (e) => {
+  const imp = e.target.closest("[data-imprimir-tarea]");
+  if (imp) { imprimirTareas([imp.dataset.imprimirTarea], { formato: "detalle", chat: true, historial: true, constancia: true, filtros: "Tarea individual" }); return; }
   if (e.target.closest("[data-editar-tarea]")) { $("#modal-cuerpo").classList.remove("modo-ver"); $("#modal-cuerpo .modal-cuerpo")?.scrollTo({ top: 0, behavior: "smooth" }); return; }
   if (!e.target.closest("[data-editar-titulo]")) return;
   const i = $("#form-tarea [name=titulo]"); if (!i) return;
@@ -4825,7 +4999,7 @@ function modalNuevaClave() {
 // =====================================================================
 //  ARRANQUE
 // =====================================================================
-const VERSION_APP = "3.40";
+const VERSION_APP = "3.41";
 // Versión nueva instalada: se borran los datos guardados de la anterior.
 // La sesión, el tema y los cambios sin enviar se conservan (nadie tiene que volver a entrar).
 try {
