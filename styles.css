@@ -2352,3 +2352,13 @@ details.plegable > summary small { color: var(--texto-2); font-weight: 500; font
 :root[data-tono="intermedio"] .barra-inferior { background: linear-gradient(180deg, rgb(88 95 106 / .55), rgb(66 72 82 / .45)); }
 :root[data-tono="intermedio"] .buscador-global:not(.despierta) { background-color: rgb(70 76 86 / .6); }
 .nd-cab #nota-visita { margin-right: .1rem; }
+/* v3.63 · Notas más grandes */
+.nd-tablero { grid-template-columns: repeat(auto-fill, minmax(165px, 1fr)); gap: 1.1rem; }
+.postit { min-height: 235px; padding: .85rem .85rem .5rem; }
+.postit textarea { min-height: 150px; font-size: 1.08rem; line-height: 1.45; }
+.pi-colores { gap: 5px; } .pi-colores button { width: 18px; height: 18px; }
+.pi-btn { width: 34px; height: 34px; font-size: 1rem; }
+.pi-fecha { font-size: .72rem; }
+.nota-flot { width: min(240px, 72vw); min-height: 200px; }
+.nf-agarre { height: 32px; } .nf-agarre button { width: 30px; height: 30px; font-size: .95rem; }
+.nota-flot textarea { min-height: 160px; font-size: 1.05rem; line-height: 1.45; padding: .5rem .75rem .75rem; }
