@@ -3263,7 +3263,13 @@ $("#modal-cuerpo").addEventListener("click", (e) => { if (e.target.closest("[dat
 $("#modal-cuerpo").addEventListener("click", (e) => {
   const imp = e.target.closest("[data-imprimir-tarea]");
   if (imp) { imprimirTareas([imp.dataset.imprimirTarea], { formato: "detalle", chat: true, historial: true, constancia: true, filtros: "Tarea individual" }); return; }
-  if (e.target.closest("[data-editar-tarea]")) { $("#modal-cuerpo").classList.remove("modo-ver"); $("#modal-cuerpo .modal-cuerpo")?.scrollTo({ top: 0, behavior: "smooth" }); return; }
+  if (e.target.closest("[data-editar-tarea]")) {
+    // v3.42: solo «✏️ Editar» habilita los cambios; el nombre se edita aquí junto con lo demás
+    $("#modal-cuerpo").classList.remove("modo-ver");
+    const i = $("#form-tarea [name=titulo]");
+    if (i) { i.classList.remove("oculto"); $("#modal-cuerpo .mc-titulos")?.classList.add("editando"); ajustarAlto(i); }
+    $("#modal-cuerpo .modal-cuerpo")?.scrollTo({ top: 0, behavior: "smooth" }); return;
+  }
   if (!e.target.closest("[data-editar-titulo]")) return;
   const i = $("#form-tarea [name=titulo]"); if (!i) return;
   $("#modal-cuerpo").classList.remove("modo-ver");
@@ -3408,7 +3414,7 @@ function modalTarea(t = null, valores = {}) {
   const historial = nueva ? "" : seccionD("historial", "🕘 Actividad", `<div id="lecturas-tarea" class="lecturas-tarea"></div><div id="lista-hist"><div class="spinner chico"></div></div>`, { resumen: "Quién la vio y qué cambió" });
 
   $("#modal-cuerpo").classList.remove("modo-ver");
-  abrirModal(cabezaModal(nueva ? "Nueva tarea" : `<span class="mt-grande" ${editaTodo ? `data-editar-titulo title="Toca para editar el título"` : ""}>${esc(t.titulo)}${editaTodo ? ` <small class="mt-lapiz">✏️</small>` : ""}</span>`, nueva ? "" : `${t.parent_id ? "Subtarea" : "Tarea"} · ${proyecto(t.proyecto_id)?.nombre || "📥 Bandeja"}${t.freedcamp_id ? " · 🔗 Freedcamp" : ""}`) + `<div class="modal-cuerpo">${lanzadorChat}${accionesRapidas}${estado}${formulario}${!nueva ? `<div class="submenus">${subtareas}${historial}</div>` : ""}</div>`);
+  abrirModal(cabezaModal(nueva ? "Nueva tarea" : `<span class="mt-grande">${esc(t.titulo)}</span>`, nueva ? "" : `${t.parent_id ? "Subtarea" : "Tarea"} · ${proyecto(t.proyecto_id)?.nombre || "📥 Bandeja"}${t.freedcamp_id ? " · 🔗 Freedcamp" : ""}`) + `<div class="modal-cuerpo">${lanzadorChat}${accionesRapidas}${estado}${formulario}${!nueva ? `<div class="submenus">${subtareas}${historial}</div>` : ""}</div>`);
   // v3.39: la tarea se abre para VER; la configuración solo con «✏️ Editar» (o tocando el título)
   if (!nueva && editaTodo && !valores.editar && $("#form-tarea")) {
     $("#modal-cuerpo").classList.add("modo-ver");
@@ -4999,7 +5005,7 @@ function modalNuevaClave() {
 // =====================================================================
 //  ARRANQUE
 // =====================================================================
-const VERSION_APP = "3.41";
+const VERSION_APP = "3.42";
 // Versión nueva instalada: se borran los datos guardados de la anterior.
 // La sesión, el tema y los cambios sin enviar se conservan (nadie tiene que volver a entrar).
 try {
