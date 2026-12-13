@@ -913,7 +913,7 @@ function modalRapida() {
 $("#yo").onclick = modalMiPerfil;
 $("#btn-avisos").onclick = activarAvisos;
 $(".mi-cuenta")?.addEventListener("click", (e) => { if (e.target.closest("a")) cerrarMenu(); });
-$("#buscar").addEventListener("input", (e) => { const i = $("#rapida-texto"); i.value = e.target.value; e.target.value = ""; cerrarMenu(); i.focus(); i.dispatchEvent(new Event("input")); });
+$("#buscar-lateral").addEventListener("input", (e) => { const i = $("#rapida-texto"); i.value = e.target.value; e.target.value = ""; cerrarMenu(); i.focus(); i.dispatchEvent(new Event("input")); });
 
 // =====================================================================
 //  DIBUJAR PANTALLAS
@@ -3300,6 +3300,11 @@ function previaRapida() {
 }
 // Buscador global: escribir busca en todo; desde los resultados se puede crear la tarea
 let vistaAntesDeBuscar = "hoy";
+// v3.53: en iPhone el cursor a veces se dibuja más arriba al abrir el teclado; se reacomoda la barra cuando termina de abrirse
+$("#rapida-texto").addEventListener("focus", (e) => {
+  const i = e.target;
+  [180, 420].forEach((ms) => setTimeout(() => { if (document.activeElement !== i) return; i.style.transform = "translateZ(0)"; requestAnimationFrame(() => { i.style.transform = ""; }); }, ms));
+});
 $("#rapida-texto").addEventListener("input", (e) => {
   E.busqueda = e.target.value;
   $("#rapida-limpiar").classList.toggle("oculto", !E.busqueda);
@@ -5796,7 +5801,7 @@ function modalNuevaClave() {
 // =====================================================================
 //  ARRANQUE
 // =====================================================================
-const VERSION_APP = "3.52";
+const VERSION_APP = "3.53";
 // Versión nueva instalada: se borran los datos guardados de la anterior.
 // La sesión, el tema y los cambios sin enviar se conservan (nadie tiene que volver a entrar).
 try {
