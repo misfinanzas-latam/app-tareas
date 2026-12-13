@@ -2421,3 +2421,30 @@ label.tam-letra, .mi-cuenta label.tam-letra, .seccion-modal label.tam-letra, #mo
 /* v3.67 · «Externas» con el verde de Freedcamp (como la «F» y la franja de las tareas enlazadas) */
 #btn-gestion.btn-herr.en-barra { background: color-mix(in srgb, #16a34a 12%, var(--superficie)); border-color: color-mix(in srgb, #16a34a 30%, var(--borde)); color: #15803d; }
 :root[data-modo="oscuro"] #btn-gestion.btn-herr.en-barra { color: #4ade80; }
+/* v3.68 · Elegir vencidas a mover */
+.ev-todas { display: flex !important; flex-direction: row !important; align-items: center; gap: .6rem; padding: .55rem .2rem .7rem; border-bottom: 1px solid var(--borde); margin-bottom: .4rem; font-size: 1rem; }
+.ev-lista { display: flex; flex-direction: column; max-height: 52vh; overflow-y: auto; }
+.ev-item { display: grid !important; grid-template-columns: auto 1fr; grid-template-rows: auto auto; column-gap: .7rem; align-items: center; padding: .6rem .2rem; border-bottom: 1px solid color-mix(in srgb, var(--borde) 60%, transparent); margin: 0 !important; font-weight: 400 !important; cursor: pointer; }
+.ev-item input, .ev-todas input { width: 22px; height: 22px; margin: 0; accent-color: var(--primario); flex: none; }
+.ev-item input { grid-row: 1 / span 2; }
+.ev-tit { font-weight: 700; text-transform: uppercase; font-size: .9rem; line-height: 1.25; color: var(--texto); }
+.ev-item small { grid-column: 2; color: #dc2626; font-size: .78rem; }
+:root[data-modo="oscuro"] .ev-item small { color: #f87171; }
+/* v3.68 · Recién agregadas */
+.grupo h3.recien { color: #2563eb; }
+:root[data-modo="oscuro"] .grupo h3.recien { color: #60a5fa; }
+.grupo:has(> h3.recien) { box-shadow: 0 0 0 1.5px color-mix(in srgb, #3b82f6 45%, transparent), 0 8px 24px -10px color-mix(in srgb, #3b82f6 40%, transparent); }
+/* v3.68 · Botón de mensajes en 3D (misma forma) */
+.tarea.fila-std .btn-chat, .tarea.fila-std .btn-chat:not(.con) {
+  border-radius: 14px; border: 1px solid color-mix(in srgb, var(--texto) 12%, var(--borde)); color: var(--gris);
+  background: linear-gradient(180deg, color-mix(in srgb, #fff 16%, var(--superficie)) 0%, var(--superficie) 55%, color-mix(in srgb, #000 8%, var(--superficie)) 100%);
+  box-shadow: 0 1px 0 rgb(255 255 255 / .35) inset, 0 -2px 3px rgb(0 0 0 / .08) inset, 0 3px 0 color-mix(in srgb, #000 22%, var(--borde)), 0 5px 10px -4px rgb(0 0 0 / .3);
+  transition: transform .08s ease, box-shadow .08s ease; }
+.tarea.fila-std .btn-chat.con { color: #1d4ed8; border-color: color-mix(in srgb, #3b82f6 45%, var(--borde));
+  background: linear-gradient(180deg, color-mix(in srgb, #93c5fd 38%, var(--superficie)) 0%, color-mix(in srgb, #3b82f6 14%, var(--superficie)) 60%, color-mix(in srgb, #1d4ed8 22%, var(--superficie)) 100%);
+  box-shadow: 0 1px 0 rgb(255 255 255 / .45) inset, 0 -2px 4px rgb(29 78 216 / .15) inset, 0 3px 0 color-mix(in srgb, #1d4ed8 55%, var(--borde)), 0 6px 12px -4px rgb(37 99 235 / .45); }
+:root[data-modo="oscuro"] .tarea.fila-std .btn-chat.con { color: #93c5fd; }
+:root[data-modo="oscuro"] .tarea.fila-std .btn-chat, :root[data-modo="oscuro"] .tarea.fila-std .btn-chat:not(.con) { box-shadow: 0 1px 0 rgb(255 255 255 / .1) inset, 0 -2px 3px rgb(0 0 0 / .25) inset, 0 3px 0 rgb(0 0 0 / .55), 0 5px 10px -4px rgb(0 0 0 / .6); }
+:root[data-modo="oscuro"] .tarea.fila-std .btn-chat.con { box-shadow: 0 1px 0 rgb(255 255 255 / .14) inset, 0 -2px 4px rgb(0 0 0 / .25) inset, 0 3px 0 color-mix(in srgb, #1d4ed8 60%, #000), 0 6px 12px -4px rgb(37 99 235 / .5); }
+.tarea.fila-std .btn-chat:active { transform: translateY(2px); box-shadow: 0 1px 0 rgb(255 255 255 / .2) inset, 0 1px 0 color-mix(in srgb, #000 25%, var(--borde)), 0 2px 4px -2px rgb(0 0 0 / .3) !important; }
+.tarea.fila-std .btn-chat { margin-bottom: 3px; }
