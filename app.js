@@ -555,6 +555,7 @@ function leerRuta() {
   else if (h === "buscar-ya") { history.replaceState(null, "", "#inicio"); E.vista = "inicio"; setTimeout(() => $("#rapida-texto").focus(), 400); }
   else if (h === "historial") { abrir = "historial"; E.vista = "inicio"; }
   else if (h === "imprimir") { abrir = "imprimir"; E.vista = "inicio"; }
+  else if (h === "visita") { abrir = "visita"; E.vista = "inicio"; }
   else if (h === "nueva") { abrir = "nueva"; E.vista = "inicio"; }
   else if (h === "pendientes") { abrir = "pendientes"; E.vista = "inicio"; }
   else if (VISTAS.includes(h)) E.vista = h;
@@ -564,6 +565,7 @@ function leerRuta() {
   if (abrir === "nueva") { history.replaceState(null, "", "#inicio"); if (!esInvitado()) modalTarea(); }
   else if (abrir === "pendientes") { history.replaceState(null, "", "#inicio"); setTimeout(abrirPendientes, 500); }
   else if (abrir === "historial") { history.replaceState(null, "", "#inicio"); modalHistorial(); }
+  else if (abrir === "visita") { history.replaceState(null, "", "#inicio"); modalNotaVisita(); }
   else if (abrir === "imprimir") { history.replaceState(null, "", "#inicio"); if (esAdmin()) modalImprimir(); else aviso("La impresión es solo para la administración", true); }
   else if (abrir?.startsWith("chat:")) { history.replaceState(null, "", "#inicio"); abrirChat(tarea(abrir.slice(5))); }
   else if (abrir) {
@@ -1023,7 +1025,7 @@ function vistaTareaHTML(t) {
   const vence = t.fecha_limite ? `<span class="${!hecha(t) && t.fecha_limite < h ? "rojo-t" : ""}">${formatoFecha(t.fecha_limite)}${t.hora ? " · " + horaCorta(t.hora) : ""}</span>` : "Sin fecha";
   return `<div class="vista-tarea">
     <div class="vt-cab"><span class="vt-tit">Información</span><span class="vt-botones">${esAdmin() ? `<button type="button" class="btn chico vt-editar" data-imprimir-tarea="${t.id}">🖨️ Imprimir</button>` : ""}<button type="button" class="btn chico vt-editar" data-editar-tarea>✏️ Editar</button></span></div>
-    ${t.descripcion ? `<p class="vt-desc">${esc(t.descripcion)}</p>` : ""}
+    ${t.descripcion ? `<p class="vt-desc">${conEnlaces(t.descripcion)}</p>` : ""}
     ${fila("📅", "Vence", vence)}
     ${fila("👥", "Personas", personas || "—")}
     ${fila("📁", "Proyecto", p ? esc(p.nombre) + (s ? ` › ${esc(s.nombre)}` : "") : "")}
@@ -1941,12 +1943,15 @@ function vistaBuscar() {
   // Comentarios: se buscan en el servidor
   clearTimeout(vistaBuscar.t);
   vistaBuscar.t = setTimeout(async () => {
-    const { data } = await sb.from("comentarios").select("id,texto,tarea_id,proyecto_id,seccion_id,autor_id,autor_externo,creado").ilike("texto", `%${texto.replace(/[%_]/g, "")}%`).order("creado", { ascending: false }).limit(20);
+    const limpio = texto.replace(/[%_,()*\\]/g, " ").trim();
+    const { data } = await sb.from("comentarios").select("id,texto,texto_archivo,archivo_nombre,tarea_id,proyecto_id,seccion_id,autor_id,autor_externo,creado").or(`texto.ilike.*${limpio}*,texto_archivo.ilike.*${limpio}*`).order("creado", { ascending: false }).limit(20);
     const cont = $("#res-comentarios"); if (!cont || E.vista !== "buscar" || E.busqueda.trim() !== texto || !data?.length) return;
     cont.innerHTML = `<section class="grupo"><h3>💬 Comentarios <span class="cant">${data.length}</span></h3>${data.map((c) => {
       const dest = c.tarea_id ? `data-chat-abrir="${c.tarea_id}"` : c.seccion_id ? `data-etapa="${c.seccion_id}" data-tab="comentarios"` : `href="#p/${c.proyecto_id}"`;
       const donde = c.tarea_id ? tarea(c.tarea_id)?.titulo : c.seccion_id ? "Etapa " + (seccion(c.seccion_id)?.nombre || "") : proyecto(c.proyecto_id)?.nombre;
-      return `<a class="fila-comp" ${dest}>${avatar(autorDe(c))}<span class="fc-txt"><strong>${esc(c.texto.slice(0, 120))}</strong><small>${esc(nombreAutor(c))} · ${esc(donde || "")} · ${fechaHora(c.creado)}</small></span></a>`;
+      const enArchivo = !norm(c.texto).includes(norm(limpio)) && c.texto_archivo;
+      const trozo = enArchivo ? (() => { const i = Math.max(0, norm(c.texto_archivo).indexOf(norm(limpio)) - 40); return "📄 En el archivo" + (c.archivo_nombre ? ` «${c.archivo_nombre}»` : "") + ": …" + c.texto_archivo.slice(i, i + 110).replace(/\s+/g, " ") + "…"; })() : c.texto;
+      return `<a class="fila-comp" ${dest}>${avatar(autorDe(c))}<span class="fc-txt"><strong>${esc(String(trozo || "").slice(0, 160))}</strong><small>${esc(nombreAutor(c))} · ${esc(donde || "")} · ${fechaHora(c.creado)}</small></span></a>`;
     }).join("")}</section>`;
   }, 350);
 }
@@ -2140,6 +2145,333 @@ async function imprimirTareas(ids, o) {
     }
   } catch (err) { try { w?.close(); } catch {} aviso(errorTexto(err), true); }
 }
+// =====================================================================
+//  v3.43 · Escáner de documentos, texto de fotos y PDF (sin IA), menciones #tarea,
+//          nota de visita dictada y enlaces de Google Drive / OneDrive
+// =====================================================================
+const cargarScript = (src, global) => new Promise((ok, mal) => {
+  if (window[global]) return ok(window[global]);
+  const s = document.createElement("script"); s.src = src; s.async = true;
+  s.onload = () => (window[global] ? ok(window[global]) : mal(new Error("No se pudo cargar " + global)));
+  s.onerror = () => mal(new Error("No se pudo cargar la herramienta (revisa tu señal)"));
+  document.head.appendChild(s);
+});
+
+// ---------- Menciones: #[Título](t:ID) se ve como enlace a la tarea ----------
+const RE_MENCION = /#\[([^\]\n]{1,200})\]\(t:([0-9a-zA-Z-]{1,40})\)/g;
+const conMenciones = (html) => html.replace(RE_MENCION, (_, tit, id) => `<a class="men-tarea" data-abrir-mencion="${id}">#${tit}</a>`);
+const textoMencion = (t) => `#[${String(t.titulo).replace(/[\[\]\n]/g, " ").slice(0, 120)}](t:${t.id})`;
+// Enlaces de documentos en la nube: tarjeta con el tipo
+function tipoDoc(u) {
+  if (/docs\.google\.com\/document/.test(u)) return ["G", "Documento de Google", "gdoc"];
+  if (/docs\.google\.com\/spreadsheets/.test(u)) return ["G", "Hoja de cálculo de Google", "gsheet"];
+  if (/docs\.google\.com\/presentation/.test(u)) return ["G", "Presentación de Google", "gslide"];
+  if (/drive\.google\.com/.test(u)) return ["G", "Archivo en Google Drive", "gdrive"];
+  if (/(1drv\.ms|onedrive\.live\.com|sharepoint\.com)/.test(u)) return ["O", "Archivo en OneDrive", "onedrive"];
+  return null;
+}
+
+// ---------- Texto de fotos y PDF (lectura de caracteres en el teléfono, sin IA) ----------
+const textoEscaneado = new WeakMap();   // PDF escaneado → hojas ya enderezadas (para leer su texto)
+async function leerTextoImagenes(fuentes) {
+  const T = await cargarScript("https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js", "Tesseract");
+  const w = await T.createWorker("spa");
+  try {
+    let txt = "";
+    for (const f of fuentes.slice(0, 10)) { const r = await w.recognize(f); txt += (r?.data?.text || "") + "\n"; }
+    return txt;
+  } finally { try { await w.terminate(); } catch {} }
+}
+async function leerTextoPdf(archivo) {
+  const pdfjs = await import("https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/pdf.min.mjs");
+  pdfjs.GlobalWorkerOptions.workerSrc = "https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build/pdf.worker.min.mjs";
+  const doc = await pdfjs.getDocument({ data: await archivo.arrayBuffer() }).promise;
+  let txt = "";
+  for (let i = 1; i <= Math.min(doc.numPages, 30); i++) {
+    const c = await (await doc.getPage(i)).getTextContent();
+    txt += c.items.map((x) => x.str).join(" ") + "\n";
+  }
+  return txt;
+}
+// Después de enviar: se lee el texto del archivo y se guarda para que la búsqueda lo encuentre
+async function guardarTextoDeArchivo(cid, archivo) {
+  try {
+    let txt = "";
+    const hojas = textoEscaneado.get(archivo);
+    if (hojas) txt = await leerTextoImagenes(hojas);
+    else if (archivo.type.startsWith("image/")) txt = await leerTextoImagenes([archivo]);
+    else if (archivo.type === "application/pdf" || /\.pdf$/i.test(archivo.name)) txt = await leerTextoPdf(archivo);
+    txt = txt.replace(/[ \t]+/g, " ").replace(/\n{3,}/g, "\n\n").trim();
+    if (txt.length >= 4) await sb.rpc("guardar_texto_archivo", { cid, txt });
+  } catch (e) { console.warn("Lectura de texto:", e?.message || e); }
+}
+
+// ---------- Escáner: foto → recortar las 4 esquinas → hoja derecha → PDF ----------
+document.body.insertAdjacentHTML("beforeend", `<dialog id="escaner" class="escaner" aria-label="Escanear documento">
+  <div class="esc-cab"><strong>📄 Escanear documento</strong><span id="esc-paginas" class="suave"></span><button type="button" class="btn-icono" data-esc="cerrar" aria-label="Cerrar">✕</button></div>
+  <div class="esc-area" id="esc-area"><canvas id="esc-lienzo"></canvas>${[0, 1, 2, 3].map((i) => `<span class="esc-punto" data-punto="${i}"></span>`).join("")}<p class="esc-vacio" id="esc-vacio">Toma la foto del documento…</p></div>
+  <p class="ayuda esc-ayuda">Arrastra los 4 puntos a las esquinas de la hoja.</p>
+  <div class="esc-pie">
+    <button type="button" class="btn chico" data-esc="modo">⚫ Blanco y negro</button>
+    <button type="button" class="btn chico" data-esc="otra">＋ Otra página</button>
+    <button type="button" class="btn primario" data-esc="listo">✓ Listo</button>
+  </div>
+  <input type="file" accept="image/*" capture="environment" hidden id="esc-foto" />
+</dialog>`);
+const esc$ = { dlg: $("#escaner"), lienzo: $("#esc-lienzo"), area: $("#esc-area"), foto: $("#esc-foto") };
+let escImg = null, escPuntos = [], escHojas = [], escColor = false, escEscala = 1;
+function abrirEscaner() {
+  escHojas = []; escImg = null; pintarEscaner();
+  esc$.dlg.showModal();
+  esc$.foto.value = ""; esc$.foto.click();
+}
+esc$.foto.addEventListener("change", () => {
+  const f = esc$.foto.files[0]; if (!f) { if (!escImg && !escHojas.length) esc$.dlg.close(); return; }
+  const img = new Image();
+  img.onload = () => { escImg = img; const w = img.naturalWidth, h = img.naturalHeight, m = 0.07;
+    escPuntos = [[w * m, h * m], [w * (1 - m), h * m], [w * (1 - m), h * (1 - m)], [w * m, h * (1 - m)]]; pintarEscaner(); };
+  img.src = URL.createObjectURL(f);
+});
+function pintarEscaner() {
+  $("#esc-paginas").textContent = escHojas.length ? `${escHojas.length} ${escHojas.length === 1 ? "página lista" : "páginas listas"}` : "";
+  $("#esc-vacio").classList.toggle("oculto", !!escImg);
+  $$(".esc-punto", esc$.area).forEach((p) => p.classList.toggle("oculto", !escImg));
+  $('[data-esc="modo"]', esc$.dlg).textContent = escColor ? "🎨 A color" : "⚫ Blanco y negro";
+  if (!escImg) { esc$.lienzo.width = esc$.lienzo.height = 0; return; }
+  const maxW = esc$.area.clientWidth || 340, maxH = Math.max(260, innerHeight - 250);
+  escEscala = Math.min(maxW / escImg.naturalWidth, maxH / escImg.naturalHeight);
+  const c = esc$.lienzo; c.width = Math.round(escImg.naturalWidth * escEscala); c.height = Math.round(escImg.naturalHeight * escEscala);
+  const x = c.getContext("2d"); x.drawImage(escImg, 0, 0, c.width, c.height);
+  x.fillStyle = "rgb(37 99 235 / .16)"; x.strokeStyle = "#2563eb"; x.lineWidth = 2; x.beginPath();
+  escPuntos.forEach(([px, py], i) => (i ? x.lineTo(px * escEscala, py * escEscala) : x.moveTo(px * escEscala, py * escEscala))); x.closePath(); x.fill(); x.stroke();
+  $$(".esc-punto", esc$.area).forEach((p, i) => { p.style.left = c.offsetLeft + escPuntos[i][0] * escEscala + "px"; p.style.top = c.offsetTop + escPuntos[i][1] * escEscala + "px"; });
+}
+(() => {
+  let activo = null;
+  esc$.area.addEventListener("pointerdown", (e) => { const p = e.target.closest("[data-punto]"); if (!p) return; activo = +p.dataset.punto; p.setPointerCapture?.(e.pointerId); e.preventDefault(); });
+  esc$.area.addEventListener("pointermove", (e) => {
+    if (activo == null || !escImg) return;
+    const r = esc$.lienzo.getBoundingClientRect();
+    escPuntos[activo] = [Math.min(Math.max((e.clientX - r.left) / escEscala, 0), escImg.naturalWidth), Math.min(Math.max((e.clientY - r.top) / escEscala, 0), escImg.naturalHeight)];
+    pintarEscaner();
+  });
+  const soltar = () => (activo = null);
+  esc$.area.addEventListener("pointerup", soltar); esc$.area.addEventListener("pointercancel", soltar);
+})();
+// Endereza la hoja (transformación de perspectiva) y mejora el contraste como un escáner
+function enderezarHoja() {
+  const img = escImg, P = escPuntos;
+  const lado = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+  const ancho = (lado(P[0], P[1]) + lado(P[3], P[2])) / 2, alto = (lado(P[0], P[3]) + lado(P[1], P[2])) / 2;
+  const W = 1240, H = Math.min(2400, Math.max(500, Math.round(W * alto / ancho)));
+  // Imagen de origen (máx. 2400 px por lado)
+  const k = Math.min(1, 2400 / Math.max(img.naturalWidth, img.naturalHeight));
+  const sw = Math.round(img.naturalWidth * k), sh = Math.round(img.naturalHeight * k);
+  const sc = document.createElement("canvas"); sc.width = sw; sc.height = sh;
+  const sx = sc.getContext("2d", { willReadFrequently: true }); sx.drawImage(img, 0, 0, sw, sh);
+  const src = sx.getImageData(0, 0, sw, sh).data;
+  const [[x0, y0], [x1, y1], [x2, y2], [x3, y3]] = P.map(([a, b]) => [a * k, b * k]);
+  // Cuadrado unitario → cuadrilátero (Heckbert)
+  const dx1 = x1 - x2, dx2 = x3 - x2, dx3 = x0 - x1 + x2 - x3, dy1 = y1 - y2, dy2 = y3 - y2, dy3 = y0 - y1 + y2 - y3;
+  let a, b, c, d, e2, f, g = 0, h = 0;
+  if (Math.abs(dx3) < 1e-9 && Math.abs(dy3) < 1e-9) { a = x1 - x0; b = x2 - x1; c = x0; d = y1 - y0; e2 = y2 - y1; f = y0; }
+  else {
+    const den = dx1 * dy2 - dx2 * dy1;
+    g = (dx3 * dy2 - dx2 * dy3) / den; h = (dx1 * dy3 - dx3 * dy1) / den;
+    a = x1 - x0 + g * x1; b = x3 - x0 + h * x3; c = x0; d = y1 - y0 + g * y1; e2 = y3 - y0 + h * y3; f = y0;
+  }
+  const out = document.createElement("canvas"); out.width = W; out.height = H;
+  const ox = out.getContext("2d"); const od = ox.createImageData(W, H), o = od.data;
+  const lum = new Uint8Array(W * H);
+  for (let j = 0; j < H; j++) {
+    const v = j / (H - 1);
+    for (let i = 0; i < W; i++) {
+      const u = i / (W - 1), z = g * u + h * v + 1;
+      const xs = Math.min(sw - 1, Math.max(0, Math.round((a * u + b * v + c) / z))), ys = Math.min(sh - 1, Math.max(0, Math.round((d * u + e2 * v + f) / z)));
+      const si = (ys * sw + xs) * 4, di = (j * W + i) * 4;
+      o[di] = src[si]; o[di + 1] = src[si + 1]; o[di + 2] = src[si + 2]; o[di + 3] = 255;
+      lum[j * W + i] = (src[si] * 77 + src[si + 1] * 150 + src[si + 2] * 29) >> 8;
+    }
+  }
+  // Contraste: el papel queda blanco y la tinta oscura
+  const hist = new Uint32Array(256); lum.forEach((l) => hist[l]++);
+  const pct = (p) => { let acc = 0, lim = lum.length * p; for (let i = 0; i < 256; i++) { acc += hist[i]; if (acc >= lim) return i; } return 255; };
+  const lo = pct(0.03), hi = Math.max(lo + 30, pct(0.85)), esc = 255 / (hi - lo);
+  for (let p = 0, q = 0; p < lum.length; p++, q += 4) {
+    if (escColor) for (let ch = 0; ch < 3; ch++) o[q + ch] = Math.max(0, Math.min(255, (o[q + ch] - lo) * esc));
+    else { const l = Math.max(0, Math.min(255, (lum[p] - lo) * esc)); o[q] = o[q + 1] = o[q + 2] = l; }
+  }
+  ox.putImageData(od, 0, 0);
+  return out;
+}
+esc$.dlg.addEventListener("click", async (e) => {
+  const b = e.target.closest("[data-esc]"); if (!b) return;
+  const acc = b.dataset.esc;
+  if (acc === "cerrar") { esc$.dlg.close(); return; }
+  if (acc === "modo") { escColor = !escColor; pintarEscaner(); return; }
+  if (!escImg) { esc$.foto.value = ""; esc$.foto.click(); return; }
+  escHojas.push(enderezarHoja()); escImg = null; pintarEscaner();
+  if (acc === "otra") { esc$.foto.value = ""; esc$.foto.click(); return; }
+  // Listo: arma el PDF y lo deja listo para enviar en el chat
+  b.disabled = true; b.textContent = "Armando PDF…";
+  try {
+    const J = await cargarScript("https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js", "jspdf");
+    const pdf = new J.jsPDF({ unit: "mm", format: "a4" });
+    escHojas.forEach((h, i) => { if (i) pdf.addPage(); const alto = Math.min(297, 210 * h.height / h.width); pdf.addImage(h.toDataURL("image/jpeg", 0.82), "JPEG", 0, 0, 210, alto); });
+    const ahora = new Date(), nombre = `Documento ${isoLocal(ahora)} ${String(ahora.getHours()).padStart(2, "0")}${String(ahora.getMinutes()).padStart(2, "0")}.pdf`;
+    const archivo = new File([pdf.output("blob")], nombre, { type: "application/pdf" });
+    textoEscaneado.set(archivo, escHojas.slice());
+    esc$.dlg.close(); ponerAdjunto(archivo); chatForm.texto.focus();
+    aviso(`📄 ${escHojas.length} ${escHojas.length === 1 ? "página escaneada" : "páginas escaneadas"} · toca enviar`);
+  } catch (err) { aviso(errorTexto(err), true); }
+  finally { b.disabled = false; b.textContent = "✓ Listo"; }
+});
+addEventListener("resize", () => esc$.dlg.open && pintarEscaner());
+
+// ---------- Menú «＋» del chat: archivo, escanear, enlace de Drive/OneDrive, documento nuevo de Google ----------
+function menuAdjuntar(btn) {
+  $("#menu-adjuntar")?.remove();
+  btn.insertAdjacentHTML("afterend", `<div id="menu-adjuntar" class="menu-adjuntar" role="menu">
+    <button type="button" data-adj="archivo">📎 Archivo o foto de la galería</button>
+    <button type="button" data-adj="escanear">📄 Escanear documento (PDF)</button>
+    <button type="button" data-adj="enlace">🔗 Enlace de Google Drive, Docs u OneDrive</button>
+    <button type="button" data-adj="gdoc">📝 Nuevo documento de Google</button>
+    <button type="button" data-adj="gsheet">📊 Nueva hoja de Google</button></div>`);
+  const m = $("#menu-adjuntar");
+  const cerrar = (ev) => { if (ev && m.contains(ev.target)) return; m.remove(); document.removeEventListener("click", cerrar, true); };
+  setTimeout(() => document.addEventListener("click", cerrar, true), 0);
+  m.addEventListener("click", (e) => {
+    const x = e.target.closest("[data-adj]"); if (!x) return;
+    m.remove(); document.removeEventListener("click", cerrar, true);
+    const a = x.dataset.adj;
+    if (a === "archivo") chatForm.archivo.click();
+    else if (a === "escanear") abrirEscaner();
+    else if (a === "enlace") {
+      const u = prompt("Pega el enlace del documento (Google Drive, Docs u OneDrive).\nEl archivo se queda en tu nube; aquí solo se guarda el enlace.");
+      if (!u) return;
+      const url = u.trim();
+      if (!/^https:\/\//.test(url) || !tipoDoc(url)) return aviso("Ese enlace no es de Google Drive, Docs u OneDrive", true);
+      const ta = chatForm.texto; ta.value = (ta.value ? ta.value + "\n" : "") + url; crecerTexto(ta); chatForm.classList.add("con-texto"); ta.focus();
+    } else {
+      // docs.new y sheets.new crean el archivo en tu Google Drive; luego copia su enlace y pégalo aquí
+      window.open(a === "gdoc" ? "https://docs.new" : "https://sheets.new", "_blank", "noopener");
+      aviso("Se abrió Google en otra pestaña: cuando termines, toca Compartir → Copiar enlace y pégalo en el chat", false);
+    }
+  });
+}
+
+// ---------- # en el chat: sugerencias de tareas para enlazar (se activa cuando el chat ya existe) ----------
+function iniciarMencionesChat() {
+  const ta = chatForm.texto;
+  chatForm.insertAdjacentHTML("afterbegin", `<div class="sug-mencion oculto" id="sug-mencion" role="listbox"></div>`);
+  const caja = $("#sug-mencion");
+  const consulta = () => { const m = /(?:^|\s)#([^\s#\[\]]{0,30})$/.exec(ta.value.slice(0, ta.selectionStart)); return m ? m[1] : null; };
+  ta.addEventListener("input", () => {
+    const q = consulta();
+    if (q == null) { caja.classList.add("oculto"); return; }
+    const nq = norm(q);
+    const ts = E.tareas.filter((t) => !t.archivada && t.id !== chatRef?.tarea_id && (!nq || norm(t.titulo).includes(nq)))
+      .sort((a, b) => Number(hecha(a)) - Number(hecha(b)) || String(b.actualizado || "").localeCompare(String(a.actualizado || ""))).slice(0, 6);
+    if (!ts.length) { caja.classList.add("oculto"); return; }
+    caja.innerHTML = `<small class="suave">Enlazar una tarea</small>` + ts.map((t) => `<button type="button" data-mencionar="${t.id}">#${esc(t.titulo)}<small>${esc(proyecto(t.proyecto_id)?.nombre || "Bandeja")}${hecha(t) ? " · completada" : ""}</small></button>`).join("");
+    caja.classList.remove("oculto");
+  });
+  caja.addEventListener("pointerdown", (e) => e.preventDefault());   // el teclado no se cierra
+  caja.addEventListener("click", (e) => {
+    const b = e.target.closest("[data-mencionar]"); if (!b) return;
+    const t = tarea(b.dataset.mencionar); if (!t) return;
+    const pos = ta.selectionStart, antes = ta.value.slice(0, pos).replace(/#([^\s#\[\]]{0,30})$/, textoMencion(t) + " ");
+    ta.value = antes + ta.value.slice(pos); ta.selectionStart = ta.selectionEnd = antes.length;
+    caja.classList.add("oculto"); crecerTexto(ta); ta.focus();
+  });
+  ta.addEventListener("blur", () => setTimeout(() => caja.classList.add("oculto"), 150));
+}
+function abrirMencion(id) {
+  const t = tarea(id);
+  if (!t) return aviso("No tienes acceso a esa tarea o ya no existe", true);
+  if (chatDlg.open) chatDlg.close();
+  modalTarea(t);
+}
+
+// ---------- Nota de visita: modelo fijo, dictado por voz, pendientes que se vuelven tareas ----------
+function dictar(btn, campo) {
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SR) return aviso("Este teléfono no permite dictar aquí. Usa el micrófono del teclado.", true);
+  if (btn._rec) { btn._rec.stop(); return; }
+  const rec = new SR(); rec.lang = "es-419"; rec.interimResults = true; rec.continuous = true;
+  const base = campo.value ? campo.value.replace(/\s*$/, " ") : "";
+  btn._rec = rec; btn.classList.add("escuchando");
+  rec.onresult = (e) => { campo.value = base + [...e.results].map((r) => r[0].transcript).join(" "); campo.dispatchEvent(new Event("input", { bubbles: true })); };
+  rec.onerror = (e) => { if (e.error === "not-allowed") aviso("Permite el micrófono para dictar", true); };
+  rec.onend = () => { btn.classList.remove("escuchando"); btn._rec = null; };
+  try { rec.start(); } catch { btn.classList.remove("escuchando"); btn._rec = null; }
+}
+const mic = (para) => `<button type="button" class="btn-icono mic-nota" data-dictar="${para}" aria-label="Dictar" title="Dictar">🎤</button>`;
+function modalNotaVisita(pidIni = null) {
+  if (esInvitado()) return aviso("Los invitados no pueden crear notas de visita", true);
+  const pid = pidIni || (E.vista === "proyecto" ? E.proyectoId : "");
+  const opsProy = `<option value="">📥 Sin proyecto</option>` + E.proyectos.filter((p) => !p.archivado && puedeVerProyecto(p.id)).map((p) => `<option value="${p.id}" ${p.id === pid ? "selected" : ""}>${esc(p.nombre)}</option>`).join("");
+  const opsPersona = (sel) => E.perfiles.map((p) => `<option value="${p.id}" ${p.id === sel ? "selected" : ""}>${esc(p.nombre.split(" ")[0])}</option>`).join("");
+  const filaPend = () => `<div class="nv-pend"><div class="nv-pend-txt"><textarea rows="1" data-pend placeholder="Qué hay que hacer (ej.: cambiar breaker del área de cocina el viernes)"></textarea>${mic("pend")}</div>
+    <div class="nv-pend-datos"><label>Quién<select data-quien>${opsPersona(E.yo.id)}</select></label><label>Para cuándo<input type="date" data-cuando /></label><button type="button" class="btn-icono" data-quitar-pend aria-label="Quitar">🗑</button></div></div>`;
+  abrirModal(cabezaModal("📝 Nota de visita", "Se guarda como tarea completada; los pendientes se vuelven tareas") + `<form class="modal-cuerpo nota-visita" id="form-visita" novalidate>
+    <div class="nv-fila2"><label>Proyecto<select name="proyecto">${opsProy}</select></label><label>Fecha<input type="date" name="fecha" value="${hoy()}" /></label></div>
+    <label>Lugar<div class="nv-campo"><input name="lugar" placeholder="Ej.: Local 27, área de cocina" required />${mic("lugar")}</div></label>
+    <div><span class="nv-tit">Asistentes</span><div class="selector-chips" id="nv-asist">${E.perfiles.map((p) => `<button type="button" data-asis="${p.id}" class="${p.id === E.yo.id ? "activo" : ""}">${esc(p.nombre.split(" ")[0])}</button>`).join("")}</div>
+      <input name="otros" placeholder="Otros asistentes (contratista, cliente…)" /></div>
+    <label>Lo que se encontró<div class="nv-campo"><textarea name="hallazgos" rows="3" placeholder="Estado del lugar, problemas, medidas…"></textarea>${mic("hallazgos")}</div></label>
+    <label>Acuerdos<div class="nv-campo"><textarea name="acuerdos" rows="2" placeholder="Lo que se decidió en la visita"></textarea>${mic("acuerdos")}</div></label>
+    <div><span class="nv-tit">Pendientes <small class="suave">(cada uno se vuelve una tarea)</small></span><div id="nv-pendientes">${filaPend()}</div>
+      <button type="button" class="btn chico" id="nv-mas">＋ Agregar pendiente</button></div>
+    <div class="modal-pie"><div class="der"><button type="button" class="btn" data-cerrar>Cancelar</button><button type="submit" class="btn primario">Guardar nota</button></div></div>
+  </form>`);
+  const f = $("#form-visita");
+  f.addEventListener("click", (e) => {
+    const d = e.target.closest("[data-dictar]");
+    if (d) { const campo = d.dataset.dictar === "pend" ? d.closest(".nv-pend").querySelector("[data-pend]") : f.elements[d.dataset.dictar]; return dictar(d, campo); }
+    const a = e.target.closest("[data-asis]"); if (a) return a.classList.toggle("activo");
+    if (e.target.closest("#nv-mas")) { $("#nv-pendientes").insertAdjacentHTML("beforeend", filaPend()); return $("#nv-pendientes .nv-pend:last-child [data-pend]").focus(); }
+    const q = e.target.closest("[data-quitar-pend]"); if (q) { const filas = $$("#nv-pendientes .nv-pend"); if (filas.length > 1) q.closest(".nv-pend").remove(); else q.closest(".nv-pend").querySelector("[data-pend]").value = ""; }
+  });
+  // La fecha que se dice («el viernes», «mañana») se pone sola en «Para cuándo»
+  f.addEventListener("input", (e) => {
+    const t = e.target; if (!t.matches("[data-pend]")) return;
+    t.style.height = "auto"; t.style.height = t.scrollHeight + "px";
+    const r = parsear(t.value), fila = t.closest(".nv-pend");
+    if (r.fecha && !fila.dataset.fechaManual) fila.querySelector("[data-cuando]").value = r.fecha;
+    if (r.asignados?.[0]) fila.querySelector("[data-quien]").value = r.asignados[0];
+  });
+  f.addEventListener("change", (e) => { if (e.target.matches("[data-cuando]")) e.target.closest(".nv-pend").dataset.fechaManual = "1"; });
+  f.onsubmit = async (e) => {
+    e.preventDefault();
+    const lugar = f.lugar.value.trim(); if (!lugar) { f.lugar.classList.add("campo-error"); f.lugar.focus(); return aviso("Escribe el lugar de la visita", true); }
+    if (!navigator.onLine) return aviso("Necesitas señal para guardar la nota de visita", true);
+    const btn = f.querySelector("[type=submit]"); btn.disabled = true; btn.textContent = "Guardando…";
+    try {
+      const pid = f.proyecto.value || null, fv = f.fecha.value || hoy();
+      const asist = [...$$("#nv-asist .activo")].map((b) => perfil(b.dataset.asis)?.nombre).filter(Boolean).concat(f.otros.value.trim() ? [f.otros.value.trim()] : []);
+      const pend = [...$$("#nv-pendientes .nv-pend")].map((x) => ({ txt: x.querySelector("[data-pend]").value.trim(), quien: x.querySelector("[data-quien]").value, cuando: x.querySelector("[data-cuando]").value || null })).filter((x) => x.txt);
+      const titulo = `VISITA · ${lugar} · ${fechaCorta(fv)}`;
+      const cuerpo = (lista) => [`NOTA DE VISITA`, `Lugar: ${lugar}`, `Fecha: ${new Date(fv + "T12:00").toLocaleDateString("es", { weekday: "long", day: "numeric", month: "long", year: "numeric" })}`, `Asistentes: ${asist.join(", ") || "—"}`, ``,
+        `LO QUE SE ENCONTRÓ`, f.hallazgos.value.trim() || "—", ``, `ACUERDOS`, f.acuerdos.value.trim() || "—", ``, `PENDIENTES`, lista.length ? lista.join("\n") : "—"].join("\n");
+      const { data: visita, error } = await sb.from("tareas").insert({ titulo, descripcion: cuerpo([]), proyecto_id: pid, fecha_limite: fv, prioridad: 4, creado_por: E.yo.id, asignado_a: E.yo.id, estado: "completada" }).select().single();
+      if (error) throw error;
+      const lineas = [];
+      for (const [i, p] of pend.entries()) {
+        const r = parsear(p.txt);
+        const { data: t, error: e2 } = await sb.from("tareas").insert({ titulo: (r.titulo || p.txt).slice(0, 200), descripcion: `De la nota de visita ${textoMencion(visita)}\n\n${p.txt}`,
+          proyecto_id: pid, fecha_limite: p.cuando || r.fecha || null, prioridad: r.prioridad || 4, creado_por: E.yo.id, asignado_a: p.quien || E.yo.id }).select().single();
+        if (e2) { aviso("No se pudo crear un pendiente: " + errorTexto(e2), true); continue; }
+        lineas.push(`${i + 1}. ${textoMencion(t)} — ${perfil(t.asignado_a)?.nombre.split(" ")[0] || ""}${t.fecha_limite ? " — " + fechaCorta(t.fecha_limite) : ""}`);
+      }
+      if (lineas.length) await sb.from("tareas").update({ descripcion: cuerpo(lineas) }).eq("id", visita.id);
+      aviso(`📝 Nota de visita guardada${lineas.length ? ` · ${lineas.length} ${lineas.length === 1 ? "tarea creada" : "tareas creadas"}` : ""}`);
+      await cargarTodo(); render();
+      const v = tarea(visita.id); if (v) modalTarea(v); else cerrarModal();
+    } catch (err) { aviso(errorTexto(err), true); btn.disabled = false; btn.textContent = "Guardar nota"; }
+  };
+}
+
 // ---------- v3.34 · Escritorio: la hoja de Google del equipo dentro de la app ----------
 function vistaEscritorio() {
   titulo("Escritorio");
@@ -3261,6 +3593,7 @@ $("#modal-cuerpo").addEventListener("click", (e) => {
 });
 $("#modal-cuerpo").addEventListener("click", (e) => { if (e.target.closest("[data-cerrar]")) cerrarModal(); });
 $("#modal-cuerpo").addEventListener("click", (e) => {
+  const men = e.target.closest("[data-abrir-mencion]"); if (men) { e.preventDefault(); return abrirMencion(men.dataset.abrirMencion); }
   const imp = e.target.closest("[data-imprimir-tarea]");
   if (imp) { imprimirTareas([imp.dataset.imprimirTarea], { formato: "detalle", chat: true, historial: true, constancia: true, filtros: "Tarea individual" }); return; }
   if (e.target.closest("[data-editar-tarea]")) {
@@ -3933,7 +4266,9 @@ async function pintarLanzadorChat(id) {
   const quien = c.autor_id === E.yo.id ? "Tú" : nombreAutor(c).split(" ")[0];
   el.textContent = `${quien}: ${c.texto || "📎 archivo"} · ${haceCuanto(c.creado)}`;
 }
-const conEnlaces = (s) => esc(s).replace(/https?:\/\/[^\s<]+/g, (u) => `<a href="${u}" target="_blank" rel="noopener">${u}</a>`);
+const conEnlaces = (s) => conMenciones(esc(s).replace(/https?:\/\/[^\s<]+/g, (u) => { const d = tipoDoc(u);
+  return d ? `<a class="doc-nube doc-${d[2]}" href="${u}" target="_blank" rel="noopener"><span class="dn-ico">${d[0]}</span><span class="dn-txt"><b>${d[1]}</b><small>Abrir en ${d[0] === "G" ? "Google" : "OneDrive"} ↗</small></span></a>`
+    : `<a href="${u}" target="_blank" rel="noopener">${u}</a>`; }));
 const etiquetaDia = (iso) => { const h = hoy(); return iso === h ? "Hoy" : iso === sumarDias(h, -1) ? "Ayer" : mayus(fecha(iso).toLocaleDateString("es", { weekday: "long", day: "numeric", month: "long" })); };
 const horaMsg = (ts) => new Date(ts).toLocaleTimeString("es", { hour: "2-digit", minute: "2-digit" });
 const urlsDe = (lista) => Object.fromEntries(lista.filter((c) => c.foto_path).map((c) => [c.foto_path, urlsFirmadas.get(c.foto_path)?.url]));
@@ -4052,7 +4387,7 @@ document.body.insertAdjacentHTML("beforeend", `<dialog id="chat" class="chat" ar
     <div class="previa oculto"></div>
     <div class="chat-barra">
       <div class="chat-caja">
-        <label class="chat-adjuntar" title="Adjuntar archivo o foto de la galería">${ICO_CHAT.clip}<input type="file" name="archivo" aria-label="Adjuntar archivo o foto" /></label>
+        <button type="button" class="chat-adjuntar chat-mas" id="chat-mas" title="Adjuntar, escanear o enlazar un documento" aria-label="Adjuntar, escanear o enlazar un documento">${ICO_CHAT.clip}</button><input type="file" name="archivo" hidden aria-label="Adjuntar archivo o foto" />
         <textarea name="texto" rows="1" placeholder="Mensaje" aria-label="Mensaje"></textarea>
         <label class="chat-adjuntar chat-camara" title="Tomar una foto">${ICO_CHAT.camara}<input type="file" name="camara" accept="image/*" capture="environment" aria-label="Tomar una foto" /></label>
       </div>
@@ -4204,6 +4539,7 @@ chatLista.addEventListener("click", (e) => {
   if (img) { e.stopPropagation(); $("img", chatVisor).src = img.dataset.ver; chatVisor.classList.remove("oculto"); return; }
   const fcb = e.target.closest("[data-fc-enviar]");
   if (fcb) { e.stopPropagation(); return publicarEnFreedcamp(fcb.dataset.fcEnviar); }
+  const men = e.target.closest("[data-abrir-mencion]"); if (men) { e.preventDefault(); e.stopPropagation(); return abrirMencion(men.dataset.abrirMencion); }
   if (e.target.closest("a,button")) return;
   const m = e.target.closest(".cmsg[data-puede]");
   $$(".cmsg.sel", chatLista).forEach((x) => x !== m && x.classList.remove("sel"));
@@ -4237,6 +4573,8 @@ function ponerAdjunto(file) {
   chatForm.classList.toggle("con-adjunto", !!adjuntoChat);
 }
 chatForm.archivo.addEventListener("change", () => ponerAdjunto(chatForm.archivo.files[0]));
+$("#chat-mas").addEventListener("click", (e) => { e.preventDefault(); menuAdjuntar(e.currentTarget); });
+iniciarMencionesChat();
 chatForm.camara.addEventListener("change", () => ponerAdjunto(chatForm.camara.files[0]));
 chatForm.addEventListener("click", (e) => { if (e.target.closest(".chat-quitar")) { e.stopPropagation(); ponerAdjunto(null); } });
 chatForm.texto.addEventListener("input", () => {
@@ -4269,6 +4607,7 @@ async function enviarChat() {
   try {
     const fila = await guardarComentario(ref, texto, archivo, (pct) => { const a = nodo()?.querySelector(".avance"); if (a) a.textContent = pct + "%"; });
     if (fila?.foto_path && temp._local) urlsFirmadas.set(fila.foto_path, { url: temp._local, vence: Date.now() + 3000000 });  // la foto ya está en el teléfono
+    if (fila?.foto_path && archivo) setTimeout(() => guardarTextoDeArchivo(fila.id, archivo), 300);   // v3.43: texto buscable
     if (!temp._hecho) { chatDatos = chatDatos.filter((x) => x !== temp); nodo()?.remove(); }
     if (fila && chatRef?.tarea_id === ref.tarea_id) await chatAgregar(fila);
     else if (chatRef?.tarea_id === ref.tarea_id) cargarHilo(ref, chatLista);
@@ -4449,10 +4788,10 @@ function ubicarFab() {
   fabChats.style.left = x + "px"; fabChats.style.top = y + "px";
 }
 function pintarBotonChats(pulso = false) {
-  const n = sinLeer.total;
+  const n = sinLeer.porTarea?.size || (sinLeer.total ? 1 : 0);   // v3.43: chats sin contestar (no mensajes)
   fabChats.classList.toggle("con", n > 0);
   $(".n", fabChats).textContent = n > 99 ? "99+" : n || "";
-  fabChats.setAttribute("aria-label", n ? `Chats: ${n} ${n === 1 ? "mensaje sin leer" : "mensajes sin leer"}` : "Chats");
+  fabChats.setAttribute("aria-label", n ? `Chats: ${n} ${n === 1 ? "chat sin contestar" : "chats sin contestar"}` : "Chats");
   if (pulso && n) { fabChats.classList.remove("pulso"); void fabChats.offsetWidth; fabChats.classList.add("pulso"); }
 }
 // v3.38: el botón de chats vive fijo en la barra de arriba (ya no se arrastra)
@@ -5005,7 +5344,7 @@ function modalNuevaClave() {
 // =====================================================================
 //  ARRANQUE
 // =====================================================================
-const VERSION_APP = "3.42";
+const VERSION_APP = "3.43";
 // Versión nueva instalada: se borran los datos guardados de la anterior.
 // La sesión, el tema y los cambios sin enviar se conservan (nadie tiene que volver a entrar).
 try {
