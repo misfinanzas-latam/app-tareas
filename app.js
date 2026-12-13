@@ -1194,7 +1194,7 @@ async function eliminarConDeshacer(id) {
   }, 5200);
 }
 // Lista con subtareas anidadas debajo de su tarea
-const conSubtareas = (lista, opc = {}) => raiz(lista).map((t) =>
+const conSubtareas = (lista, opc = {}) => aplicarOrden(raiz(lista)).map((t) =>
   filaTarea(t, opc) + subtareasDe(t.id).filter((s) => !hecha(s)).map((s) => filaTarea(s, { ...opc, sub: true, padre: false })).join("")).join("");
 const grupo = (tit, lista, opc = {}, clase = "", extra = "") => (lista = aplicarOrden(lista)).length || extra
   ? `<section class="grupo"><h3 class="${clase}">${tit} <span class="cant">${lista.length}</span>${extra}</h3>${opc.anidar ? conSubtareas(lista, opc) : lista.map((t) => filaTarea(t, opc)).join("")}</section>` : "";
@@ -1759,11 +1759,11 @@ function vistaProyectos() {
   $("#btn-mtto")?.addEventListener("click", () => modalMantenimiento());
   const gestiona = esAdmin() || E.proyectos.some((p) => esEncargado(p.id));
   if (gestiona && E.modoProy === "gestion") return vistaGestionProyectos();
-  const lista = E.proyectos.filter((p) => !p.archivado && (E.verTerminados || p.estado !== "terminado"));
+  const lista = aplicarOrden(E.proyectos.filter((p) => !p.archivado && (E.verTerminados || p.estado !== "terminado")), E.ordenProy);
   const tarjetas = lista.map((p) => {
     const a = avanceProyecto(p.id), r = perfil(p.responsable_id), ms = miembrosDe(p.id);
     const atrasado = p.fecha_fin && p.fecha_fin < hoy() && p.estado !== "terminado";
-    return `<a class="tarjeta-proy" href="#p/${p.id}" style="--c:${esc(p.color)}">
+    return `<a class="tarjeta-proy" href="#p/${p.id}" data-proy="${p.id}" style="--c:${esc(p.color)}">
       <div class="tp-cab"><strong>${esc(p.nombre)}</strong><span class="estado-proy ${p.estado}">${ESTADOS_PROY[p.estado]}</span>
         ${esEncargado(p.id) ? `<button class="btn-icono tp-config" data-editar-proy="${p.id}" title="Configurar proyecto" aria-label="Configurar proyecto">⚙️</button>` : ""}</div>
       ${p.cliente || p.ubicacion ? `<small>${esc([p.cliente, p.ubicacion].filter(Boolean).join(" · "))}</small>` : ""}
@@ -5020,11 +5020,11 @@ function htmlPostit(n, i) {
 function pintarNotas() {
   if (!notasDlg.open) return;
   const q = norm($("#notas-buscar").value || "");
-  const lista = E.notas.filter((n) => !q || norm(n.texto).includes(q));
+  const lista = aplicarOrden(E.notas.filter((n) => !q || norm(n.texto).includes(q)), new Map(E.notas.filter((n) => n.pos != null).map((n) => [n.id, n.pos])));
   $("#notas-cuenta").textContent = `${E.notas.length} de 100`;
   $("#nota-nueva").disabled = E.notas.length >= 100;
   const enfocada = document.activeElement?.closest?.(".postit")?.dataset.nota;
-  if (enfocada) return;   // no se repinta mientras escribes
+  if (enfocada || $("#notas-tablero").classList.contains("ordenando")) return;   // no se repinta mientras escribes u ordenas
   $("#notas-tablero").innerHTML = lista.length ? lista.map(htmlPostit).join("")
     : `<div class="chat-vacio"><span aria-hidden="true">🗒️</span><p><b>${q ? "No hay notas con ese texto." : "Todavía no tienes notas."}</b><br>${q ? "" : "Toca «＋ Nota» para crear la primera."}</p></div>`;
 }
@@ -5876,7 +5876,7 @@ function modalNuevaClave() {
 // =====================================================================
 //  ARRANQUE
 // =====================================================================
-const VERSION_APP = "3.69";
+const VERSION_APP = "3.70";
 // Versión nueva instalada: se borran los datos guardados de la anterior.
 // La sesión, el tema y los cambios sin enviar se conservan (nadie tiene que volver a entrar).
 try {
@@ -5944,6 +5944,7 @@ const puedeJalar = (e) => !actualizandoJalar && !document.body.classList.contain
 document.addEventListener("touchstart", (e) => { jy = e.touches.length === 1 && puedeJalar(e) ? e.touches[0].clientY : null; jx = e.touches[0]?.clientX || 0; jd = 0; jalando = false; }, { passive: true });
 document.addEventListener("touchmove", (e) => {
   if (jy === null) return;
+  if (document.body.matches(".modo-orden, .modo-sel")) { jy = null; return; }   // v3.70: ordenando, no se actualiza
   const dy = e.touches[0].clientY - jy, dx = Math.abs(e.touches[0].clientX - jx);
   if (!jalando && (dy < 8 || dx > dy)) { if (dy < 0 || dx > 12) jy = null; return; }
   if (scrollY > 0) { jy = null; return; }
@@ -5967,15 +5968,16 @@ document.addEventListener("touchend", async () => {
 // =====================================================================
 const claveOrden = () => "orden-tareas:" + (E.yo?.id || "");
 E.orden = new Map();
-function aplicarOrden(lista) {
-  if (!E.orden?.size || lista.length < 2) return lista;
-  const idx = []; lista.forEach((t, i) => { if (E.orden.has(t.id)) idx.push(i); });
+function aplicarOrden(lista, mapa = E.orden) {
+  if (!mapa?.size || lista.length < 2) return lista;
+  const idx = []; lista.forEach((t, i) => { if (mapa.has(t.id)) idx.push(i); });
   if (idx.length < 2) return lista;
-  const ord = idx.map((i) => lista[i]).sort((a, b) => E.orden.get(a.id) - E.orden.get(b.id));
+  const ord = idx.map((i) => lista[i]).sort((a, b) => mapa.get(a.id) - mapa.get(b.id));
   const out = [...lista]; idx.forEach((i, k) => (out[i] = ord[k])); return out;
 }
 async function cargarOrden() {
   try { const c = JSON.parse(localStorage.getItem(claveOrden()) || "null"); if (c && !E.orden.size) E.orden = new Map(c); } catch {}
+  cargarOrdenProy();
   const { data, error } = await sb.from("orden_tareas").select("tarea_id,pos").limit(20000);
   if (error || !data) return;
   const antes = JSON.stringify([...E.orden]);
@@ -6050,7 +6052,7 @@ $("#bs-fecha").addEventListener("change", (e) => { const v = e.target.value; e.t
 // Arrastrar ⋮⋮ para ordenar dentro de su grupo (el orden es solo tuyo) · movimiento fluido estilo iPhone
 (() => {
   let fila = null, grupoEl = null, yIni = 0, topIni = 0, ultimoY = 0, rafScroll = 0, alto = 0;
-  const filas = () => [...grupoEl.children].filter((x) => x.matches(".tarea.fila-std"));
+  const filas = () => [...grupoEl.children].filter((x) => x.matches(".tarea.fila-std:not(.sub)"));
   // FLIP: las demás tareas se deslizan a su nuevo lugar en vez de saltar
   const animarHermanos = (antes) => filas().forEach((h) => { if (h === fila) return;
     const d = antes.get(h) - h.getBoundingClientRect().top; if (!d) return;
@@ -6075,6 +6077,8 @@ $("#bs-fecha").addEventListener("change", (e) => { const v = e.target.value; e.t
   $("#contenido").addEventListener("pointerdown", (e) => {
     const a = e.target.closest("[data-asa]"); if (!a || !document.body.classList.contains("modo-sel")) return;
     e.preventDefault(); fila = a.closest(".tarea"); grupoEl = fila.parentElement;
+    if (fila.classList.contains("sub")) { fila = null; return; }
+    if (grupoEl.querySelector(":scope > .tarea.sub")) grupoEl.classList.add("sin-subs");   // las subtareas se esconden mientras se ordena
     yIni = ultimoY = e.clientY; topIni = fila.offsetTop; alto = fila.offsetHeight;
     fila.style.transition = "transform .16s ease, box-shadow .16s ease"; fila.classList.add("arrastrando"); colocar();
     setTimeout(() => fila && (fila.style.transition = "box-shadow .16s ease"), 160);
@@ -6087,12 +6091,131 @@ $("#bs-fecha").addEventListener("change", (e) => { const v = e.target.value; e.t
     f.style.transition = "transform .34s cubic-bezier(.3,1.35,.5,1), box-shadow .3s ease"; f.style.transform = "";
     f.classList.remove("arrastrando"); f.classList.add("soltando");
     setTimeout(() => { f.style.transition = ""; f.classList.remove("soltando"); }, 360);
-    const ids = [...g.children].filter((x) => x.matches(".tarea.fila-std")).map((x) => x.dataset.id);
+    const ids = [...g.children].filter((x) => x.matches(".tarea.fila-std:not(.sub)")).map((x) => x.dataset.id);
     const previo = aplicarOrden(ids.map(tarea).filter(Boolean)).map((t) => t.id);
     if (ids.join() !== previo.join() || ids.some((id) => !E.orden.has(id))) guardarOrden(ids);
+    if (g.classList.contains("sin-subs")) setTimeout(() => { g.classList.remove("sin-subs"); render(); }, 380);
   };
   ["pointerup", "pointercancel"].forEach((ev) => document.addEventListener(ev, soltar));
   // En el iPhone, mientras se arrastra no debe moverse la pantalla
   document.addEventListener("touchmove", (e) => { if (fila) e.preventDefault(); }, { passive: false });
 })();
+// =====================================================================
+//  v3.70 · Sostener 1 s y arrastrar (como los íconos del iPhone): proyectos y notas
+// =====================================================================
+E.ordenProy = new Map();
+async function cargarOrdenProy() {
+  const k = "orden-proy:" + (E.yo?.id || "");
+  try { const c = JSON.parse(localStorage.getItem(k) || "null"); if (c && !E.ordenProy.size) E.ordenProy = new Map(c); } catch {}
+  const { data, error } = await sb.from("orden_proyectos").select("proyecto_id,pos").limit(5000);
+  if (error || !data) return;
+  const antes = JSON.stringify([...E.ordenProy]);
+  E.ordenProy = new Map(data.map((x) => [x.proyecto_id, x.pos]));
+  try { localStorage.setItem(k, JSON.stringify([...E.ordenProy])); } catch {}
+  if (antes !== JSON.stringify([...E.ordenProy]) && E.vista === "proyectos" && !document.body.classList.contains("modo-orden")) render();
+}
+function ordenable(cfg) {
+  let modo = null, lp = null, lpEl = null, x0 = 0, y0 = 0, drag = null, raf = 0;
+  const items = (cont) => [...cont.children].filter((x) => x.matches(cfg.item));
+  const listo = document.createElement("button");
+  listo.type = "button"; listo.className = "btn-listo-orden"; listo.textContent = "✓ Listo"; listo.onclick = () => salir();
+  const pos = (cont, x, y) => { const r = cont.getBoundingClientRect(); return [x - r.left - cont.clientLeft + cont.scrollLeft, y - r.top - cont.clientTop + cont.scrollTop]; };
+  function entrar(cont) {
+    modo = { cont, antes: items(cont).map(cfg.idDe).join() };
+    document.activeElement?.blur?.();
+    cont.classList.add("ordenando"); document.body.classList.add("modo-orden");
+    (cfg.capa?.() || document.body).append(listo); requestAnimationFrame(() => listo.classList.add("visible"));
+    navigator.vibrate?.(25);
+  }
+  function salir() {
+    if (!modo) return; const { cont, antes } = modo; modo = null;
+    cont.classList.remove("ordenando"); document.body.classList.remove("modo-orden");
+    listo.classList.remove("visible"); setTimeout(() => !modo && listo.remove(), 260);
+    const ids = items(cont).map(cfg.idDe); if (ids.join() !== antes) cfg.guardar(ids);
+  }
+  cfg.salir = salir;
+  function iniciar(el, x, y) {
+    const cont = el.parentElement, [px, py] = pos(cont, x, y);
+    drag = { el, cont, gx: px - el.offsetLeft, gy: py - el.offsetTop, x, y };
+    el.classList.add("arrastrando-o"); mover(x, y); navigator.vibrate?.(10);
+    raf = requestAnimationFrame(autoScroll);
+  }
+  function mover(x, y) {
+    if (!drag) return; drag.x = x; drag.y = y;
+    const { el, cont } = drag, [px, py] = pos(cont, x, y);
+    const blanco = items(cont).find((h) => h !== el && px >= h.offsetLeft && px <= h.offsetLeft + h.offsetWidth && py >= h.offsetTop && py <= h.offsetTop + h.offsetHeight);
+    if (blanco) {
+      const lista = items(cont), antes = new Map(lista.map((h) => [h, h.getBoundingClientRect()]));
+      lista.indexOf(el) < lista.indexOf(blanco) ? blanco.after(el) : cont.insertBefore(el, blanco);
+      lista.forEach((h) => { if (h === el) return; const a = antes.get(h), b = h.getBoundingClientRect(), dx = a.left - b.left, dy = a.top - b.top; if (!dx && !dy) return;
+        h.style.transition = "none"; h.style.translate = `${dx}px ${dy}px`;
+        requestAnimationFrame(() => { h.style.transition = "translate .3s cubic-bezier(.2,.9,.25,1)"; h.style.translate = ""; }); });
+      navigator.vibrate?.(4);
+    }
+    el.style.translate = `${px - drag.gx - el.offsetLeft}px ${py - drag.gy - el.offsetTop}px`;
+  }
+  function autoScroll() {
+    if (!drag) return;
+    const sc = cfg.scroller?.() || null, r = sc ? sc.getBoundingClientRect() : { top: 0, bottom: innerHeight };
+    const v = drag.y < r.top + 90 ? -Math.ceil((r.top + 90 - drag.y) / 9) : drag.y > r.bottom - 120 ? Math.ceil((drag.y - r.bottom + 120) / 9) : 0;
+    if (v) { sc ? (sc.scrollTop += v) : scrollBy(0, v); mover(drag.x, drag.y); }
+    raf = requestAnimationFrame(autoScroll);
+  }
+  function soltar() {
+    clearTimeout(lp); lp = null; lpEl?.classList.remove("sosteniendo-o"); lpEl = null;
+    if (!drag) return; cancelAnimationFrame(raf);
+    const { el } = drag; drag = null;
+    el.style.transition = "translate .34s cubic-bezier(.3,1.35,.5,1)"; el.style.translate = "";
+    el.classList.remove("arrastrando-o"); el.classList.add("soltando-o");
+    setTimeout(() => { el.style.transition = ""; el.classList.remove("soltando-o"); }, 360);
+  }
+  const raiz = cfg.raiz;
+  raiz.addEventListener("pointerdown", (e) => {
+    if (e.button > 0) return;
+    const el = e.target.closest(cfg.item); if (!el || !raiz.contains(el)) { if (modo && !e.target.closest(".btn-listo-orden")) salir(); return; }
+    if (modo) { if (el.parentElement === modo.cont) { e.preventDefault(); iniciar(el, e.clientX, e.clientY); } return; }
+    if (e.target.closest(cfg.evitar || "button, input, select, a.btn")) return;
+    lpEl = el; x0 = e.clientX; y0 = e.clientY;
+    setTimeout(() => lpEl === el && el.classList.add("sosteniendo-o"), 250);
+    lp = setTimeout(() => { lp = null; el.classList.remove("sosteniendo-o"); lpEl = null; entrar(el.parentElement); iniciar(el, x0, y0); }, 1000);
+  });
+  const moverPuntero = (x, y, e) => { if (lp && Math.hypot(x - x0, y - y0) > 8) { clearTimeout(lp); lp = null; lpEl?.classList.remove("sosteniendo-o"); lpEl = null; }
+    if (drag) { e.cancelable && e.preventDefault(); mover(x, y); } };
+  document.addEventListener("pointermove", (e) => { if (e.pointerType !== "touch") moverPuntero(e.clientX, e.clientY, e); });
+  document.addEventListener("touchmove", (e) => { const t = e.touches[0]; if (t) moverPuntero(t.clientX, t.clientY, e); }, { passive: false });
+  document.addEventListener("pointerup", (e) => { if (e.pointerType !== "touch") soltar(); });
+  document.addEventListener("touchend", soltar); document.addEventListener("touchcancel", soltar);
+  document.addEventListener("pointercancel", (e) => { if (e.pointerType !== "touch") soltar(); });
+  raiz.addEventListener("click", (e) => { if (modo || e.target.closest(".soltando-o")) { if (e.target.closest(cfg.item) || modo) { e.preventDefault(); e.stopImmediatePropagation(); } } }, true);
+  raiz.addEventListener("contextmenu", (e) => { if (e.target.closest(cfg.item)) e.preventDefault(); });
+  addEventListener("scroll", () => { if (lp) { clearTimeout(lp); lp = null; lpEl?.classList.remove("sosteniendo-o"); lpEl = null; } }, { passive: true, capture: true });
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape" && modo) { e.preventDefault(); salir(); } });
+  return cfg;
+}
+// Proyectos: tu propio orden de tarjetas
+const ordenProyectos = ordenable({
+  raiz: $("#contenido"), item: ".tarjeta-proy", evitar: "button, [data-equipo], [data-editar-proy]",
+  idDe: (el) => el.dataset.proy,
+  async guardar(ids) {
+    const filas = ids.map((id, i) => ({ proyecto_id: id, pos: i * 10 }));
+    filas.forEach((x) => E.ordenProy.set(x.proyecto_id, x.pos));
+    try { localStorage.setItem("orden-proy:" + E.yo.id, JSON.stringify([...E.ordenProy])); } catch {}
+    const { error } = await sb.from("orden_proyectos").upsert(filas, { onConflict: "usuario_id,proyecto_id" });
+    aviso(error ? (esErrorRed(error) ? "📴 Sin señal: el orden quedó solo en este teléfono" : "No se pudo guardar el orden: " + errorTexto(error)) : "✓ Orden de proyectos guardado", !!error);
+  },
+});
+addEventListener("hashchange", () => ordenProyectos.salir());
+// Notas: ordénalas como quieras
+const ordenNotas = ordenable({
+  raiz: $("#notas-tablero"), item: ".postit", evitar: "button", capa: () => notasDlg, scroller: () => $("#notas-tablero"),
+  idDe: (el) => el.dataset.nota,
+  async guardar(ids) {
+    ids.forEach((id, i) => { const n = nota(id); if (n) n.pos = i * 10; });
+    guardarCacheNotas();
+    const r = await Promise.all(ids.map((id, i) => sb.from("notas").update({ pos: i * 10 }).eq("id", id)));
+    const error = r.find((x) => x.error)?.error;
+    if (error) aviso(esErrorRed(error) ? "📴 Sin señal: el orden se guardará cuando vuelva la conexión" : "No se pudo guardar el orden: " + errorTexto(error), true);
+  },
+});
+notasDlg.addEventListener("close", () => ordenNotas.salir());
 iniciar();
