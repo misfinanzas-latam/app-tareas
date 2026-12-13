@@ -2172,3 +2172,48 @@ dialog.notas-dlg[open] { display: flex; }
 .cmsg.mio .cita { background: rgb(255 255 255 / .6); border-left-color: var(--c); color: #1f2937; }
 .cmsg.mio .cita b { color: var(--c); filter: brightness(.8); }
 .cmsg.mio .cita span { color: #374151; opacity: 1; }
+
+/* ===== v3.50 · Barra de arriba: tu foto en vez de ☰, saludo y fecha resaltada · herramientas a la par de las notas ===== */
+#btn-menu.con-foto { display: none; padding: 0; width: 42px; height: 42px; border-radius: 50%; flex: none; background: none; border: 0; }
+#btn-menu .av-menu { width: 42px; height: 42px; font-size: .9rem; box-shadow: 0 0 0 2px var(--superficie), 0 2px 8px rgb(0 0 0 / .18); }
+.barra h2 .saludo { overflow: hidden; text-overflow: ellipsis; }
+.barra h2 .fecha-hoy { color: color-mix(in srgb, var(--acento, #f59e0b) 70%, #000) !important; font-weight: 700 !important; font-size: .82rem !important; text-transform: capitalize; letter-spacing: .01em; }
+.btn-herr.en-barra { position: relative; display: grid; place-items: center; width: 40px; height: 40px; padding: 0; border-radius: 12px; cursor: pointer;
+  background: color-mix(in srgb, var(--texto) 5%, var(--superficie)); border: 1px solid var(--borde); color: var(--texto-2); }
+.btn-herr svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linejoin: round; stroke-linecap: round; }
+.btn-herr:active { transform: scale(.96); }
+.btn-herr.activo { color: #2563eb; border-color: color-mix(in srgb, #3b82f6 30%, var(--borde)); }
+.btn-herr .n:empty { display: none; }
+.btn-herr .n { position: absolute; top: -5px; right: -5px; min-width: 17px; height: 17px; padding: 0 4px; border-radius: 99px; background: #ef4444; color: #fff; font-size: .62rem; font-weight: 800; display: grid; place-items: center; box-shadow: 0 0 0 2px var(--fondo); }
+/* Gestión exterior: conexiones con otras apps */
+.lista-apps { display: flex; flex-direction: column; gap: .5rem; }
+.app-ext { display: flex; align-items: center; gap: .7rem; padding: .6rem .7rem; border: 1px solid var(--borde); border-radius: 14px; background: var(--superficie); }
+.app-ext .info { flex: 1; display: flex; flex-direction: column; min-width: 0; } .app-ext small { color: var(--texto-2); }
+.app-ext .conexion-logo { opacity: .75; }
+.chip-pronto { flex: none; padding: .15rem .5rem; border-radius: 99px; background: var(--superficie-2); color: var(--texto-2); font-size: .7rem; font-weight: 700; }
+
+@media (max-width: 860px) {
+  #btn-menu.con-foto { display: block; }
+  .barra { gap: .55rem; }
+  .barra h2 { font-size: 1.05rem !important; }
+  .barra .barra-acciones { gap: .3rem; }
+  .barra .en-barra:is(.btn-herr, .btn-notas, .fab-chats) { width: 36px !important; height: 36px !important; border-radius: 11px !important; }
+  .barra .en-barra svg { width: 20px !important; height: 20px !important; }
+  /* Fuera de Inicio solo quedan notas y chats (hay menos espacio por el filtro de persona) */
+  body:not(.en-inicio) .herramienta { display: none !important; }
+  /* Menú de la foto: tarjeta flotante solo con tu cuenta y las opciones (ya no una barra hasta abajo) */
+  #lateral { top: calc(env(safe-area-inset-top) + 62px) !important; left: .7rem !important; height: auto !important; max-height: calc(100dvh - 140px); width: min(300px, calc(100vw - 1.4rem));
+    padding: .6rem !important; border: 1px solid var(--borde); border-radius: 20px; box-shadow: 0 20px 50px rgb(0 0 0 / .25) !important;
+    transform: translateY(-8px) scale(.97) !important; transform-origin: top left; opacity: 0; pointer-events: none; transition: transform .18s ease, opacity .18s ease !important; }
+  #lateral.abierto { transform: none !important; opacity: 1; pointer-events: auto; }
+  #lateral .lateral-cabeza, #lateral .buscador, #lateral #nav-principal { display: none !important; }
+  #lateral .lateral-pie { margin: 0 !important; padding: 0 !important; border: 0 !important; }
+  #lateral .mi-cuenta summary { display: none; }
+  #lateral .mi-cuenta { margin-top: .3rem; padding-top: .4rem; border-top: 1px solid var(--borde); }
+  .velo.visible { background: rgb(15 23 42 / .25); backdrop-filter: blur(2px); }
+}
+@media (max-width: 860px) {
+  body.en-inicio .barra h2 { align-items: flex-start !important; text-align: left; }
+  .barra h2 .fecha-hoy { text-transform: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+  .barra h2 .fecha-hoy::first-letter { text-transform: uppercase; }
+}
