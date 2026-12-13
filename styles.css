@@ -2448,3 +2448,35 @@ label.tam-letra, .mi-cuenta label.tam-letra, .seccion-modal label.tam-letra, #mo
 :root[data-modo="oscuro"] .tarea.fila-std .btn-chat.con { box-shadow: 0 1px 0 rgb(255 255 255 / .14) inset, 0 -2px 4px rgb(0 0 0 / .25) inset, 0 3px 0 color-mix(in srgb, #1d4ed8 60%, #000), 0 6px 12px -4px rgb(37 99 235 / .5); }
 .tarea.fila-std .btn-chat:active { transform: translateY(2px); box-shadow: 0 1px 0 rgb(255 255 255 / .2) inset, 0 1px 0 color-mix(in srgb, #000 25%, var(--borde)), 0 2px 4px -2px rgb(0 0 0 / .3) !important; }
 .tarea.fila-std .btn-chat { margin-bottom: 3px; }
+/* v3.69 · Sostener para seleccionar · ordenar arrastrando (fluido) */
+.tarea.fila-std { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+.tarea.fila-std.sosteniendo { transform: scale(.975); transition: transform .75s cubic-bezier(.3,.7,.4,1), background-color .75s; background-color: color-mix(in srgb, #3b82f6 8%, var(--superficie)); }
+.tarea.fila-std > .asa { display: none; grid-column: 4; grid-row: 1; justify-self: end; width: 44px; height: 44px; place-items: center; border-radius: 12px; color: var(--gris); touch-action: none; cursor: grab; }
+.asa svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 3.2; stroke-linecap: round; }
+body.modo-sel .tarea.fila-std > .asa { display: grid; }
+body.modo-sel .tarea.fila-std > .btn-chat { display: none; }
+body.modo-sel .tarea.fila-std { cursor: pointer; transition: background-color .2s, box-shadow .2s; }
+body.modo-sel .tarea.fila-std .check { pointer-events: none; color: transparent; border-color: var(--gris); background: transparent !important; transition: background-color .18s, border-color .18s, transform .18s; }
+body.modo-sel .tarea.fila-std.sel .check { background: #2563eb !important; border-color: #2563eb !important; color: #fff; transform: scale(1.08); }
+body.modo-sel .tarea.fila-std.sel { background-color: color-mix(in srgb, #3b82f6 12%, var(--superficie)); box-shadow: inset 0 0 0 1.5px color-mix(in srgb, #3b82f6 55%, transparent); }
+.tarea.fila-std.arrastrando { position: relative; z-index: 40; border-radius: 14px; background-color: var(--superficie) !important; box-shadow: 0 18px 40px -12px rgb(0 0 0 / .45), 0 0 0 1.5px color-mix(in srgb, #3b82f6 50%, transparent) !important; will-change: transform; }
+.tarea.fila-std.arrastrando .asa { cursor: grabbing; color: #3b82f6; }
+.tarea.fila-std.soltando { position: relative; z-index: 39; }
+body.modo-sel .grupo { overflow: visible; }
+.barra-sel { position: fixed; left: 50%; bottom: calc(14px + env(safe-area-inset-bottom)); z-index: 70; width: min(440px, calc(100% - 20px)); transform: translate(-50%, 140%); opacity: 0;
+  padding: .55rem .6rem .5rem; border-radius: 22px; background: color-mix(in srgb, var(--superficie) 88%, transparent); -webkit-backdrop-filter: blur(18px) saturate(1.5); backdrop-filter: blur(18px) saturate(1.5);
+  border: 1px solid var(--borde); box-shadow: 0 18px 40px -12px rgb(0 0 0 / .45); transition: transform .38s cubic-bezier(.2,1.2,.35,1), opacity .25s; pointer-events: none; }
+body.modo-sel .barra-sel { transform: translate(-50%, 0); opacity: 1; pointer-events: auto; }
+body.modo-sel .barra-inferior, body.modo-sel .fab { opacity: 0; pointer-events: none; transition: opacity .2s; }
+.bs-fila { display: flex; align-items: center; gap: .5rem; }
+.bs-x { width: 34px; height: 34px; border-radius: 50%; border: 0; background: var(--superficie-2); color: var(--texto); font-size: .95rem; cursor: pointer; }
+.bs-n { flex: 1; font-weight: 800; font-size: .98rem; color: var(--texto); }
+.bs-todas { border: 0; background: none; color: #2563eb; font-weight: 700; font-size: .92rem; padding: .4rem .5rem; cursor: pointer; }
+:root[data-modo="oscuro"] .bs-todas { color: #60a5fa; }
+.bs-acc { margin-top: .45rem; gap: .4rem; }
+.bs-btn { flex: 1; position: relative; display: grid; place-items: center; height: 42px; border-radius: 14px; border: 1px solid var(--borde); background: var(--superficie-2); color: var(--texto); font-weight: 700; font-size: .88rem; cursor: pointer; transition: transform .1s, opacity .2s; overflow: hidden; }
+.bs-btn:active { transform: scale(.96); }
+.bs-btn.apagado { opacity: .4; pointer-events: none; }
+.bs-fecha input { position: absolute; inset: 0; opacity: 0; width: 100%; height: 100%; cursor: pointer; }
+.bs-ayuda { display: block; text-align: center; margin-top: .4rem; color: var(--texto-2); font-size: .74rem; }
+body.modo-sel main { padding-bottom: 12rem; }
