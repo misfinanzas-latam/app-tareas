@@ -2225,3 +2225,10 @@ dialog.notas-dlg[open] { display: flex; }
   font-size: .6rem; font-weight: 600; line-height: 1; letter-spacing: .01em; color: var(--texto-2); opacity: .8; white-space: nowrap; pointer-events: none; }
 .barra .en-barra.activo[data-etq]::after { color: #2563eb; opacity: 1; }
 body:not(.en-inicio) .herramienta { display: none !important; }
+/* v3.52 · Pestañas de Equipo y Gestión exterior alineadas */
+.segmentado.tabs-equipo { display: grid !important; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 2px; padding: 3px; }
+.segmentado.tabs-equipo > a, .segmentado.tabs-equipo > button { display: flex !important; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
+  min-width: 0; padding: .45rem .2rem !important; text-align: center; line-height: 1.1; white-space: nowrap; }
+.tabs-equipo .te-ico { font-size: 1.05rem; line-height: 1; }
+.tabs-equipo .te-txt { font-size: .8rem; font-weight: 600; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.tabs-equipo .activo .te-txt { font-weight: 700; }
