@@ -182,7 +182,7 @@ const E = {
   feriados: [], conteos: [], enLinea: new Map(), misLecturas: new Map(), lecturas: new Map(),
   vista: "hoy", proyectoId: null, pestañaProy: "lista", verTerminados: false,
   persona: "yo", personaProy: "todos",
-  calModo: "mes", personaCal: "todos", calRangos: true, calMes: hoy().slice(0, 7), calDia: hoy(), calSemana: lunesDe(hoy()),
+  calModo: "mes", personaCal: "todos", calRangos: false, calMes: hoy().slice(0, 7), calDia: hoy(), calSemana: lunesDe(hoy()),
   filtroId: null, busqueda: "",
   iniciado: false,
 };
@@ -527,7 +527,7 @@ function avanceProyecto(pid) {
 // =====================================================================
 //  NAVEGACIÓN (#hash)
 // =====================================================================
-const VISTAS = ["inicio", "calendario", "completadas", "proyectos", "equipo", "actividad", "buscar", "posibles", "seguimiento", "escritorio"];
+const VISTAS = ["inicio", "calendario", "completadas", "proyectos", "equipo", "actividad", "buscar", "posibles", "seguimiento", "escritorio", "ajustes"];
 // Rutas antiguas → Inicio con su lista
 const ALIAS = { panel: "hoy", hoy: "hoy", proximo: "semana", todas: "todas", programadas: "todas", filtros: "hoy" };
 function leerRuta() {
@@ -841,6 +841,7 @@ function modalRapida() {
 }
 $("#yo").onclick = modalMiPerfil;
 $("#btn-avisos").onclick = activarAvisos;
+$(".mi-cuenta")?.addEventListener("click", (e) => { if (e.target.closest("a")) cerrarMenu(); });
 $("#buscar").addEventListener("input", (e) => { const i = $("#rapida-texto"); i.value = e.target.value; e.target.value = ""; cerrarMenu(); i.focus(); i.dispatchEvent(new Event("input")); });
 
 // =====================================================================
@@ -860,13 +861,13 @@ function render() {
     personas.filter((p) => p.id !== E.yo.id).map((p) => `<option value="${p.id}">${esc(p.nombre)}</option>`).join("");
   fp.value = filtro();
   if (!fp.value) fp.value = "todos";
-  fp.classList.toggle("oculto", ["equipo", "proyectos", "actividad", "buscar", "completadas", "posibles", "seguimiento", "escritorio"].includes(E.vista) || (!esAdmin() && !enProy && E.vista !== "calendario"));
+  fp.classList.toggle("oculto", ["equipo", "proyectos", "actividad", "buscar", "completadas", "posibles", "seguimiento", "escritorio", "ajustes"].includes(E.vista) || (!esAdmin() && !enProy && E.vista !== "calendario"));
   document.body.classList.toggle("ancho", ["calendario", "proyecto", "proyectos", "escritorio"].includes(E.vista));
   $("#rapida").classList.remove("oculto");
   if (E.vista !== "buscar" && $("#rapida-texto").value && document.activeElement !== $("#rapida-texto")) { $("#rapida-texto").value = ""; E.busqueda = ""; $("#rapida-limpiar").classList.add("oculto"); }
 
   // Menú lateral
-  $$("#nav-principal a").forEach((a) => a.classList.toggle("activo", a.dataset.vista === E.vista));
+  $$("#nav-principal a").forEach((a) => a.classList.toggle("activo", a.dataset.vista === (["seguimiento", "ajustes"].includes(E.vista) ? "equipo" : E.vista)));
   const aAct = $(`#nav-principal a[data-vista="${E.vista}"]`); const gAct = aAct?.closest(".grupo-menu"); if (gAct && !gAct.open) gAct.open = true;
   const tabActiva = E.vista === "proyecto" ? "proyectos" : E.vista === "actividad" ? "equipo" : E.vista;
   $$("#barra-inferior a").forEach((a) => a.classList.toggle("activo", a.dataset.tab === tabActiva));
@@ -878,7 +879,7 @@ function render() {
   $("#c-posibles").textContent = posiblesNuevas().length || "";
 
   const vistas = { inicio: vistaInicio, calendario: vistaCalendario, completadas: vistaCompletadas, proyectos: vistaProyectos,
-    proyecto: vistaProyecto, equipo: vistaEquipo, actividad: vistaActividad, buscar: vistaBuscar, posibles: vistaPosibles, seguimiento: vistaSeguimiento, escritorio: vistaEscritorio };
+    proyecto: vistaProyecto, equipo: vistaEquipo, actividad: vistaActividad, buscar: vistaBuscar, posibles: vistaPosibles, seguimiento: vistaSeguimiento, escritorio: vistaEscritorio, ajustes: vistaAjustes };
   (vistas[E.vista] || vistaInicio)();
   pintarFranjaPendientes();
 }
@@ -913,7 +914,6 @@ function metaTarea(t, { sinProyecto = false, padre = true } = {}) {
   meta.push(...marcasCom(t, { sinCom: true }));
   if (padre && t.parent_id && tarea(t.parent_id)) meta.push(`<span>↳ ${esc(tarea(t.parent_id).titulo)}</span>`);
   if (p && !sinProyecto) meta.push(`<span class="m-proy"><span class="punto" style="background:${esc(p.color)};margin-left:0"></span>${esc(p.nombre)}</span>`);
-  const vistos = chipsVistos(t); if (vistos) meta.push(vistos);
   return meta;
 }
 // v3.32 · A la par de cada tarea: quién de las personas de la tarea ya la vio y cuándo entró por última vez
@@ -1166,16 +1166,10 @@ function vistaInicio() {
   }
   const proys = modo === "hoy" ? E.proyectos.filter((p) => !p.archivado && p.estado === "activo" && puedeVerProyecto(p.id)) : [];
   const nPosibles = posiblesNuevas().length;
-  contenido(`${nPosibles ? `<a class="aviso-posibles" href="#posibles">📥 <span><strong>${nPosibles} ${nPosibles === 1 ? "posible tarea" : "posibles tareas"}</strong> de Freedcamp por revisar</span><span class="flecha">›</span></a>` : ""}${tarjetaRiesgo()}
+  contenido(`${tarjetaRiesgo()}
     <div class="chips-lista">${chip("hoy", "Hoy")}${chip("semana", "Semana")}${chip("todas", "Todas")}${chip("sinfecha", "Sin fecha")}${n.freedcamp || modo === "freedcamp" ? chip("freedcamp", "🔗 Freedcamp") : ""}<a class="pill" href="#completadas">✓ Hechas</a></div>
     ${cuerpo}
-    ${modo === "hoy" ? `<button class="btn resumen-boton" data-resumen-semana>📋 Resumen de la semana</button><button class="btn resumen-boton" data-resumen-dia>📝 Lo que se hizo hoy · listo para WhatsApp</button>` : ""}
-    ${proys.length ? `<section class="grupo"><h3>🏗️ Proyectos activos</h3>${proys.map((p) => {
-      const a = avanceProyecto(p.id);
-      return `<a class="mini-proyecto" href="#p/${p.id}"><span class="punto" style="background:${esc(p.color)};margin-left:0"></span>
-        <span class="mp-nombre">${esc(p.nombre)}</span><span class="mp-num">${a.pct}%</span>${barra(a.pct, p.color)}
-        <small>${a.pendientes} pendientes${a.vencidas ? ` · <span class="rojo-t">${a.vencidas} vencidas</span>` : ""}</small></a>`;
-    }).join("")}</section>` : ""}
+    
     ${activas.length ? `<p class="ayuda tip-deslizar">Desliza una tarea → para archivarla · ← para pasarla a mañana o eliminarla</p>` : ""}`);
 }
 const puedeVerProyecto = (pid) => esAdmin() || E.miembros.some((m) => m.proyecto_id === pid && m.usuario_id === E.yo.id) || proyecto(pid)?.responsable_id === E.yo.id || E.tareas.some((t) => t.proyecto_id === pid);
@@ -1403,7 +1397,7 @@ function franjasDia(iso, semana, d0, d6, max = 3) {
 function vistaCalendario() {
   titulo("Calendario");
   const seg = `<div class="segmentado"><button data-cal-modo="mes" class="${E.calModo === "mes" ? "activo" : ""}">Mes</button><button data-cal-modo="semana" class="${E.calModo === "semana" ? "activo" : ""}">Semana</button></div>
-    <label class="check-inline cal-rangos"><input type="checkbox" id="cal-rangos" ${E.calRangos ? "checked" : ""}/> Proyectos y fases</label>`;
+`;
   E.calModo === "semana" ? calendarioSemana(seg) : calendarioMes(seg);
   $("#cal-rangos")?.addEventListener("change", (e) => { E.calRangos = e.target.checked; render(); });
 }
@@ -1864,33 +1858,6 @@ function vistaBuscar() {
   }, 350);
 }
 
-// ---------- v3.34 · Resumen de la semana (lunes a domingo, lo más reciente primero) ----------
-async function modalResumenSemana() {
-  const lunes = new Date(); lunes.setHours(0, 0, 0, 0); lunes.setDate(lunes.getDate() - ((lunes.getDay() + 6) % 7));
-  abrirModal(cabezaModal("📋 Resumen de la semana", "De lunes a domingo · lo más reciente primero") + `<div class="modal-cuerpo" id="rs-cuerpo"><div class="spinner chico"></div></div>`);
-  const { data, error } = await sb.from("actividad").select("*").gte("creado", lunes.toISOString()).order("creado", { ascending: false }).limit(600);
-  const c = $("#rs-cuerpo"); if (!c) return;
-  if (error) { c.innerHTML = `<p class="msg">${esc(errorTexto(error))}</p>`; return; }
-  let todo = false;
-  // Lo que me involucra: lo que hice, mis tareas (asignadas o creadas) y los proyectos que tengo a cargo
-  const mio = (a) => { const t = a.tarea_id && tarea(a.tarea_id);
-    return a.usuario_id === E.yo.id || !!(t && (asignadaA(t, E.yo.id) || t.creado_por === E.yo.id || esEncargado(t.proyecto_id)))
-      || (!a.tarea_id && !!a.proyecto_id && esEncargado(a.proyecto_id)); };
-  const pintar = () => {
-    const xs = todo ? data : data.filter(mio);
-    const porDia = {}; xs.forEach((a) => (porDia[isoLocal(new Date(a.creado))] ||= []).push(a));
-    c.innerHTML = (esAdmin() ? `<div class="segmentado mini rs-modo"><button data-rs="0" class="${todo ? "" : "activo"}">Lo mío</button><button data-rs="1" class="${todo ? "activo" : ""}">Todo el equipo</button></div>` : "")
-      + (xs.length ? `<p class="ayuda">${xs.length} ${xs.length === 1 ? "cambio" : "cambios"} esta semana</p>` + Object.entries(porDia).map(([d, ys]) =>
-        `<section class="grupo"><h3>${mayus(fecha(d).toLocaleDateString("es", { weekday: "long", day: "numeric", month: "short" }))} <span class="cant">${ys.length}</span></h3>${ys.map((a) => filaActividad(a)).join("")}</section>`).join("")
-        : vacio("🗓️", "Esta semana aún no hay cambios que te involucren."));
-  };
-  c.onclick = (e) => {
-    const b = e.target.closest("[data-rs]"); if (b) { todo = b.dataset.rs === "1"; return pintar(); }
-    const a = e.target.closest("[data-abrir-tarea]"); if (a) { const t = tarea(a.dataset.abrirTarea); cerrarModal(); if (t) modalTarea(t); }
-  };
-  pintar();
-}
-
 // ---------- v3.34 · Descargar mi historial (PDF): tareas, mensajes y nombres de archivos ----------
 function modalHistorial() {
   abrirModal(cabezaModal("📄 Descargar mi historial", "Tus tareas, mensajes y archivos") + `<div class="modal-cuerpo">
@@ -1967,15 +1934,32 @@ async function conectarHoja() {
 // ---------- Historial de actividad ----------
 async function vistaActividad() {
   titulo("Actividad");
-  contenido(`<div class="spinner chico"></div>`);
-  const { data, error } = await sb.from("actividad").select("*").order("creado", { ascending: false }).limit(150);
-  if (E.vista !== "actividad") return;
-  if (error) return contenido(`<p class="msg">${esc(errorTexto(error))}</p>`);
-  if (!data.length) return contenido(vacio("🕘", "Aún no hay actividad registrada."));
-  const porDia = {};
-  data.forEach((a) => (porDia[isoLocal(new Date(a.creado))] ||= []).push(a));
-  contenido(Object.entries(porDia).map(([d, xs]) => `<section class="grupo"><h3>${mayus(formatoFecha(d))}</h3>${xs.map(filaActividad).join("")}</section>`).join(""));
+  const adm = esAdmin(), st = E.act || (E.act = { periodo: "semana", quien: adm ? "todos" : "mio" });
+  const desde = new Date(); desde.setHours(0, 0, 0, 0);
+  if (st.periodo === "semana") desde.setDate(desde.getDate() - ((desde.getDay() + 6) % 7));
+  if (st.periodo === "30") desde.setDate(desde.getDate() - 29);
+  const quienes = [["mio", "Lo mío"], ["todos", "Todo el equipo"], ...(adm ? E.perfiles.map((p) => [p.id, p.nombre]) : [])];
+  contenido(`<div class="act-filtros"><div class="segmentado mini">${[["hoy", "Hoy"], ["semana", "Esta semana"], ["30", "30 días"]]
+      .map(([k, v]) => `<button type="button" data-act-per="${k}" class="${st.periodo === k ? "activo" : ""}">${v}</button>`).join("")}</div>
+      <select id="act-quien" aria-label="De quién">${quienes.map(([k, v]) => `<option value="${k}" ${st.quien === k ? "selected" : ""}>${esc(v)}</option>`).join("")}</select></div>
+    <button type="button" class="btn resumen-boton" data-resumen-dia>📝 Lo que se hizo hoy · listo para WhatsApp</button>
+    <div id="act-lista"><div class="spinner chico"></div></div>`);
+  $(".act-filtros").onclick = (e) => { const b = e.target.closest("[data-act-per]"); if (b) { st.periodo = b.dataset.actPer; vistaActividad(); } };
+  $("#act-quien").onchange = (e) => { st.quien = e.target.value; vistaActividad(); };
+  const { data, error } = await sb.from("actividad").select("*").gte("creado", desde.toISOString()).order("creado", { ascending: false }).limit(800);
+  const c = $("#act-lista"); if (E.vista !== "actividad" || !c) return;
+  if (error) { c.innerHTML = `<p class="msg">${esc(errorTexto(error))}</p>`; return; }
+  const deMi = (a, uid) => { const t = a.tarea_id && tarea(a.tarea_id);
+    return a.usuario_id === uid || !!(t && (asignadaA(t, uid) || t.creado_por === uid || (uid === E.yo.id && esEncargado(t.proyecto_id))))
+      || (uid === E.yo.id && !a.tarea_id && !!a.proyecto_id && esEncargado(a.proyecto_id)); };
+  const xs = st.quien === "todos" ? data : data.filter((a) => deMi(a, st.quien === "mio" ? E.yo.id : st.quien));
+  if (!xs.length) { c.innerHTML = vacio("🕘", "No hay cambios en este periodo."); return; }
+  const porDia = {}; xs.forEach((a) => (porDia[isoLocal(new Date(a.creado))] ||= []).push(a));
+  c.innerHTML = `<p class="ayuda">${xs.length} ${xs.length === 1 ? "cambio" : "cambios"}</p>` + Object.entries(porDia).map(([d, ys]) =>
+    `<section class="grupo"><h3>${mayus(fecha(d).toLocaleDateString("es", { weekday: "long", day: "numeric", month: "short" }))} <span class="cant">${ys.length}</span></h3>${ys.map((a) => filaActividad(a)).join("")}</section>`).join("");
 }
+// El «Resumen de la semana» ahora es la pantalla Actividad
+function modalResumenSemana() { E.act = { ...(E.act || {}), periodo: "semana" }; location.hash = "actividad"; }
 function filaActividad(a, conProyecto = true) {
   const p = proyecto(a.proyecto_id), t = a.tarea_id && tarea(a.tarea_id);
   // Comentario traído de Freedcamp de alguien que no está en la app: el nombre viene al inicio del detalle
@@ -2139,18 +2123,16 @@ async function vistaEquipo() {
   // Avisos activos y versión de la app de cada persona (el admin ve a todos; cada uno, lo suyo)
   const lineaEstado = (p) => {
     const x = est[p.id], vivo = E.enLinea.has(p.id);
-    if (!x) return vivo ? `<small class="estado-app"><span class="ok-t">🟢 En línea ahora</span></small>` : "";
-    const vieja = x.version && x.version.localeCompare(VERSION_APP, undefined, { numeric: true }) < 0;
-    return `<small class="estado-app">${vivo ? `<span class="ok-t">🟢 En línea</span> · ` : ""}${x.avisos ? `<span class="ok-t">🔔 Avisos activos${x.avisos > 1 ? ` en ${x.avisos} dispositivos` : ""}</span>` : `<span class="rojo-t">🔕 Sin avisos</span>`}
-      · ${x.version ? `<span class="${vieja ? "rojo-t" : ""}">📱 v${esc(x.version)}${vieja ? " (desactualizada)" : ""}</span>${x.dispositivo ? ` · ${esc(x.dispositivo)}` : ""} · ${fechaHora(x.visto)}`
-        : `<span class="suave">no ha abierto la versión nueva</span>`}</small>`;
+    const partes = [vivo && `<span class="ok-t">🟢 En línea</span>`, x && !x.avisos && p.rol !== "invitado" && `<span class="rojo-t">🔕 Sin avisos</span>`].filter(Boolean);
+    return partes.length ? `<small class="estado-app">${partes.join(" · ")}</small>` : "";
   };
   const pintarResumen = () => {
     const r = $("#resumen-equipo"); if (!r || !adm) return;
+    // v3.37: solo se avisa de quien no tiene avisos activos (la versión se actualiza sola)
     const sin = E.perfiles.filter((p) => est[p.id] && !est[p.id].avisos && p.rol !== "invitado");
     const viejos = E.perfiles.filter((p) => est[p.id] && (!est[p.id].version || est[p.id].version.localeCompare(VERSION_APP, undefined, { numeric: true }) < 0));
     r.innerHTML = (sin.length ? `<p class="aviso-equipo">🔕 <strong>Sin avisos:</strong> ${esc(sin.map((p) => p.nombre.split(" ")[0]).join(", "))}. Pídeles abrir la app en su teléfono y tocar <b>Activar</b> en el aviso de arriba; en iPhone, primero instalarla («Agregar a pantalla de inicio»).</p>` : "")
-      + (viejos.length ? `<p class="aviso-equipo">📱 <strong>Sin la versión ${VERSION_APP}:</strong> ${esc(viejos.map((p) => p.nombre.split(" ")[0]).join(", "))}. Se actualiza sola al abrir la app; si no, menú ☰ → <b>🔄 Actualizar app</b>.</p>` : "");
+      ;
   };
   const pintar = () => {
     const filas = E.perfiles.map((p) => {
@@ -2172,17 +2154,14 @@ async function vistaEquipo() {
     }).join("");
     $("#lista-equipo").innerHTML = filas;
   };
-  contenido(`<div class="acciones-equipo"><a class="btn actividad-link" href="#actividad">🕑 Ver actividad reciente del equipo ›</a>
-      ${adm ? `<a class="btn actividad-link" href="#seguimiento">👁 Conexiones y lectura de tareas ›</a>` : ""}
-      <button type="button" class="btn actividad-link" id="btn-feriados">📅 Feriados y días no laborables ›</button></div>
+  contenido(`${tabsEquipo("equipo")}
     <section class="grupo equipo-info" id="equipo-info"></section>
     <div id="resumen-equipo"></div>
     ${adm ? `<p class="ayuda">Toca a una persona para cambiar su rol, sus proyectos, su foto o su contraseña.</p>` : ""}
     <section class="grupo" id="lista-equipo"></section>
-    ${adm ? `<section class="grupo uso-plan" id="uso-plan"><div class="spinner chico"></div></section>` : ""}
-    ${adm ? `<details class="grupo"><summary><strong>💾 Respaldos automáticos</strong> <span class="subt">uno por día, comprimidos, se guardan 14</span></summary><div id="lista-respaldos"><div class="spinner chico"></div></div></details>` : ""}`);
+    ${adm ? "" : `<button type="button" class="btn actividad-link" id="btn-feriados">📅 Feriados y días no laborables ›</button>`}`);
   pintar(); pintarResumen(); pintarEquipoInfo();
-  $("#btn-feriados").onclick = modalFeriados;
+  $("#btn-feriados")?.addEventListener("click", modalFeriados);
   E.repintarEquipo = () => { if (E.vista === "equipo" && $("#lista-equipo")) { pintar(); pintarEquipoInfo(); } };
   sb.rpc("estado_equipo").then(({ data, error }) => {
     if (error || !data) return;  // base sin v3.11
@@ -2190,11 +2169,27 @@ async function vistaEquipo() {
     if (E.vista === "equipo" && $("#lista-equipo")) { pintar(); pintarResumen(); }
   });
   if (!adm) return;
+  llamarUsuarios("listar").then((r) => { r.usuarios.forEach((u) => (cuentas[u.id] = u)); if (E.vista === "equipo" && $("#lista-equipo")) pintar(); E.cuentas = cuentas; })
+    .catch((e) => aviso("No se pudo leer el estado de las cuentas: " + errorTexto(e), true));
+}
+
+// v3.37 · Pestañas de Equipo: Personas · Seguimiento · Ajustes (las dos últimas solo para administradores)
+function tabsEquipo(act) {
+  if (!esAdmin()) return "";
+  return `<div class="segmentado tabs-equipo">${[["equipo", "👥 Personas"], ["seguimiento", "👁 Seguimiento"], ["ajustes", "⚙️ Ajustes"]]
+    .map(([k, v]) => `<a href="#${k}" class="${act === k ? "activo" : ""}">${v}</a>`).join("")}</div>`;
+}
+async function vistaAjustes() {
+  if (!esAdmin()) { location.hash = "equipo"; return; }
+  titulo("Equipo");
+  contenido(`${tabsEquipo("ajustes")}
+    <button type="button" class="btn actividad-link" id="btn-feriados">📅 Feriados y días no laborables ›</button>
+    ${true ? `<section class="grupo uso-plan" id="uso-plan"><div class="spinner chico"></div></section>` : ""}
+    ${true ? `<details class="grupo"><summary><strong>💾 Respaldos automáticos</strong> <span class="subt">uno por día, comprimidos, se guardan 14</span></summary><div id="lista-respaldos"><div class="spinner chico"></div></div></details>` : ""}`)
+  $("#btn-feriados").addEventListener("click", modalFeriados);
   // Espacio y respaldos: solo el administrador del equipo principal (los respaldos llevan todos los equipos)
   sb.rpc("uso_plan").then(({ data, error }) => { const x = data?.[0], c = $("#uso-plan"); if (!c) return;
     if (error || !x) { c.remove(); $("#lista-respaldos")?.closest("details")?.remove(); } else c.innerHTML = barraUso(x); });
-  llamarUsuarios("listar").then((r) => { r.usuarios.forEach((u) => (cuentas[u.id] = u)); if (E.vista === "equipo" && $("#lista-equipo")) pintar(); E.cuentas = cuentas; })
-    .catch((e) => aviso("No se pudo leer el estado de las cuentas: " + errorTexto(e), true));
   const { data, error } = await sb.storage.from("respaldos").list("", { limit: 40, sortBy: { column: "name", order: "desc" } });
   const cont = $("#lista-respaldos");
   if (!cont) return;
@@ -2377,10 +2372,10 @@ function estadoLectura(t, uid, lecturas) {
 }
 async function vistaSeguimiento() {
   if (!esAdmin()) { location.hash = "inicio"; return; }
-  titulo("👁 Seguimiento del equipo");
+  titulo("Equipo");
   const st = E.seg || (E.seg = { filtro: "pendientes", persona: "todos", mias: false });
-  contenido(`<section class="grupo"><h3>🟢 Conexión del equipo</h3><div class="lista-seg" id="seg-personas"><div class="spinner chico"></div></div>
-      <p class="ayuda">«En línea» = tiene la app abierta en este momento. La última conexión se anota cada 2 minutos mientras la usan (desde la versión 3.26).</p></section>
+  contenido(`${tabsEquipo("seguimiento")}<section class="grupo"><h3>🟢 Conexión del equipo</h3><div class="lista-seg" id="seg-personas"><div class="spinner chico"></div></div>
+      <p class="ayuda">«En línea» = tiene la app abierta en este momento. La última conexión se anota cada 2 minutos mientras la usan.</p></section>
     <section class="grupo"><h3>📬 Lectura de tareas <span class="cant" id="seg-cant"></span></h3>
       <div class="seg-filtros">
         <div class="seg-estado" id="seg-filtro">${[["pendientes", "Sin leer o con cambios"], ["sin-leer", "Sin leer"], ["cambio", "Con cambios sin ver"], ["leida", "Leídas"], ["todas", "Todas"]]
@@ -2389,17 +2384,17 @@ async function vistaSeguimiento() {
           <label class="check-inline"><input type="checkbox" id="seg-mias" ${st.mias ? "checked" : ""} /> Solo las que yo creé o asigné</label></div>
       </div>
       <div id="seg-lista"><div class="spinner chico"></div></div>
-      <p class="ayuda">Una tarea cuenta como leída cuando la persona la abre. Si alguien la cambia después (fecha, responsable, descripción, estado…), vuelve a quedar pendiente de ver. Se registra desde la versión 3.26 (8 dic 2026).</p></section>`);
+      <p class="ayuda">Una tarea cuenta como leída cuando la persona la abre. Si alguien la cambia después (fecha, responsable, descripción, estado…), vuelve a quedar pendiente de ver.</p></section>`);
   let est = {}, lecturas = new Map();
   const pintarPersonas = () => {
     const c = $("#seg-personas"); if (!c) return;
     c.innerHTML = E.perfiles.map((p) => {
       const x = est[p.id], vivo = E.enLinea.get(p.id) || (p.id === E.yo.id ? { dispositivo: dispositivoCorto() } : null);
-      const linea = vivo ? `<span class="ok-t">🟢 En línea ahora</span>${vivo.dispositivo ? ` · ${esc(vivo.dispositivo)}` : ""}`
-        : x?.visto ? `⚪ Desconectado · última conexión ${haceCuanto(x.visto)} <span class="suave">(${fechaHora(x.visto)})</span>${x.dispositivo ? ` · ${esc(x.dispositivo)}` : ""}`
+      const linea = vivo ? `<span class="ok-t">🟢 En línea ahora</span>`
+        : x?.visto ? `⚪ Última conexión ${haceCuanto(x.visto)} <span class="suave">(${fechaHora(x.visto)})</span>`
         : `<span class="suave">⚪ Sin registro de conexión todavía</span>`;
       return `<div class="fila-seg">${avatar(p)}<div class="info"><strong>${esc(p.nombre)}${p.id === E.yo.id ? " (tú)" : ""}</strong>
-        <small>${linea}${x?.version ? ` · v${esc(x.version)}` : ""}${x ? ` · ${x.avisos ? "🔔 avisos activos" : `<span class="rojo-t">🔕 sin avisos</span>`}` : ""}</small></div></div>`;
+        <small>${linea}${x ? ` · ${x.avisos ? "🔔 avisos activos" : `<span class="rojo-t">🔕 sin avisos</span>`}` : ""}</small></div></div>`;
     }).join("");
   };
   const pintarLista = () => {
@@ -3024,6 +3019,11 @@ $("#modal-cuerpo").addEventListener("click", (e) => {
   campo.value = ""; campo.dispatchEvent(new Event("change", { bubbles: true }));
 });
 $("#modal-cuerpo").addEventListener("click", (e) => { if (e.target.closest("[data-cerrar]")) cerrarModal(); });
+$("#modal-cuerpo").addEventListener("click", (e) => {
+  if (!e.target.closest("[data-editar-titulo]")) return;
+  const i = $("#form-tarea [name=titulo]"); if (!i) return;
+  i.classList.remove("oculto"); $("#modal-cuerpo .mc-titulos")?.classList.add("editando"); i.focus(); i.select();
+});
 $("#modal-cuerpo").addEventListener("click", (e) => { if (e.target.closest("[data-posponer-modal]") && modalTareaId) { const id = modalTareaId; cerrarModal(); posponer([id], 1); } });
 
 // ---------- Tarea ----------
@@ -3076,18 +3076,18 @@ function modalTarea(t = null, valores = {}) {
 
   const formulario = editaTodo ? `
     <form id="form-tarea" class="modal-cuerpo" style="padding:0" novalidate>
-      <input name="titulo" class="titulo-grande" required value="${esc(def.titulo)}" placeholder="¿Qué hay que hacer?" aria-label="Título" />
+      <input name="titulo" class="titulo-grande ${nueva ? "" : "oculto"}" required value="${esc(def.titulo)}" placeholder="¿Qué hay que hacer?" aria-label="Título" />
       <textarea name="descripcion" class="desc-suave" placeholder="Agrega detalles (opcional)" aria-label="Descripción">${esc(def.descripcion)}</textarea>
       <div class="props">
         ${propF("Fecha límite", `<div class="atajos-fecha">${[["Hoy", hoy()], ["Mañana", sumarDias(hoy(), 1)], ["Próx. lunes", sumarDias(hoy(), ((8 - new Date().getDay()) % 7) || 7)], ["Sin fecha", ""]]
             .map(([v, d]) => `<button type="button" class="pill" data-fecha-rapida="${d}">${v}</button>`).join("")}
             <input type="date" name="fecha_limite" class="fecha-chica" value="${def.fecha_limite || ""}" aria-label="Otra fecha" /></div>`)}
         ${propF("Responsables", `<div class="selector-chips personas" id="sel-personas"></div>
-          <small class="ayuda">Toca para agregar o quitar. La primera que elijas (★) es la responsable principal.</small>${nueva ? `<div id="sugerencia"></div>` : `<div id="lecturas-tarea" class="lecturas-tarea"></div>`}`)}
-        ${propF("Prioridad", `<div class="seg-prioridad">${Object.entries(PRIORIDADES).map(([k, v]) =>
-          `<label class="opcion-seg p${k}" title="${v}"><input type="radio" name="prioridad" value="${k}" ${String(k) === String(def.prioridad) ? "checked" : ""}/><span>${v.split(" · ")[1]}</span></label>`).join("")}</div>`)}
+          ${nueva ? `<small class="ayuda">La primera que elijas (★) es la responsable principal.</small><div id="sugerencia"></div>` : ""}`)}
       </div>
       <div class="submenus">
+        ${seccionD("prioridad", "🚩 Prioridad", `<div class="seg-prioridad">${Object.entries(PRIORIDADES).map(([k, v]) =>
+          `<label class="opcion-seg p${k}" title="${v}"><input type="radio" name="prioridad" value="${k}" ${String(k) === String(def.prioridad) ? "checked" : ""}/><span>${v.split(" · ")[1]}</span></label>`).join("")}</div>`, { resumen: (PRIORIDADES[def.prioridad] || "").split(" · ")[1] || "" })}
         ${seccionD("proyecto", "📁 Proyecto", `<div class="props">
           ${propF("Proyecto", `<select name="proyecto_id" aria-label="Proyecto">${optsProyecto}</select>`)}
           ${propF("Etapa", `<select name="seccion_id" id="campo-fase" aria-label="Etapa" ${def.proyecto_id && seccionesDe(def.proyecto_id).length ? "" : "disabled"}>${optsSeccion(def.proyecto_id, def.seccion_id)}</select>`)}
@@ -3150,7 +3150,6 @@ function modalTarea(t = null, valores = {}) {
   }
 
   const accionesRapidas = nueva ? "" : `<div class="acciones-tarea">
-      ${!esInvitado() ? `<label class="btn chico">📷 Foto de avance<input type="file" accept="image/*" capture="environment" hidden id="foto-avance" /></label>` : ""}
       ${!esInvitado() && !t.parent_id ? `<button type="button" class="btn chico" id="duplicar-tarea">📄 Duplicar</button>` : ""}
       ${!editaTodo && !hecha(t) && puedePosponer(t) ? `<button type="button" class="btn chico" data-posponer-modal>→ Pasar para mañana</button>` : ""}
     </div>`;
@@ -3161,9 +3160,9 @@ function modalTarea(t = null, valores = {}) {
     ${esInvitado() ? "" : `<form class="fila-agregar" id="form-sub"><input name="titulo" placeholder="Agregar subtarea…" aria-label="Nueva subtarea" /><button class="btn chico">＋</button></form>`}`,
     { abierta: subtareasDe(t.id).length > 0 });
   const lanzadorChat = nueva ? "" : lanzadorChatHTML(t);
-  const historial = nueva ? "" : seccionD("historial", "🕘 Historial", `<div id="lista-hist"><div class="spinner chico"></div></div>`, { resumen: "Quién cambió qué" });
+  const historial = nueva ? "" : seccionD("historial", "🕘 Actividad", `<div id="lecturas-tarea" class="lecturas-tarea"></div><div id="lista-hist"><div class="spinner chico"></div></div>`, { resumen: "Quién la vio y qué cambió" });
 
-  abrirModal(cabezaModal(nueva ? "Nueva tarea" : `<span class="mt-grande">${esc(t.titulo)}</span>`, nueva ? "" : `${t.parent_id ? "Subtarea" : "Tarea"} · ${proyecto(t.proyecto_id)?.nombre || "📥 Bandeja"}${t.freedcamp_id ? " · 🔗 Freedcamp" : ""}`) + `<div class="modal-cuerpo">${lanzadorChat}${accionesRapidas}${estado}${formulario}${!nueva ? `<div class="submenus">${subtareas}${historial}</div>` : ""}</div>`);
+  abrirModal(cabezaModal(nueva ? "Nueva tarea" : `<span class="mt-grande" ${editaTodo ? `data-editar-titulo title="Toca para editar el título"` : ""}>${esc(t.titulo)}${editaTodo ? ` <small class="mt-lapiz">✏️</small>` : ""}</span>`, nueva ? "" : `${t.parent_id ? "Subtarea" : "Tarea"} · ${proyecto(t.proyecto_id)?.nombre || "📥 Bandeja"}${t.freedcamp_id ? " · 🔗 Freedcamp" : ""}`) + `<div class="modal-cuerpo">${lanzadorChat}${accionesRapidas}${estado}${formulario}${!nueva ? `<div class="submenus">${subtareas}${historial}</div>` : ""}</div>`);
   $("#foto-avance")?.addEventListener("change", async (e) => {
     const f = e.target.files[0]; if (!f) return;
     aviso("Subiendo foto…");
@@ -4147,18 +4146,21 @@ function tareasSinAbrir() {
 }
 function pintarFranjaPendientes() {
   const f = $("#franja-pendientes"); if (!f || !E.yo || !E.iniciado) return;
-  const m = sinLeer.total || 0, chats = sinLeer.porTarea?.size || 0, n = tareasSinAbrir().length;
-  f.classList.toggle("oculto", !m && !n);
-  if (!m && !n) { if (f.dataset.antes) cerrarAvisosPendientes(); f.dataset.antes = ""; return; }
-  const firma = `${m}|${chats}|${n}`; if (f.dataset.antes === firma) return; f.dataset.antes = firma;
-  f.innerHTML = `<span class="fp-ico" aria-hidden="true">🔔</span><span class="fp-txt"><b>Pendiente:</b> ${[
-      m && `${m} ${m === 1 ? "mensaje sin leer" : "mensajes sin leer"}${chats > 1 ? ` en ${chats} chats` : ""}`,
-      n && `${n} ${n === 1 ? "tarea asignada sin abrir" : "tareas asignadas sin abrir"}`].filter(Boolean).join(" · ")}</span>
-    <span class="fp-botones">${m ? `<button type="button" class="btn chico" data-fp="chats">💬 Leer</button>` : ""}${n ? `<button type="button" class="btn chico" data-fp="tarea">📋 Abrir${n > 1 ? " la más reciente" : ""}</button>` : ""}</span>`;
+  const m = sinLeer.total || 0, chats = sinLeer.porTarea?.size || 0, n = tareasSinAbrir().length, p = posiblesNuevas().length;
+  f.classList.toggle("oculto", !m && !n && !p);
+  if (!m && !n && f.dataset.antes) cerrarAvisosPendientes();
+  if (!m && !n && !p) { f.dataset.antes = ""; return; }
+  const firma = `${m}|${chats}|${n}|${p}`; if (f.dataset.antes === firma) return; f.dataset.antes = firma;
+  // v3.37: un solo aviso arriba con todo lo pendiente (mensajes, tareas sin abrir y posibles de Freedcamp)
+  f.innerHTML = `<span class="fp-ico" aria-hidden="true">🔔</span><span class="fp-txt">${[
+      m && `<b>${m}</b> ${m === 1 ? "mensaje" : "mensajes"}`,
+      n && `<b>${n}</b> ${n === 1 ? "tarea sin abrir" : "tareas sin abrir"}`,
+      p && `<b>${p}</b> de Freedcamp`].filter(Boolean).join(" · ")}</span>
+    <span class="fp-botones">${m ? `<button type="button" class="btn chico" data-fp="chats">💬 Leer</button>` : ""}${n ? `<button type="button" class="btn chico" data-fp="tarea">📋 Abrir</button>` : ""}${p ? `<button type="button" class="btn chico" data-fp="posibles">📥 Revisar</button>` : ""}</span>`;
 }
 $("#franja-pendientes").addEventListener("click", (e) => {
   const b = e.target.closest("[data-fp]"); if (!b) return;
-  if (b.dataset.fp === "chats") abrirBandeja(); else { const t = tareasSinAbrir()[0]; if (t) modalTarea(t); }
+  if (b.dataset.fp === "chats") abrirBandeja(); else if (b.dataset.fp === "posibles") location.hash = "posibles"; else { const t = tareasSinAbrir()[0]; if (t) modalTarea(t); }
 });
 // El aviso «🔔 Recordatorio» abre aquí: primero los mensajes sin leer; si no hay, la tarea sin abrir más reciente
 function abrirPendientes(intento = 0) {
@@ -4774,7 +4776,7 @@ function modalNuevaClave() {
 // =====================================================================
 //  ARRANQUE
 // =====================================================================
-const VERSION_APP = "3.36";
+const VERSION_APP = "3.37";
 // Versión nueva instalada: se borran los datos guardados de la anterior.
 // La sesión, el tema y los cambios sin enviar se conservan (nadie tiene que volver a entrar).
 try {
