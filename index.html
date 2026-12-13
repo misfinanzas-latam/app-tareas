@@ -16,9 +16,10 @@
   <script>
     // Aplica la apariencia guardada antes de pintar (evita parpadeo)
     try { const a = JSON.parse(localStorage.getItem("apariencia") || "{}");
-      for (const k of ["tema", "modo", "fondo"]) if (a[k]) document.documentElement.dataset[k] = a[k]; } catch (e) {}
+      for (const k of ["tema", "modo", "fondo"]) if (a[k]) document.documentElement.dataset[k] = a[k];
+      if (a.modo === "intermedio") { document.documentElement.dataset.modo = "oscuro"; document.documentElement.dataset.tono = "intermedio"; } } catch (e) {}
   </script>
-  <link rel="stylesheet" href="styles.css?v=3.60" />
+  <link rel="stylesheet" href="styles.css?v=3.61" />
 </head>
 <body>
   <div class="fondo-deco"><i></i><i></i><i></i></div>
@@ -121,6 +122,6 @@
   <dialog id="modal"><div id="modal-cuerpo"></div></dialog>
   <div id="aviso" class="aviso"></div>
 
-  <script type="module" src="app.js?v=3.60"></script>
+  <script type="module" src="app.js?v=3.61"></script>
 </body>
 </html>
