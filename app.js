@@ -477,7 +477,7 @@ const programarRecarga = () => { clearTimeout(recargaPendiente); recargaPendient
 function reconectarCanal(motivo) {
   clearTimeout(reconectarCanal.t);
   reconectarCanal.t = setTimeout(() => {
-    const viejo = canalCambios; canalCambios = null; estadoCanal = "";
+    const viejo = canalCambios; canalCambios = null; estadoCanal = ""; pintarVivo();
     try { if (viejo) sb.removeChannel(viejo); } catch {}
     crearCanal();
     refrescoRapido();   // lo que llegó mientras estaba caída
@@ -491,6 +491,8 @@ function refrescoRapido() {
 }
 function suscribirCambios() {
   crearCanal();
+  E.notas = E.notas.filter((n) => n.usuario_id === E.yo.id);   // en un teléfono compartido no se ven las notas de otra persona
+  pintarFlotantes(); cargarNotas();
   document.addEventListener("visibilitychange", () => {
     if (document.hidden) return;
     programarRecarga(); revisarAvisos(); registrarUso();
@@ -531,6 +533,12 @@ function crearCanal() {
     if (x?.tarea_id && x.usuario_id) { E.lecturas.set(`${x.tarea_id}:${x.usuario_id}`, x); lecturaCambio(x); }
     E.recargarLecturas?.();
   });
+  // v3.49: reacciones del chat abierto y notas (por si se editan desde otro aparato)
+  canal.on("postgres_changes", { event: "*", schema: "public", table: "reacciones" }, (p) => {
+    const id = p.new?.comentario_id || p.old?.comentario_id;
+    if (id && chatDlg.open && chatDatos.some((x) => x.id === id)) cargarReacciones([id]);
+  });
+  canal.on("postgres_changes", { event: "*", schema: "public", table: "notas" }, () => { clearTimeout(cargarNotas.t); cargarNotas.t = setTimeout(cargarNotas, 1500); });
   // Comentario nuevo o borrado: se actualizan las cajas abiertas de ese hilo (página y ventana) y los conteos 💬 📎
   canal.on("postgres_changes", { event: "*", schema: "public", table: "comentarios" }, (p) => {
     refrescarConteos();
@@ -551,7 +559,7 @@ function crearCanal() {
     if (p.eventType === "INSERT") vigilarChat.ult = p.new?.id || vigilarChat.ult;
   }).subscribe((estado) => {
     if (canal !== canalCambios) return;
-    estadoCanal = estado;
+    estadoCanal = estado; pintarVivo();
     if (estado === "SUBSCRIBED") reintentoCanal = 0;
     else if (["CHANNEL_ERROR", "TIMED_OUT", "CLOSED"].includes(estado)) reconectarCanal();
   });
@@ -4294,9 +4302,9 @@ async function subirArchivo(bucket, ruta, blob, nombre, alProgreso) {
   const { error } = await sb.storage.from(bucket).upload(ruta, blob, { contentType: blob.type || undefined });
   if (error) throw new Error(esErrorRed(error) ? "No se pudo subir el archivo: se cortó la conexión. Revisa tu señal e intenta de nuevo." : errorTexto(error));
 }
-async function guardarComentario(ref, texto, archivo, alProgreso) {
+async function guardarComentario(ref, texto, archivo, alProgreso, extra = {}) {
   if (archivo && archivo.size > 25 * 1048576) throw new Error("El archivo pesa más de 25 MB. Reduce su tamaño antes de subirlo.");
-  const fila = { ...(ref.tarea_id ? { tarea_id: ref.tarea_id } : { proyecto_id: ref.proyecto_id, seccion_id: ref.seccion_id || null }), autor_id: E.yo.id, texto };
+  const fila = { ...(ref.tarea_id ? { tarea_id: ref.tarea_id } : { proyecto_id: ref.proyecto_id, seccion_id: ref.seccion_id || null }), autor_id: E.yo.id, texto, ...extra };
   const carpeta = ref.tarea_id || ref.proyecto_id;
   if (archivo) {
     const esImg = /^image\/(jpeg|png|webp|heic|heif|bmp|x-ms-bmp)$/.test(archivo.type);
@@ -4425,13 +4433,14 @@ function htmlMensaje(c, ant, urls) {
   return sep + `<div class="cmsg ${mio ? "mio" : ""} ${seguido ? "seguido" : ""} ${c._estado || ""}" data-id="${esc(c.id)}" ${puede ? "data-puede" : ""}>
     ${mio ? "" : avatar(a)}
     <div class="cmsg-cuerpo"><div class="${clases}">${!mio && !seguido ? `<div class="quien" style="--c:${colorDe(claveAutor(c))}">${esc(a?.nombre || "—")}${c.origen === "freedcamp" ? ` <span class="fc-tag">Freedcamp</span>` : ""}</div>` : ""}
+      ${c.responde_a ? htmlCita(c.responde_a) : ""}
       ${foto ? `<img src="${u}" alt="Foto" ${c._local ? "" : `loading="lazy"`} data-ver="${u}" />` : ""}
-      ${u && !esImg ? htmlArchivo(u, c.archivo_nombre, c.archivo_tamano) : ""}
+      ${u && !esImg ? ((c.archivo_tipo || "").startsWith("audio/") ? `<audio class="nota-voz" controls preload="metadata" src="${u}"></audio>` : htmlArchivo(u, c.archivo_nombre, c.archivo_tamano)) : ""}
       ${c._archivo ? htmlArchivo("", c._archivo, 0, "Subiendo…") : ""}
       ${c.foto_path && !u ? `<span class="suave">📎 Archivo no disponible</span>` : ""}
       ${c.texto ? `<p>${conEnlaces(c.texto)}</p>` : ""}
       <span class="hora">${c._estado === "enviando" && (c._local || c._archivo) ? `<b class="avance">0%</b>` : ""}${fc}${horaMsg(c.creado)}${marca}</span>
-    </div>${c.fc_estado === "error" && c.fc_error ? `<small class="fc-error">⚠️ Freedcamp: ${esc(c.fc_error)}</small>` : ""}${puede ? `<div class="cmsg-acciones">${mio && !c._estado ? `<small class="cmsg-info" data-info="${esc(c.id)}">${esc(infoEntrega(c))}</small>` : ""}${aFc ? `<button type="button" class="chat-fc-enviar" data-fc-enviar="${c.id}">${c.fc_estado === "error" ? "↗ Reintentar en Freedcamp" : "↗ Freedcamp"}</button>` : ""}<button type="button" class="chat-borrar" data-borrar-com="${c.id}" data-ruta="${esc(c.foto_path || "")}">Eliminar</button></div>` : ""}</div></div>`;
+    </div><div class="reacc" data-r="${esc(c.id)}"></div>${c.fc_estado === "error" && c.fc_error ? `<small class="fc-error">⚠️ Freedcamp: ${esc(c.fc_error)}</small>` : ""}${puede ? `<div class="cmsg-acciones">${mio && !c._estado ? `<small class="cmsg-info" data-info="${esc(c.id)}">${esc(infoEntrega(c))}</small>` : ""}${aFc ? `<button type="button" class="chat-fc-enviar" data-fc-enviar="${c.id}">${c.fc_estado === "error" ? "↗ Reintentar en Freedcamp" : "↗ Freedcamp"}</button>` : ""}<button type="button" class="chat-borrar" data-borrar-com="${c.id}" data-ruta="${esc(c.foto_path || "")}">Eliminar</button></div>` : ""}</div></div>`;
 }
 // v3.32 · Palomitas como WhatsApp: ✓ enviado · ✓✓ gris entregado · ✓✓ azul leído (por todas las personas de la tarea)
 // Entregado = le llegó el aviso al teléfono, tenía la app abierta después del mensaje o está en línea
@@ -4484,7 +4493,7 @@ document.body.insertAdjacentHTML("beforeend", `<dialog id="chat" class="chat" ar
   <div class="chat-cab">
     <button type="button" class="chat-cerrar" data-chat-cerrar aria-label="Cerrar el chat">${ICO_CHAT.atras}</button>
     <span class="chat-avatar" id="chat-avatar" aria-hidden="true">${ICO_CHAT.tarea}</span>
-    <button type="button" class="chat-tarea" id="chat-tarea" title="Ver la tarea completa"><strong id="chat-titulo"></strong><small id="chat-sub"></small></button>
+    <button type="button" class="chat-tarea" id="chat-tarea" title="Ver la tarea completa"><strong id="chat-titulo"></strong><span class="chat-sub-fila"><i class="chat-vivo" id="chat-vivo" aria-hidden="true"></i><small id="chat-sub"></small></span></button>
     <span id="chat-personas"></span>
   </div>
   <div class="chat-fc oculto" id="chat-fc"></div>
@@ -4705,7 +4714,8 @@ async function enviarChat() {
   const texto = f.texto.value.trim(), archivo = adjuntoChat;
   if (!texto && !archivo) { f.texto.focus(); return; }
   const esImg = !!archivo && archivo.type.startsWith("image/");
-  const temp = { id: "tmp-" + Date.now() + Math.random().toString(36).slice(2, 6), tarea_id: ref.tarea_id, autor_id: E.yo.id, texto, creado: new Date().toISOString(),
+  const responde = respuestaChat?.id && !String(respuestaChat.id).startsWith("tmp-") ? respuestaChat.id : null; ponerRespuesta(null);
+  const temp = { id: "tmp-" + Date.now() + Math.random().toString(36).slice(2, 6), tarea_id: ref.tarea_id, autor_id: E.yo.id, texto, creado: new Date().toISOString(), responde_a: responde, archivo_tipo: archivo?.type,
     _estado: "enviando", _local: esImg ? URL.createObjectURL(archivo) : null, _archivo: archivo && !esImg ? archivo.name : null };
   // La caja se limpia al instante y el mensaje aparece de una vez (🕓 mientras se guarda)
   f.texto.value = ""; crecerTexto(f.texto); f.classList.remove("con-texto"); ponerAdjunto(null); borradores.delete(ref.tarea_id);
@@ -4714,7 +4724,7 @@ async function enviarChat() {
   chatDatos.push(temp); bajarChat(true);
   const nodo = () => chatLista.querySelector(`.cmsg[data-id="${temp.id}"]`);
   try {
-    const fila = await guardarComentario(ref, texto, archivo, (pct) => { const a = nodo()?.querySelector(".avance"); if (a) a.textContent = pct + "%"; });
+    const fila = await guardarComentario(ref, texto, archivo, (pct) => { const a = nodo()?.querySelector(".avance"); if (a) a.textContent = pct + "%"; }, responde ? { responde_a: responde } : {});
     if (fila?.foto_path && temp._local) urlsFirmadas.set(fila.foto_path, { url: temp._local, vence: Date.now() + 3000000 });  // la foto ya está en el teléfono
     if (fila?.foto_path && archivo) setTimeout(() => guardarTextoDeArchivo(fila.id, archivo), 300);   // v3.43: texto buscable
     if (!temp._hecho) { chatDatos = chatDatos.filter((x) => x !== temp); nodo()?.remove(); }
@@ -4729,6 +4739,311 @@ async function enviarChat() {
     aviso(esErrorRed(err) ? "No se pudo enviar: revisa tu señal e intenta de nuevo." : errorTexto(err), true);
   }
 }
+// =====================================================================
+//  v3.49 · Chat como punto fuerte: punto «en vivo», responder citando, reacciones y notas de voz
+// =====================================================================
+function pintarVivo() {
+  const p = $("#chat-vivo"); if (!p) return;
+  const vivo = estadoCanal === "SUBSCRIBED" && navigator.onLine;
+  p.classList.toggle("ok", vivo);
+  p.title = vivo ? "En vivo: los mensajes llegan al instante" : "Reconectando… (los mensajes llegan igual en unos segundos)";
+}
+addEventListener("offline", pintarVivo); addEventListener("online", pintarVivo);
+
+// ---------- Citas: «responder» a un mensaje ----------
+let respuestaChat = null;
+const resumenMsg = (c) => c ? (c.texto ? c.texto.replace(/#\[([^\]]+)\]\(t:[^)]+\)/g, "#$1").slice(0, 120)
+  : (c.archivo_tipo || "").startsWith("audio/") ? "🎤 Nota de voz" : c.foto_path && (!c.archivo_tipo || c.archivo_tipo.startsWith("image/")) ? "📷 Foto" : c.archivo_nombre ? "📎 " + c.archivo_nombre : "Mensaje") : "Mensaje anterior";
+function htmlCita(id) {
+  const o = chatDatos.find((x) => x.id === id);
+  const a = o ? autorDe(o) : null;
+  return `<div class="cita" data-ir="${esc(id)}" style="--c:${o ? colorDe(claveAutor(o)) : "#94a3b8"}"><b>${esc(o ? (o.autor_id === E.yo.id ? "Tú" : a?.nombre || "—") : "Mensaje")}</b><span>${esc(resumenMsg(o))}</span></div>`;
+}
+chatForm.insertAdjacentHTML("afterbegin", `<div class="chat-respuesta oculto" id="chat-respuesta"></div>`);
+function ponerRespuesta(c) {
+  respuestaChat = c || null;
+  const b = $("#chat-respuesta");
+  b.classList.toggle("oculto", !c);
+  b.innerHTML = c ? `<div class="cr-txt" style="--c:${colorDe(claveAutor(c))}"><b>↩ Respondiendo a ${esc(c.autor_id === E.yo.id ? "ti" : (autorDe(c)?.nombre || "—").split(" ")[0])}</b><span>${esc(resumenMsg(c))}</span></div><button type="button" class="btn-icono" data-quitar-respuesta aria-label="No responder">✕</button>` : "";
+  if (c) chatForm.texto.focus();
+}
+chatForm.addEventListener("click", (e) => { if (e.target.closest("[data-quitar-respuesta]")) ponerRespuesta(null); });
+chatDlg.addEventListener("close", () => { ponerRespuesta(null); cancelarGrabacion(); });
+
+// ---------- Reacciones ----------
+const EMOJIS = ["👍", "❤️", "✅", "😂", "🙏", "😮"];
+const reacc = new Map();   // comentario → [{ usuario_id, emoji }]
+function htmlReacc(id) {
+  const xs = reacc.get(id) || []; if (!xs.length) return "";
+  const g = new Map(); xs.forEach((x) => g.set(x.emoji, [...(g.get(x.emoji) || []), x.usuario_id]));
+  return [...g].map(([em, us]) => `<button type="button" class="reac ${us.includes(E.yo.id) ? "mia" : ""}" data-reac="${em}" data-cid="${esc(id)}" title="${esc(us.map((u) => u === E.yo.id ? "Tú" : (perfil(u)?.nombre || "—").split(" ")[0]).join(", "))}">${em}${us.length > 1 ? ` <b>${us.length}</b>` : ""}</button>`).join("");
+}
+function pintarReacc(id) {
+  const caja = chatLista.querySelector(`.reacc[data-r="${CSS.escape(id)}"]`); if (!caja) return;
+  caja.innerHTML = htmlReacc(id); caja.closest(".cmsg")?.classList.toggle("con-reacc", !!(reacc.get(id) || []).length);
+}
+async function cargarReacciones(ids) {
+  ids = ids.filter((id) => id && !String(id).startsWith("tmp-")); if (!ids.length) return;
+  const { data, error } = await sb.from("reacciones").select("comentario_id,usuario_id,emoji").in("comentario_id", ids.slice(-300));
+  if (error) return;
+  ids.forEach((id) => reacc.set(id, []));
+  (data || []).forEach((r) => reacc.get(r.comentario_id)?.push(r));
+  ids.forEach(pintarReacc);
+}
+// Cada vez que el chat se pinta (abrir, mensaje nuevo), se ponen las reacciones guardadas y se piden las actuales
+new MutationObserver(() => {
+  const ids = [...chatLista.querySelectorAll(".reacc[data-r]")].map((x) => x.dataset.r);
+  ids.forEach(pintarReacc);
+  clearTimeout(cargarReacciones.t); cargarReacciones.t = setTimeout(() => cargarReacciones(ids), 250);
+}).observe(chatLista, { childList: true });
+async function reaccionar(id, emoji) {
+  const xs = reacc.get(id) || [], mia = xs.find((x) => x.usuario_id === E.yo.id);
+  const quitar = mia?.emoji === emoji;
+  reacc.set(id, [...xs.filter((x) => x.usuario_id !== E.yo.id), ...(quitar ? [] : [{ usuario_id: E.yo.id, emoji }])]);
+  pintarReacc(id);
+  if (navigator.vibrate) navigator.vibrate(10);
+  const { error } = quitar
+    ? await sb.from("reacciones").delete().eq("comentario_id", id).eq("usuario_id", E.yo.id)
+    : await sb.from("reacciones").upsert({ comentario_id: id, usuario_id: E.yo.id, emoji }, { onConflict: "comentario_id,usuario_id" });
+  if (error) { reacc.set(id, xs); pintarReacc(id); aviso(errorTexto(error), true); }
+}
+
+// ---------- Tocar un mensaje: reacciones rápidas, responder y copiar ----------
+function menuMensaje(m) {
+  $$(".cmsg-rapido", chatLista).forEach((x) => x.remove());
+  if (!m || !m.classList.contains("sel")) return;
+  const id = m.dataset.id; if (!id || id.startsWith("tmp-")) return;
+  const mia = (reacc.get(id) || []).find((x) => x.usuario_id === E.yo.id)?.emoji;
+  $(".cmsg-cuerpo", m).insertAdjacentHTML("afterbegin", `<div class="cmsg-rapido" role="toolbar" aria-label="Reaccionar o responder">
+    ${EMOJIS.map((em) => `<button type="button" class="${mia === em ? "mia" : ""}" data-reac="${em}" data-cid="${esc(id)}" aria-label="Reaccionar ${em}">${em}</button>`).join("")}
+    <span class="sep"></span><button type="button" data-responder="${esc(id)}" aria-label="Responder">↩</button><button type="button" data-copiar="${esc(id)}" aria-label="Copiar">⧉</button></div>`);
+}
+chatLista.addEventListener("click", (e) => {
+  const r = e.target.closest("[data-reac]");
+  if (r) { e.stopPropagation(); reaccionar(r.dataset.cid, r.dataset.reac); const m = r.closest(".cmsg"); if (r.closest(".cmsg-rapido")) { m?.classList.remove("sel"); menuMensaje(null); } return; }
+  const resp = e.target.closest("[data-responder]");
+  if (resp) { e.stopPropagation(); const c = chatDatos.find((x) => x.id === resp.dataset.responder); resp.closest(".cmsg")?.classList.remove("sel"); menuMensaje(null); return ponerRespuesta(c); }
+  const cp = e.target.closest("[data-copiar]");
+  if (cp) { e.stopPropagation(); const c = chatDatos.find((x) => x.id === cp.dataset.copiar); navigator.clipboard?.writeText(c?.texto || "").then(() => aviso("Copiado")).catch(() => {}); cp.closest(".cmsg")?.classList.remove("sel"); menuMensaje(null); return; }
+  const ir = e.target.closest("[data-ir]");
+  if (ir) { e.stopPropagation(); const o = chatLista.querySelector(`.cmsg[data-id="${CSS.escape(ir.dataset.ir)}"]`);
+    if (!o) return aviso("Ese mensaje ya no está en la conversación", true);
+    o.scrollIntoView({ block: "center", behavior: "smooth" }); o.classList.remove("brillo"); void o.offsetWidth; o.classList.add("brillo"); return; }
+  if (e.target.closest("a,button,img,audio")) return;
+  // Cualquier mensaje (también de los demás) se puede seleccionar para reaccionar o responder
+  const m = e.target.closest(".cmsg");
+  if (!m || m.dataset.puede !== undefined) { setTimeout(() => menuMensaje(chatLista.querySelector(".cmsg.sel")), 0); return; }
+  e.stopImmediatePropagation();
+  $$(".cmsg.sel", chatLista).forEach((x) => x !== m && x.classList.remove("sel"));
+  m.classList.toggle("sel"); menuMensaje(m);
+}, true);
+// Deslizar un mensaje a la derecha también responde (como WhatsApp)
+(() => {
+  let m = null, x0 = 0, y0 = 0, dx = 0;
+  chatLista.addEventListener("touchstart", (e) => { m = e.target.closest(".cmsg"); x0 = e.touches[0].clientX; if (!m || m.dataset.id?.startsWith("tmp-") || x0 <= 32) { m = null; return; } x0 = e.touches[0].clientX; y0 = e.touches[0].clientY; dx = 0; }, { passive: true });
+  chatLista.addEventListener("touchmove", (e) => {
+    if (!m) return; dx = e.touches[0].clientX - x0;
+    if (Math.abs(e.touches[0].clientY - y0) > 24) { m.style.transform = ""; m = null; return; }
+    if (dx > 0) { m.style.transform = `translateX(${Math.min(dx, 70)}px)`; m.style.transition = "none"; }
+  }, { passive: true });
+  chatLista.addEventListener("touchend", () => {
+    if (!m) return; m.style.transition = ""; m.style.transform = "";
+    if (dx > 60) { const c = chatDatos.find((x) => x.id === m.dataset.id); if (c) { if (navigator.vibrate) navigator.vibrate(12); ponerRespuesta(c); } }
+    m = null;
+  });
+})();
+
+// ---------- Notas de voz ----------
+chatForm.querySelector(".chat-barra").insertAdjacentHTML("beforeend", `<button type="button" class="chat-mic" id="chat-mic" aria-label="Grabar nota de voz" title="Nota de voz"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></svg></button>
+  <div class="chat-grabando oculto" id="chat-grabando"><button type="button" class="cg-cancelar" data-grab="cancelar" aria-label="Cancelar">🗑</button><span class="cg-punto"></span><span class="cg-tiempo">0:00</span><span class="cg-txt">Grabando…</span><button type="button" class="chat-enviar cg-enviar" data-grab="enviar" aria-label="Enviar nota de voz">${ICO_CHAT.enviar}</button></div>`);
+let grab = null;
+const mmss = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
+async function empezarGrabacion() {
+  if (!window.MediaRecorder || !navigator.mediaDevices?.getUserMedia) return aviso("Este teléfono no permite grabar aquí", true);
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+    const tipo = ["audio/mp4", "audio/webm;codecs=opus", "audio/webm", "audio/ogg"].find((t) => MediaRecorder.isTypeSupported?.(t)) || "";
+    const rec = new MediaRecorder(stream, tipo ? { mimeType: tipo, audioBitsPerSecond: 48000 } : undefined);
+    grab = { rec, stream, partes: [], t0: Date.now(), tipo: rec.mimeType || tipo || "audio/mp4" };
+    rec.ondataavailable = (e) => e.data?.size && grab?.partes.push(e.data);
+    rec.start(500);
+    chatForm.classList.add("grabando"); $("#chat-grabando").classList.remove("oculto");
+    if (navigator.vibrate) navigator.vibrate(15);
+    grab.reloj = setInterval(() => {
+      const s = (Date.now() - grab.t0) / 1000; $(".cg-tiempo", chatForm).textContent = mmss(s);
+      if (s >= 300) terminarGrabacion(true);   // máximo 5 minutos
+    }, 250);
+  } catch (err) { aviso(err?.name === "NotAllowedError" ? "Permite el micrófono para grabar notas de voz" : "No se pudo usar el micrófono", true); }
+}
+function cancelarGrabacion() {
+  if (!grab) return;
+  clearInterval(grab.reloj); try { grab.rec.state !== "inactive" && grab.rec.stop(); } catch {}
+  grab.stream.getTracks().forEach((t) => t.stop()); grab = null;
+  chatForm.classList.remove("grabando"); $("#chat-grabando")?.classList.add("oculto");
+}
+function terminarGrabacion(enviar) {
+  if (!grab) return;
+  const g = grab, seg = (Date.now() - g.t0) / 1000;
+  g.rec.onstop = () => {
+    g.stream.getTracks().forEach((t) => t.stop());
+    if (!enviar || seg < 1) return seg < 1 && enviar ? aviso("Mantén la grabación al menos 1 segundo", true) : null;
+    const tipo = g.tipo.split(";")[0], ext = tipo.includes("mp4") ? "m4a" : tipo.includes("ogg") ? "ogg" : "webm";
+    const archivo = new File(g.partes, `Nota de voz ${mmss(seg)}.${ext}`, { type: tipo });
+    ponerAdjunto(archivo); enviarChat();
+  };
+  clearInterval(g.reloj); try { g.rec.stop(); } catch {}
+  grab = null; chatForm.classList.remove("grabando"); $("#chat-grabando").classList.add("oculto");
+}
+$("#chat-mic").addEventListener("click", empezarGrabacion);
+$("#chat-grabando").addEventListener("click", (e) => { const b = e.target.closest("[data-grab]"); if (!b) return; b.dataset.grab === "enviar" ? terminarGrabacion(true) : cancelarGrabacion(); });
+
+// =====================================================================
+//  v3.49 · Notas tipo post-it (hasta 100 por persona): tablero y notas flotantes que se mueven por la pantalla
+// =====================================================================
+const COLORES_NOTA = { amarillo: "#fde68a", rosa: "#fbcfe8", verde: "#bbf7d0", azul: "#bfdbfe", naranja: "#fed7aa", morado: "#ddd6fe" };
+E.notas = (() => { try { return JSON.parse(localStorage.getItem("notas-cache") || "[]"); } catch { return []; } })();
+const guardarCacheNotas = () => { try { localStorage.setItem("notas-cache", JSON.stringify(E.notas)); } catch {} };
+const nota = (id) => E.notas.find((n) => n.id === id);
+$("#filtro-persona").insertAdjacentHTML("afterend", `<button type="button" class="btn-notas en-barra" id="btn-notas" aria-label="Notas" title="Notas"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3.5h14a1.5 1.5 0 0 1 1.5 1.5v9.5L14.5 20.5H5A1.5 1.5 0 0 1 3.5 19V5A1.5 1.5 0 0 1 5 3.5Z"/><path d="M14.5 20.5v-4.5a1.5 1.5 0 0 1 1.5-1.5h4.5M7.5 8.5h9M7.5 12h6"/></svg></button>`);
+document.body.insertAdjacentHTML("beforeend", `<dialog id="notas-dlg" class="notas-dlg" aria-labelledby="notas-titulo">
+  <div class="nd-cab"><button type="button" class="chat-cerrar" data-nd-cerrar aria-label="Cerrar">${ICO_CHAT.atras}</button>
+    <div class="nd-tit"><strong id="notas-titulo">Mis notas</strong><small id="notas-cuenta"></small></div>
+    <button type="button" class="btn primario chico" id="nota-nueva">＋ Nota</button></div>
+  <div class="nd-buscar"><input type="search" id="notas-buscar" placeholder="Buscar en mis notas…" aria-label="Buscar en mis notas" /></div>
+  <div class="nd-tablero" id="notas-tablero"></div>
+  <p class="ayuda nd-ayuda">📌 = nota flotante: queda sobre la pantalla, la mueves arrastrando su borde de arriba y se vuelve transparente cuando no la usas. Solo tú ves tus notas.</p>
+</dialog><div id="notas-flotantes" class="notas-flotantes" aria-live="polite"></div>`);
+const notasDlg = $("#notas-dlg");
+async function cargarNotas() {
+  if (!E.yo) return;
+  const { data, error } = await sb.from("notas").select("*").order("actualizado", { ascending: false });
+  if (error) return;
+  // Lo que se está escribiendo en este momento no se pisa
+  const editando = document.activeElement?.closest?.("[data-nota]")?.dataset.nota;
+  E.notas = (data || []).map((n) => (n.id === editando ? { ...n, texto: nota(editando)?.texto ?? n.texto } : n));
+  guardarCacheNotas(); pintarNotas(); pintarFlotantes();
+}
+function htmlPostit(n, i) {
+  return `<div class="postit" data-nota="${n.id}" style="--nc:${COLORES_NOTA[n.color] || COLORES_NOTA.amarillo};--giro:${[-1.6, 1.2, -0.6, 1.8, -1.1, 0.7][i % 6]}deg">
+    <textarea data-nota-texto placeholder="Escribe aquí…" maxlength="2000" aria-label="Texto de la nota">${esc(n.texto)}</textarea>
+    <div class="pi-pie"><div class="pi-colores">${Object.entries(COLORES_NOTA).map(([k, c]) => `<button type="button" class="${n.color === k ? "activo" : ""}" style="background:${c}" data-nota-color="${k}" aria-label="Color ${k}"></button>`).join("")}</div>
+      <button type="button" class="pi-btn ${n.flotante ? "activo" : ""}" data-nota-flotar aria-label="${n.flotante ? "Quitar de la pantalla" : "Dejar flotando en la pantalla"}" title="${n.flotante ? "Flotando en la pantalla" : "Dejar flotando"}">📌</button>
+      <button type="button" class="pi-btn" data-nota-borrar aria-label="Borrar nota">🗑</button></div>
+    <small class="pi-fecha">${esc(fechaHora(n.actualizado || n.creado))}</small></div>`;
+}
+function pintarNotas() {
+  if (!notasDlg.open) return;
+  const q = norm($("#notas-buscar").value || "");
+  const lista = E.notas.filter((n) => !q || norm(n.texto).includes(q));
+  $("#notas-cuenta").textContent = `${E.notas.length} de 100`;
+  $("#nota-nueva").disabled = E.notas.length >= 100;
+  const enfocada = document.activeElement?.closest?.(".postit")?.dataset.nota;
+  if (enfocada) return;   // no se repinta mientras escribes
+  $("#notas-tablero").innerHTML = lista.length ? lista.map(htmlPostit).join("")
+    : `<div class="chat-vacio"><span aria-hidden="true">🗒️</span><p><b>${q ? "No hay notas con ese texto." : "Todavía no tienes notas."}</b><br>${q ? "" : "Toca «＋ Nota» para crear la primera."}</p></div>`;
+}
+function abrirNotas() { notasDlg.showModal(); $("#notas-buscar").value = ""; pintarNotas(); cargarNotas(); }
+$("#btn-notas").addEventListener("click", abrirNotas);
+notasDlg.addEventListener("click", (e) => { if (e.target === notasDlg || e.target.closest("[data-nd-cerrar]")) notasDlg.close(); });
+$("#notas-buscar").addEventListener("input", pintarNotas);
+$("#nota-nueva").addEventListener("click", async () => {
+  if (E.notas.length >= 100) return aviso("Llegaste al máximo de 100 notas. Borra alguna para crear otra.", true);
+  const colores = Object.keys(COLORES_NOTA), color = colores[E.notas.length % colores.length];
+  const { data, error } = await sb.from("notas").insert({ texto: "", color }).select().single();
+  if (error) return aviso(errorTexto(error), true);
+  E.notas.unshift(data); guardarCacheNotas(); $("#notas-buscar").value = ""; pintarNotas();
+  $(`#notas-tablero [data-nota="${data.id}"] textarea`)?.focus();
+});
+// Guardado: el texto se guarda solo al dejar de escribir
+function cambiarNota(id, cambios, ya = false) {
+  const n = nota(id); if (!n) return;
+  Object.assign(n, cambios, { actualizado: new Date().toISOString() }); guardarCacheNotas();
+  n._pend = { ...(n._pend || {}), ...cambios };
+  clearTimeout(n._t);
+  n._t = setTimeout(async () => {
+    const p = n._pend; n._pend = null;
+    const { error } = await sb.from("notas").update({ ...p, actualizado: n.actualizado }).eq("id", id);
+    if (error) aviso("No se guardó la nota: " + errorTexto(error), true);
+  }, ya ? 0 : 700);
+}
+function manejarNota(e) {
+  const caja = e.target.closest("[data-nota]"); if (!caja) return;
+  const id = caja.dataset.nota, n = nota(id); if (!n) return;
+  const c = e.target.closest("[data-nota-color]");
+  if (c) { cambiarNota(id, { color: c.dataset.notaColor }, true); caja.style.setProperty("--nc", COLORES_NOTA[c.dataset.notaColor]); $$("[data-nota-color]", caja).forEach((b) => b.classList.toggle("activo", b === c)); pintarFlotantes(); return; }
+  if (e.target.closest("[data-nota-flotar]")) {
+    const fl = !n.flotante, i = E.notas.filter((x) => x.flotante).length;
+    cambiarNota(id, fl ? { flotante: true, x: n.x ?? Math.min(.6, .08 + (i % 5) * .1), y: n.y ?? Math.min(.6, .18 + (i % 5) * .08) } : { flotante: false }, true);
+    pintarFlotantes(); document.activeElement?.blur?.(); pintarNotas();
+    return aviso(fl ? "📌 La nota queda flotando en la pantalla" : "Nota quitada de la pantalla");
+  }
+  if (e.target.closest("[data-nota-borrar]")) {
+    if (n.texto.trim() && !confirm("¿Borrar esta nota?")) return;
+    E.notas = E.notas.filter((x) => x.id !== id); guardarCacheNotas(); document.activeElement?.blur?.(); pintarNotas(); pintarFlotantes();
+    sb.from("notas").delete().eq("id", id).then(({ error }) => error && aviso(errorTexto(error), true));
+  }
+}
+notasDlg.addEventListener("click", manejarNota);
+notasDlg.addEventListener("input", (e) => { const t = e.target.closest("[data-nota-texto]"); if (t) { cambiarNota(t.closest("[data-nota]").dataset.nota, { texto: t.value }); pintarFlotantes(true); } });
+notasDlg.addEventListener("focusout", () => setTimeout(() => { if (!document.activeElement?.closest?.(".postit")) pintarNotas(); }, 200));
+notasDlg.addEventListener("close", pintarFlotantes);
+
+// ---------- Notas flotantes: transparentes cuando no se usan, sólidas al tocarlas; se mueven y se cierran ----------
+const capaNotas = $("#notas-flotantes");
+function pintarFlotantes(soloTexto = false) {
+  const fl = E.yo ? E.notas.filter((n) => n.flotante) : [];
+  if (soloTexto === true) { fl.forEach((n) => { const t = capaNotas.querySelector(`[data-nota="${n.id}"] textarea`); if (t && t !== document.activeElement) t.value = n.texto; }); return; }
+  const enfocada = document.activeElement?.closest?.(".nota-flot")?.dataset.nota;
+  for (const el of [...capaNotas.children]) if (!fl.some((n) => n.id === el.dataset.nota)) el.remove();
+  fl.forEach((n) => {
+    let el = capaNotas.querySelector(`[data-nota="${n.id}"]`);
+    if (!el) {
+      capaNotas.insertAdjacentHTML("beforeend", `<div class="nota-flot" data-nota="${n.id}"><div class="nf-agarre" data-nf-mover><span class="nf-puntos" aria-hidden="true">⋮⋮</span><button type="button" data-nf-cerrar aria-label="Quitar de la pantalla">✕</button></div><textarea data-nota-texto placeholder="Escribe aquí…" maxlength="2000" aria-label="Nota flotante"></textarea></div>`);
+      el = capaNotas.lastElementChild;
+    }
+    el.style.setProperty("--nc", COLORES_NOTA[n.color] || COLORES_NOTA.amarillo);
+    if (n.id !== enfocada) { $("textarea", el).value = n.texto; ubicarFlotante(el, n); }
+  });
+}
+function ubicarFlotante(el, n) {
+  const w = el.offsetWidth || 170, h = el.offsetHeight || 140;
+  el.style.left = Math.round(Math.max(4, Math.min(innerWidth - w - 4, (n.x ?? .1) * innerWidth))) + "px";
+  el.style.top = Math.round(Math.max(4, Math.min(innerHeight - h - 4, (n.y ?? .2) * innerHeight))) + "px";
+}
+addEventListener("resize", () => E.notas.filter((n) => n.flotante).forEach((n) => { const el = capaNotas.querySelector(`[data-nota="${n.id}"]`); if (el) ubicarFlotante(el, n); }));
+// Se vuelve sólida al tocarla y transparente 3 s después de soltarla (si no se está escribiendo)
+function activarFlotante(el) {
+  $$(".nota-flot.activa", capaNotas).forEach((x) => x !== el && x.classList.remove("activa"));
+  el.classList.add("activa"); el.style.zIndex = ++activarFlotante.z;   // queda encima de las demás (sin moverla en la página, así no se pierde el toque)
+  clearTimeout(el._t);
+}
+activarFlotante.z = 1;
+function dormirFlotante(el) { clearTimeout(el._t); el._t = setTimeout(() => { if (!el.contains(document.activeElement)) el.classList.remove("activa"); }, 3000); }
+capaNotas.addEventListener("pointerdown", (e) => {
+  const el = e.target.closest(".nota-flot"); if (!el) return;
+  activarFlotante(el);
+  if (e.target.closest("[data-nf-cerrar]")) return;
+  const asa = e.target.closest("[data-nf-mover]"); if (!asa) return;
+  e.preventDefault();
+  const r = el.getBoundingClientRect(), dx = e.clientX - r.left, dy = e.clientY - r.top;
+  el.classList.add("moviendo"); asa.setPointerCapture?.(e.pointerId);
+  const mover = (ev) => { el.style.left = Math.max(4, Math.min(innerWidth - r.width - 4, ev.clientX - dx)) + "px"; el.style.top = Math.max(4, Math.min(innerHeight - r.height - 4, ev.clientY - dy)) + "px"; };
+  const soltar = () => {
+    asa.removeEventListener("pointermove", mover); asa.removeEventListener("pointerup", soltar); asa.removeEventListener("pointercancel", soltar);
+    el.classList.remove("moviendo");
+    cambiarNota(el.dataset.nota, { x: parseFloat(el.style.left) / innerWidth, y: parseFloat(el.style.top) / innerHeight });
+    dormirFlotante(el);
+  };
+  asa.addEventListener("pointermove", mover); asa.addEventListener("pointerup", soltar); asa.addEventListener("pointercancel", soltar);
+});
+capaNotas.addEventListener("pointerup", (e) => { const el = e.target.closest(".nota-flot"); if (el && !e.target.closest("[data-nf-mover]")) dormirFlotante(el); });
+capaNotas.addEventListener("click", (e) => {
+  const x = e.target.closest("[data-nf-cerrar]"); if (!x) return;
+  cambiarNota(x.closest(".nota-flot").dataset.nota, { flotante: false }, true); pintarFlotantes(); pintarNotas();
+});
+capaNotas.addEventListener("input", (e) => { const t = e.target.closest("[data-nota-texto]"); if (t) cambiarNota(t.closest("[data-nota]").dataset.nota, { texto: t.value }); });
+capaNotas.addEventListener("focusout", (e) => { const el = e.target.closest(".nota-flot"); if (el) dormirFlotante(el); });
+
 // Salir deslizando hacia la derecha desde cualquier parte (como el «atrás» del iPhone o WhatsApp).
 // Solo cuenta si el dedo va claramente a la derecha: subir o bajar entre los mensajes funciona igual que siempre.
 function deslizarParaCerrar(chatDlg) {
@@ -4737,6 +5052,7 @@ function deslizarParaCerrar(chatDlg) {
   chatDlg.addEventListener("touchstart", (e) => {
     arrastrando = false; decidido = true;
     if (e.touches.length !== 1 || !chatVisor.classList.contains("oculto") || e.target.closest("textarea, input")) return;
+    if (e.target.closest(".cmsg") && e.touches[0].clientX > 32) return;   // v3.49: deslizar un mensaje = responder
     x0 = e.touches[0].clientX; y0 = e.touches[0].clientY; t0 = Date.now(); dx = 0; decidido = false;
   }, { passive: true });
   chatDlg.addEventListener("touchmove", (e) => {
@@ -4887,6 +5203,7 @@ async function ponerInsignia(n) {
 
 // ---------- Botón flotante 💬: cada quien lo pone donde le quede mejor (se arrastra y se queda ahí) ----------
 $("#filtro-persona").insertAdjacentHTML("afterend", `<button type="button" class="fab-chats en-barra" id="fab-chats" aria-label="Chats"><svg class="ico-chat" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4.5h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-8.5L6 21v-3.5H5a2 2 0 0 1-2-2v-9a2 2 0 0 1 2-2Z"/></svg><span class="n"></span></button>`);
+$("#fab-chats").before($("#btn-notas"));   // v3.49: notas a la par del botón de mensajes
 const fabChats = $("#fab-chats");
 const leerPosFab = () => { try { return JSON.parse(localStorage.getItem("pos-chats") || "null"); } catch { return null; } };
 function ubicarFab() {
@@ -5453,7 +5770,7 @@ function modalNuevaClave() {
 // =====================================================================
 //  ARRANQUE
 // =====================================================================
-const VERSION_APP = "3.48";
+const VERSION_APP = "3.49";
 // Versión nueva instalada: se borran los datos guardados de la anterior.
 // La sesión, el tema y los cambios sin enviar se conservan (nadie tiene que volver a entrar).
 try {
