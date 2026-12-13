@@ -5223,6 +5223,8 @@ $("#fab-chats").before($("#btn-notas"));   // v3.49: notas a la par del botón d
 $("#btn-notas").insertAdjacentHTML("beforebegin", `<button type="button" class="btn-herr en-barra herramienta" id="btn-gestion" aria-label="Tareas de gestión exterior" title="Tareas de gestión exterior"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 13.5 6.5 5h11l2.5 8.5V19a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 19Z"/><path d="M4 13.5h4.5l1.2 2.2h4.6l1.2-2.2H20M12 3.5v6.5M9.5 7.5 12 10l2.5-2.5"/></svg><span class="n"></span></button>
   <button type="button" class="btn-herr en-barra herramienta no-invitado" id="btn-visita" aria-label="Nota de visita" title="Nota de visita"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 4V2.8h6V4M8.5 9.5h7M8.5 13h7M8.5 16.5h4"/></svg></button>
   <button type="button" class="btn-herr en-barra herramienta solo-admin" id="btn-imprimir" aria-label="Imprimir tareas" title="Imprimir tareas"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 8V3.5h10V8M7 17H4.5A1.5 1.5 0 0 1 3 15.5v-6A1.5 1.5 0 0 1 4.5 8h15A1.5 1.5 0 0 1 21 9.5v6a1.5 1.5 0 0 1-1.5 1.5H17"/><path d="M7 14h10v6.5H7z"/></svg></button>`);
+// v3.51: un nombre pequeño debajo de cada ícono (no estorba y se entiende qué es)
+[["#btn-gestion", "Externas"], ["#btn-visita", "Visita"], ["#btn-imprimir", "Imprimir"], ["#btn-notas", "Notas"], ["#fab-chats", "Chats"]].forEach(([q, t]) => $(q)?.setAttribute("data-etq", t));
 $("#btn-gestion").addEventListener("click", () => (location.hash = "posibles"));
 $("#btn-visita").addEventListener("click", () => modalNotaVisita());
 $("#btn-imprimir").addEventListener("click", () => modalImprimir());
@@ -5792,7 +5794,7 @@ function modalNuevaClave() {
 // =====================================================================
 //  ARRANQUE
 // =====================================================================
-const VERSION_APP = "3.50";
+const VERSION_APP = "3.51";
 // Versión nueva instalada: se borran los datos guardados de la anterior.
 // La sesión, el tema y los cambios sin enviar se conservan (nadie tiene que volver a entrar).
 try {
