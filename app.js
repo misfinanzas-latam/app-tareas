@@ -172,7 +172,7 @@ function aplicarApariencia(cambios = {}) {
   r.dataset.tema = a.tema; r.dataset.modo = a.modo === "intermedio" ? "oscuro" : a.modo; r.dataset.tono = a.modo === "intermedio" ? "intermedio" : ""; r.dataset.fondo = a.fondo;
   document.querySelectorAll("dialog.chat").forEach((d) => (d.dataset.estilo = a.chat));
   const oscuro = a.modo === "oscuro" || (a.modo === "auto" && matchMedia("(prefers-color-scheme: dark)").matches);
-  $('meta[name="theme-color"]')?.setAttribute("content", a.modo === "intermedio" ? "#2a2e35" : oscuro ? "#0d0e10" : "#f4f4f0");
+  $('meta[name="theme-color"]')?.setAttribute("content", a.modo === "intermedio" ? "#3a3f48" : oscuro ? "#0d0e10" : "#f4f4f0");
 }
 aplicarApariencia();
 
@@ -4938,7 +4938,7 @@ $("#filtro-persona").insertAdjacentHTML("afterend", `<button type="button" class
 document.body.insertAdjacentHTML("beforeend", `<dialog id="notas-dlg" class="notas-dlg" aria-labelledby="notas-titulo">
   <div class="nd-cab"><button type="button" class="chat-cerrar" data-nd-cerrar aria-label="Cerrar">${ICO_CHAT.atras}</button>
     <div class="nd-tit"><strong id="notas-titulo">Mis notas</strong><small id="notas-cuenta"></small></div>
-    <button type="button" class="btn primario chico" id="nota-nueva">＋ Nota</button></div>
+    <button type="button" class="btn chico no-invitado" id="nota-visita" title="Nota de visita">📋 Visita</button><button type="button" class="btn primario chico" id="nota-nueva">＋ Nota</button></div>
   <div class="nd-buscar"><input type="search" id="notas-buscar" placeholder="Buscar en mis notas…" aria-label="Buscar en mis notas" /></div>
   <div class="nd-tablero" id="notas-tablero"></div>
   <p class="ayuda nd-ayuda">📌 = nota flotante: queda sobre la pantalla, la mueves arrastrando su borde de arriba y se vuelve transparente cuando no la usas. Solo tú ves tus notas.</p>
@@ -4974,6 +4974,7 @@ function pintarNotas() {
 }
 function abrirNotas() { notasDlg.showModal(); $("#notas-buscar").value = ""; pintarNotas(); cargarNotas(); }
 $("#btn-notas").addEventListener("click", abrirNotas);
+$("#nota-visita").addEventListener("click", () => { notasDlg.close(); modalNotaVisita(); });
 notasDlg.addEventListener("click", (e) => { if (e.target === notasDlg || e.target.closest("[data-nd-cerrar]")) notasDlg.close(); });
 $("#notas-buscar").addEventListener("input", pintarNotas);
 $("#nota-nueva").addEventListener("click", async () => {
@@ -5245,13 +5246,12 @@ async function ponerInsignia(n) {
 $("#filtro-persona").insertAdjacentHTML("afterend", `<button type="button" class="fab-chats en-barra" id="fab-chats" aria-label="Chats"><svg class="ico-chat" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4.5h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-8.5L6 21v-3.5H5a2 2 0 0 1-2-2v-9a2 2 0 0 1 2-2Z"/></svg><span class="n"></span></button>`);
 $("#fab-chats").before($("#btn-notas"));   // v3.49: notas a la par del botón de mensajes
 // v3.50: gestión exterior, nota de visita e imprimir también van arriba, a la par de las notas
-$("#btn-notas").insertAdjacentHTML("beforebegin", `<button type="button" class="btn-herr en-barra herramienta" id="btn-gestion" aria-label="Tareas de gestión exterior" title="Tareas de gestión exterior"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 13.5 6.5 5h11l2.5 8.5V19a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 19Z"/><path d="M4 13.5h4.5l1.2 2.2h4.6l1.2-2.2H20M12 3.5v6.5M9.5 7.5 12 10l2.5-2.5"/></svg><span class="n"></span></button>
-  <button type="button" class="btn-herr en-barra herramienta no-invitado" id="btn-visita" aria-label="Nota de visita" title="Nota de visita"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 4V2.8h6V4M8.5 9.5h7M8.5 13h7M8.5 16.5h4"/></svg></button>
-  <button type="button" class="btn-herr en-barra herramienta solo-admin" id="btn-imprimir" aria-label="Imprimir tareas" title="Imprimir tareas"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 8V3.5h10V8M7 17H4.5A1.5 1.5 0 0 1 3 15.5v-6A1.5 1.5 0 0 1 4.5 8h15A1.5 1.5 0 0 1 21 9.5v6a1.5 1.5 0 0 1-1.5 1.5H17"/><path d="M7 14h10v6.5H7z"/></svg></button>`);
+$("#btn-notas").insertAdjacentHTML("beforebegin", `<button type="button" class="btn-herr en-barra herramienta solo-admin" id="btn-imprimir" aria-label="Imprimir tareas" title="Imprimir tareas"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 8V3.5h10V8M7 17H4.5A1.5 1.5 0 0 1 3 15.5v-6A1.5 1.5 0 0 1 4.5 8h15A1.5 1.5 0 0 1 21 9.5v6a1.5 1.5 0 0 1-1.5 1.5H17"/><path d="M7 14h10v6.5H7z"/></svg></button>
+  <button type="button" class="btn-herr en-barra herramienta" id="btn-gestion" aria-label="Tareas de gestión exterior" title="Tareas de gestión exterior"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 13.5 6.5 5h11l2.5 8.5V19a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 19Z"/><path d="M4 13.5h4.5l1.2 2.2h4.6l1.2-2.2H20M12 3.5v6.5M9.5 7.5 12 10l2.5-2.5"/></svg><span class="n"></span></button>`);
 // v3.51: un nombre pequeño debajo de cada ícono (no estorba y se entiende qué es)
-[["#btn-gestion", "Externas"], ["#btn-visita", "Visita"], ["#btn-imprimir", "Imprimir"], ["#btn-notas", "Notas"], ["#fab-chats", "Chats"]].forEach(([q, t]) => $(q)?.setAttribute("data-etq", t));
+[["#btn-gestion", "Externas"], ["#btn-imprimir", "Imprimir"], ["#btn-notas", "Notas"], ["#fab-chats", "Chats"]].forEach(([q, t]) => $(q)?.setAttribute("data-etq", t));
 $("#btn-gestion").addEventListener("click", () => (location.hash = "posibles"));
-$("#btn-visita").addEventListener("click", () => modalNotaVisita());
+// v3.62: la nota de visita se abre desde el panel de Notas (botón «📋 Visita»)
 $("#btn-imprimir").addEventListener("click", () => modalImprimir());
 const fabChats = $("#fab-chats");
 const leerPosFab = () => { try { return JSON.parse(localStorage.getItem("pos-chats") || "null"); } catch { return null; } };
@@ -5819,7 +5819,7 @@ function modalNuevaClave() {
 // =====================================================================
 //  ARRANQUE
 // =====================================================================
-const VERSION_APP = "3.61";
+const VERSION_APP = "3.62";
 // Versión nueva instalada: se borran los datos guardados de la anterior.
 // La sesión, el tema y los cambios sin enviar se conservan (nadie tiene que volver a entrar).
 try {
