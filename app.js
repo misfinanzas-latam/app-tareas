@@ -1025,6 +1025,7 @@ function chipsVistos(t) {
 // Alguien abrió una tarea: se actualizan sus marcas, las palomitas del chat abierto y la franja de pendientes
 function lecturaCambio(x) {
   const t = tarea(x.tarea_id);
+  if (x.usuario_id === E.yo?.id) setTimeout(() => { try { pintarFranjaPendientes(); } catch {} }, 0);
   if (t) $$(`[data-vistos="${t.id}"]`).forEach((el) => { const n = chipsVistos(t); if (n) el.outerHTML = n; });
   if (t) $$(`[data-av="${t.id}"]`).forEach((el) => { el.outerHTML = el.classList.contains("av2") ? avatares2(t) : avatares(t); });
   if (chatRef?.tarea_id === x.tarea_id && estadoChat.tarea === x.tarea_id) {
@@ -1089,7 +1090,8 @@ async function marcarRecibidas() {
   const ids = E.tareas.filter((t) => !t.archivada && asignadaA(t, E.yo.id) && !E.recep.has(`${t.id}:${E.yo.id}`)).map((t) => t.id).slice(0, 500);
   if (!ids.length) return;
   const { error } = await sb.rpc("marcar_recibidas", { ids });
-  if (!error) { const ahora = new Date().toISOString(); ids.forEach((id) => { const k = `${id}:${E.yo.id}`; if (!E.recep.has(k)) E.recep.set(k, { tarea_id: id, usuario_id: E.yo.id, recibido: ahora }); }); }
+  if (!error) { const ahora = new Date().toISOString(); ids.forEach((id) => { const k = `${id}:${E.yo.id}`; if (!E.recep.has(k)) E.recep.set(k, { tarea_id: id, usuario_id: E.yo.id, recibido: ahora }); });
+    try { pintarFranjaPendientes(); } catch {} }
 }
 setInterval(marcarRecibidas, 60000);
 document.addEventListener("visibilitychange", () => { if (!document.hidden) setTimeout(marcarRecibidas, 1500); });
@@ -4474,6 +4476,7 @@ document.addEventListener("visibilitychange", () => { if (!document.hidden) setT
 // Quita la tarea de «Recién agregadas» y del aviso de arriba en cuanto se abre
 function refrescarAvisosLectura(id) {
   try { pintarFranjaPendientes(); } catch {}
+  navigator.serviceWorker?.getRegistration?.().then((r) => r?.getNotifications?.()).then((ns) => (ns || []).filter((n) => n.tag === id || (n.data?.url || "").includes(id)).forEach((n) => n.close())).catch(() => {});
   if (E.vista === "inicio" && !modal.open && !document.body.matches(".modo-sel, .modo-orden") && document.querySelector(`.grupo:has(> h3.recien) [data-id="${id}"]`)) render();
 }
 // Barra de la ventana de la tarea: muestra el último mensaje y abre el chat
@@ -5270,8 +5273,10 @@ function contarSinLeer() {
 $("#estado-red").insertAdjacentHTML("afterend", `<div id="franja-pendientes" class="franja-pendientes oculto" role="alert"></div>`);
 function tareasSinAbrir() {
   if (!E.yo) return [];
-  return E.tareas.filter((t) => asignadaA(t, E.yo.id) && !hecha(t) && !t.archivada && Date.parse(t.cambiado || t.creado) > CORTE_CHAT
-      && ["sin-leer", "cambio"].includes(estadoLectura(t, E.yo.id, E.lecturas).clase))
+  // v3.72: «sin abrir» = no la has abierto (aunque ya te llegó). Las que creas tú solo cuentan si otra persona las cambió
+  return E.tareas.filter((t) => { if (!asignadaA(t, E.yo.id) || hecha(t) || t.archivada || !(Date.parse(t.cambiado || t.creado) > CORTE_CHAT)) return false;
+      const c = estadoLectura(t, E.yo.id, E.lecturas).clase;
+      return c === "cambio" || (["sin-leer", "recibida"].includes(c) && t.creado_por !== E.yo.id); })
     .sort((a, b) => Date.parse(b.cambiado || b.creado) - Date.parse(a.cambiado || a.creado));
 }
 function pintarFranjaPendientes() {
@@ -5297,7 +5302,8 @@ document.addEventListener("click", (e) => { if (e.target.closest("[data-duplicar
 $("#franja-pendientes").addEventListener("click", (e) => {
   // v3.60: cada tarea sin abrir se abre directo desde la lista; si ya no está pendiente, el aviso se actualiza
   const it = e.target.closest("[data-fp-tarea]");
-  if (it) { const t = tarea(it.dataset.fpTarea); $("#franja-pendientes").dataset.antes = ""; if (t) modalTarea(t); else aviso("Esa tarea ya no está pendiente"); pintarFranjaPendientes(); return; }
+  if (it) { const t = tarea(it.dataset.fpTarea), f = $("#franja-pendientes"); f.dataset.antes = ""; f.classList.remove("abierta");
+    if (t) modalTarea(t); else aviso("Esa tarea ya no está pendiente"); pintarFranjaPendientes(); return; }
   if (e.target.closest("[data-fp-abrir]")) { const f = $("#franja-pendientes"); f.classList.toggle("abierta"); e.target.closest("[data-fp-abrir]").setAttribute("aria-expanded", f.classList.contains("abierta")); return; }
   const b = e.target.closest("[data-fp]"); if (!b) return;
   if (b.dataset.fp === "chats") abrirBandeja(); else if (b.dataset.fp === "posibles") location.hash = "posibles";
@@ -5898,7 +5904,7 @@ function modalNuevaClave() {
 // =====================================================================
 //  ARRANQUE
 // =====================================================================
-const VERSION_APP = "3.71";
+const VERSION_APP = "3.72";
 // Versión nueva instalada: se borran los datos guardados de la anterior.
 // La sesión, el tema y los cambios sin enviar se conservan (nadie tiene que volver a entrar).
 try {
