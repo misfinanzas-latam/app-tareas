@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="es" data-tema="sol" data-modo="auto" data-fondo="burbujas">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+  <title>Tareas</title>
+  <meta name="theme-color" content="#121211" />
+  <link rel="manifest" href="../manifest.json" />
+  <link rel="icon" href="../icon-192.png?v=3.27" />
+  <link rel="apple-touch-icon" href="../apple-touch-icon.png?v=3.27" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <script>
+    // Aplica la apariencia guardada antes de pintar (evita parpadeo)
+    try { const a = JSON.parse(localStorage.getItem("apariencia") || "{}");
+      for (const k of ["tema", "modo", "fondo"]) if (a[k]) document.documentElement.dataset[k] = a[k];
+      if (a.modo === "intermedio") { document.documentElement.dataset.modo = "oscuro"; document.documentElement.dataset.tono = "intermedio"; }
+      if (a.titulo) document.documentElement.style.setProperty("--esc-tit", a.titulo); } catch (e) {}
+  </script>
+  <link rel="stylesheet" href="styles.css?v=3.99" />
+</head>
+<body>
+  <div class="fondo-deco"><i></i><i></i><i></i></div>
+  <div class="luz-tacto" aria-hidden="true"></div>
+
+  <!-- Pantalla de carga -->
+  <div id="cargando" class="pantalla-centro"><div class="spinner"></div></div>
+
+  <!-- Login / registro -->
+  <section id="vista-auth" class="pantalla-centro oculto">
+    <form id="form-auth" class="tarjeta auth">
+      <div class="auth-hero"><div class="logo">✓</div></div>
+      <h1 id="auth-titulo">Tareas</h1>
+      <p class="sub">Proyectos, tareas y recordatorios para todo tu equipo.</p>
+      <div class="segmentado" style="width:100%;display:grid;grid-template-columns:1fr 1fr;margin:0">
+        <button type="button" class="activo" id="auth-modo-entrar">Entrar</button>
+        <button type="button" id="auth-modo-crear">Crear cuenta</button>
+      </div>
+      <label id="campo-nombre" class="oculto">Nombre
+        <input name="nombre" autocomplete="name" placeholder="Tu nombre" />
+      </label>
+      <label id="campo-equipo" class="oculto">Nombre de tu equipo
+        <input name="equipo" maxlength="60" placeholder="Ej.: Operaciones" />
+        <small class="ayuda">Quedas como administrador y luego invitas a tu equipo con un enlace.</small>
+      </label>
+      <p id="auth-invitacion" class="aviso-invitacion oculto"></p>
+      <label>Correo
+        <input name="email" type="email" required autocomplete="email" placeholder="correo@empresa.com" />
+      </label>
+      <label>Contraseña
+        <input name="password" type="password" required minlength="6" autocomplete="current-password" placeholder="Mínimo 6 caracteres" />
+      </label>
+      <button class="btn primario" type="submit" id="auth-boton">Entrar</button>
+      <p class="auth-links" style="justify-content:center"><a href="#" id="auth-olvide">¿Olvidaste tu contraseña?</a></p>
+      <p id="auth-msg" class="msg"></p>
+    </form>
+  </section>
+
+  <!-- App principal -->
+  <div id="app" class="oculto">
+    <aside id="lateral">
+      <div class="lateral-cabeza">
+        <div class="logo pequeño">✓</div>
+        <span id="nombre-app">Tareas</span>
+      </div>
+      <div class="buscador"><input id="buscar-lateral" type="search" placeholder="Buscar tareas…" autocomplete="off" /></div>
+      <nav id="nav-principal" class="menu-simple">
+        <a data-vista="inicio" class="en-barra"><span class="ico">🏠</span>Inicio <em class="contador" id="c-hoy"></em></a>
+        <a data-vista="calendario" class="en-barra"><span class="ico">🗓️</span>Calendario</a>
+        <a data-vista="proyectos" class="en-barra"><span class="ico">🏗️</span>Proyectos</a>
+        <a data-vista="equipo" class="en-barra"><span class="ico">👥</span>Equipo</a>
+      </nav>
+      <div class="lateral-pie">
+        <div id="yo" class="yo"></div>
+        <details class="mi-cuenta" open>
+          <summary>⚙️ Mi cuenta y la app</summary>
+          <div class="tl-tit">🔠 Letra de las tareas</div>
+          <label class="tam-letra" title="Tamaño de la letra de los títulos de las tareas"><span class="tl-a chica">A</span><input type="range" id="tam-titulo" min="0.7" max="1" step="0.05" aria-label="Tamaño de la letra de las tareas" /><span class="tl-a">A</span></label>
+          <button class="btn avisos" id="btn-avisos">🔕 Activar recordatorios</button>
+          <a class="btn texto" href="#historial">📄 Descargar mi historial (PDF)</a>
+          <button class="btn texto btn-actualizar" id="btn-actualizar" title="Borra lo guardado en este dispositivo y abre la última versión (no cierra tu sesión)">🔄 Actualizar app <small id="version-app"></small></button>
+          <button class="btn texto" id="btn-salir">Cerrar sesión</button>
+        </details>
+      </div>
+    </aside>
+    <div id="velo" class="velo"></div>
+
+    <main>
+      <header class="barra">
+        <button class="btn-icono menu" id="btn-menu" aria-label="Menú">☰</button>
+        <h2 id="titulo-vista">Hoy</h2>
+        <div class="barra-acciones">
+          <select id="filtro-persona" title="Ver tareas de…"></select>
+          <button class="btn primario escritorio no-invitado" id="btn-nueva">＋ Nueva tarea</button>
+        </div>
+      </header>
+      <div id="estado-red" class="estado-red oculto" role="status"></div>
+      <div id="banner-avisos" class="banner-avisos oculto" role="status"></div>
+      <form id="rapida" class="rapida buscador-global" autocomplete="off" role="search">
+        <div class="rapida-fila">
+          <svg class="lupa" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+          <input id="rapida-texto" type="text" inputmode="search" enterkeyhint="search" autocomplete="off" autocorrect="off" spellcheck="false" placeholder="Buscar en todo…" aria-label="Buscar en toda la app" />
+          <button type="button" class="btn-icono limpiar oculto" id="rapida-limpiar" aria-label="Limpiar búsqueda">✕</button>
+          <button type="button" class="btn-icono mic" id="rapida-mic" aria-label="Dictar una tarea por voz" title="Dictar"><svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
+        </div>
+        <div class="chips-previa" id="rapida-previa"></div>
+      </form>
+      <div id="contenido"></div>
+    </main>
+
+    <button class="fab no-invitado" id="fab" aria-label="Nueva tarea">＋</button>
+
+    <!-- Barra inferior (celular y tablet) -->
+    <nav class="barra-inferior" id="barra-inferior" aria-label="Navegación principal">
+      <a data-tab="inicio" aria-label="Inicio" title="Inicio"><svg viewBox="0 0 24 24"><path d="M3 11.5 12 4l9 7.5"/><path d="M5.5 10v9.5h13V10"/><path d="M10 19.5v-5h4v5"/></svg><span>Inicio</span><em class="insignia" id="bi-hoy"></em></a>
+      <a data-tab="calendario" aria-label="Calendario" title="Calendario"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M3 10h18M8 3v4M16 3v4"/></svg><span>Calendario</span></a>
+      <a data-tab="proyectos" aria-label="Proyectos" title="Proyectos"><svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg><span>Proyectos</span></a>
+      <a data-tab="equipo" aria-label="Equipo" title="Equipo"><svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.6-3.6 3.3-5.5 6.5-5.5s5.9 1.9 6.5 5.5"/><circle cx="17" cy="9" r="2.6"/><path d="M16.5 14.6c2.6.2 4.4 1.9 5 4.9"/></svg><span>Equipo</span></a>
+    </nav>
+  </div>
+
+  <!-- Modal genérico -->
+  <dialog id="modal"><div id="modal-cuerpo"></div></dialog>
+  <div id="aviso" class="aviso"></div>
+
+  <script type="module" src="app.js?v=3.99"></script>
+</body>
+</html>
