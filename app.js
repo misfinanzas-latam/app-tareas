@@ -185,7 +185,7 @@ aplicarApariencia();
 // v3.83 · Fondo Aurora que responde al toque: en claro, las manchas de color se apartan como si presionaras y sale una onda;
 // en oscuro, una luz se enciende donde tocas y te sigue mientras arrastras.
 (() => {
-  const raiz = document.documentElement, luz = document.querySelector(".luz-tacto");
+  const raiz = document.documentElement;
   if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
   let abajo = false, cuadro = 0, px = 0, py = 0;
   const poner = (x, y) => {
@@ -200,7 +200,6 @@ aplicarApariencia();
     if (raiz.dataset.fondo !== "aurora") return;
     abajo = true; poner(e.clientX, e.clientY);
     raiz.classList.add("toca");
-    if (luz) { luz.classList.remove("onda"); void luz.offsetWidth; luz.classList.add("onda"); }
   }, { passive: true, capture: true });
   addEventListener("pointermove", (e) => { if (abajo) poner(e.clientX, e.clientY); }, { passive: true, capture: true });
   addEventListener("touchmove", (e) => { if (abajo && e.touches[0]) poner(e.touches[0].clientX, e.touches[0].clientY); }, { passive: true, capture: true });   // al deslizar el teléfono cancela el «pointer», pero la luz te sigue
@@ -6117,7 +6116,7 @@ function modalNuevaClave() {
 // =====================================================================
 //  ARRANQUE
 // =====================================================================
-const VERSION_APP = "3.83";
+const VERSION_APP = "3.84";
 // Versión nueva instalada: se borran los datos guardados de la anterior.
 // La sesión, el tema y los cambios sin enviar se conservan (nadie tiene que volver a entrar).
 try {
