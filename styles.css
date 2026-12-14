@@ -2617,3 +2617,4 @@ body.orden-llegada .tarea.fila-std > .asa { visibility: hidden; }
 .mf-pie button { color: #2563eb; } :root[data-modo="oscuro"] .mf-pie button { color: #60a5fa; }
 .mf-flecha { width: 16px; height: 16px; fill: none; stroke: var(--gris); stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; transition: transform .2s; flex: none; }
 .mf-fila.abierta .mf-flecha { transform: rotate(90deg); }
+.mf-ayuda { margin: -.25rem .2rem 0; font-size: .74rem; color: var(--texto-2); text-align: center; }
