@@ -44,6 +44,7 @@ Deno.serve(async (req) => {
     if (url.pathname.endsWith("/gcal-callback")) return await gcalCallback(url);
     if (accion === "gcal_inicio") return await gcalInicio(url.searchParams.get("s") ?? "");
     if (accion === "gcal_listo") return resp({ listo: !!(GCID && GCSECRET) });
+    if (accion === "gcal_agenda") return await gcalAgenda(req, url);
     if (accion === "usuarios") return await usuarios(req);
     if (accion === "sincronizar_mio") return await sincronizarMio(req);
     if (req.headers.get("x-cron-secret") !== Deno.env.get("CRON_SECRET")) {
@@ -644,7 +645,8 @@ const GCSECRET = Deno.env.get("GOOGLE_CLIENT_SECRET") ?? "";
 const GCAL = "https://www.googleapis.com/calendar/v3";
 const ZONA = "America/El_Salvador";   // UTC-6 todo el año (sin horario de verano)
 const REDIR = `${Deno.env.get("SUPABASE_URL")}/functions/v1/rapid-function/gcal-callback`;
-const ALCANCE = "openid email https://www.googleapis.com/auth/calendar.app.created";
+// v3.92: además de manejar el calendario «Tareas», puede LEER (no cambiar) los eventos para mostrar las reuniones en la app
+const ALCANCE = "openid email https://www.googleapis.com/auth/calendar.app.created https://www.googleapis.com/auth/calendar.events.readonly";
 
 // Supabase muestra como texto las páginas HTML de las funciones: los mensajes se devuelven a la app, que los muestra
 const pagina = (titulo: string, texto: string) =>
@@ -675,7 +677,7 @@ async function gcalCallback(url: URL) {
   const uid = st.usuario_id as string;
   const { data: previo } = await sb.from("google_cal").select("refresh_token,calendario_id").eq("usuario_id", uid).maybeSingle();
   const fila = { usuario_id: uid, email, access_token: tok.access_token, expira: new Date(Date.now() + (tok.expires_in - 60) * 1000).toISOString(),
-    refresh_token: tok.refresh_token ?? previo?.refresh_token ?? null, conectado: new Date().toISOString(), error: null, sync_token: null };
+    refresh_token: tok.refresh_token ?? previo?.refresh_token ?? null, conectado: new Date().toISOString(), error: null, sync_token: null, alcance: String(tok.scope ?? "") };
   if (!fila.refresh_token) return pagina("No se pudo conectar", "Google no entregó el permiso permanente. Vuelve a intentarlo desde la app.");
   await sb.from("google_cal").upsert(fila);
   // Calendario «Tareas»: se reutiliza si ya existía y sigue ahí
@@ -812,6 +814,11 @@ async function gcalEmpujar(porId: Map<string, CuentaG>) {
       if (m?.firma === firma) continue;
       const base = `/calendars/${encodeURIComponent(c.calendario_id)}/events`;
       let r = m ? await gapi(c, "PUT", `${base}/${encodeURIComponent(m.evento_id)}`, ev) : null;
+      if (!m) {   // ¿ya existe en Google (por ejemplo, se volvió a conectar el mismo calendario)? se reutiliza en vez de duplicar
+        const b = await gapi(c, "GET", `${base}?${new URLSearchParams({ privateExtendedProperty: `tarea_id=${id}`, showDeleted: "false", maxResults: "1" })}`);
+        const previo = (b.j.items as Record<string, any>[] | undefined)?.[0];
+        if (previo?.id) r = await gapi(c, "PUT", `${base}/${encodeURIComponent(previo.id)}`, ev);
+      }
       if (!r || r.status === 404 || r.status === 410) r = await gapi(c, "POST", base, ev);
       if (r.ok) await sb.from("gcal_eventos").upsert({ tarea_id: id, usuario_id: u, evento_id: r.j.id, firma, actualizado: r.j.updated });
       else if (r.status !== 401) console.error("gcal push", id, u, r.status, JSON.stringify(r.j).slice(0, 300));
@@ -841,7 +848,14 @@ async function gcalLeer(c: CuentaG) {
     const { data: mapas } = await sb.from("gcal_eventos").select("*").eq("usuario_id", c.usuario_id).in("evento_id", cambios.map((e) => e.id));
     for (const e of cambios) {
       const m = (mapas ?? []).find((x) => x.evento_id === e.id);
-      if (!m) continue;                                                     // evento que no viene de una tarea: se ignora
+      if (!m) {
+        // v3.92: evento creado a mano en el calendario «Tareas» → nueva tarea de esa persona
+        if (e.status === "cancelled" || e.extendedProperties?.private?.tarea_id || e.recurrence || e.recurringEventId || !e.start) continue;
+        const d = deEvento(e);
+        const { data: nid } = await sb.rpc("gcal_crear", { p_usuario: c.usuario_id, p_titulo: d.titulo, p_desc: e.description ?? null, p_fecha: d.fecha, p_hora: d.hora, p_dur: d.dur });
+        if (nid) await sb.from("gcal_eventos").upsert({ tarea_id: nid, usuario_id: c.usuario_id, evento_id: e.id, firma: null, actualizado: e.updated });
+        continue;
+      }
       if (m.actualizado && e.updated && Date.parse(e.updated) <= Date.parse(m.actualizado)) continue;   // es nuestro propio cambio
       if (e.status === "cancelled") {
         await sb.from("gcal_eventos").delete().eq("tarea_id", m.tarea_id).eq("usuario_id", c.usuario_id);
@@ -856,4 +870,35 @@ async function gcalLeer(c: CuentaG) {
     }
   }
   if (nuevoSync && nuevoSync !== c.sync_token) { c.sync_token = nuevoSync; await sb.from("google_cal").update({ sync_token: nuevoSync, ultimo: new Date().toISOString() }).eq("usuario_id", c.usuario_id); }
+}
+
+// v3.92 · Reuniones y citas del calendario principal de la persona (solo para verlas en la app)
+async function gcalAgenda(req: Request, url: URL) {
+  const jwt = (req.headers.get("authorization") ?? "").replace(/^Bearer\s+/i, "");
+  const { data: u } = await sb.auth.getUser(jwt);
+  if (!u?.user) return resp({ error: "Sesión no válida" }, 401);
+  const { data: c } = await sb.from("google_cal").select("*").eq("usuario_id", u.user.id).maybeSingle();
+  if (!c?.refresh_token) return resp({ conectado: false, permiso: false, eventos: [] });
+  if (!String(c.alcance ?? "").includes("calendar.events.readonly")) return resp({ conectado: true, permiso: false, eventos: [] });
+  const desde = String(url.searchParams.get("desde") ?? "").slice(0, 10), hasta = String(url.searchParams.get("hasta") ?? "").slice(0, 10);
+  if (!/^\d{4}-\d\d-\d\d$/.test(desde) || !/^\d{4}-\d\d-\d\d$/.test(hasta)) return resp({ error: "Fechas no válidas" }, 400);
+  const q = new URLSearchParams({ singleEvents: "true", orderBy: "startTime", maxResults: "500",
+    timeMin: `${desde}T00:00:00-06:00`, timeMax: `${hasta}T23:59:59-06:00` });
+  const r = await gapi(c as CuentaG, "GET", `/calendars/primary/events?${q}`);
+  if (!r.ok) return resp({ conectado: true, permiso: r.status !== 403, eventos: [] });
+  const eventos: Record<string, unknown>[] = [];
+  for (const e of (r.j.items as Record<string, any>[]) ?? []) {
+    if (e.status === "cancelled") continue;
+    const yo = (e.attendees as any[] | undefined)?.find((a) => a.self);
+    if (yo?.responseStatus === "declined") continue;   // las que rechazaste no se muestran
+    const base = { id: e.id, titulo: e.summary || "(sin título)", lugar: e.location || "", link: e.htmlLink || "" };
+    if (e.start?.date) {   // todo el día (puede durar varios días)
+      for (let d = e.start.date; d < (e.end?.date ?? sumarDia(e.start.date)) && d <= hasta; d = sumarDia(d))
+        if (d >= desde) eventos.push({ ...base, fecha: d, hora: null, fin: null });
+    } else {
+      const ini = deEvento(e), fin = new Date(Date.parse(e.end?.dateTime ?? e.start.dateTime) - 6 * 3600000).toISOString();
+      eventos.push({ ...base, fecha: ini.fecha, hora: ini.hora, fin: fin.slice(11, 16) });
+    }
+  }
+  return resp({ conectado: true, permiso: true, eventos });
 }
