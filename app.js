@@ -3268,7 +3268,7 @@ async function vistaAjustes() {
 // v3.33 · Mi equipo: nombre, cupo (máx. 7) e invitaciones por enlace
 async function pintarEquipoInfo() {
   const c = $("#equipo-info"); if (!c) return;
-  const eq = E.equipo, n = E.perfiles.length, max = eq?.max_personas || 7, lleno = n >= max, adm = esAdmin();
+  const eq = E.equipo, n = E.perfiles.length, max = eq?.max_personas || 10, lleno = n >= max, adm = esAdmin();
   c.innerHTML = `<div class="ei-cab"><div><h3>👥 ${esc(eq?.nombre || "Mi equipo")}</h3>
       <small class="suave">${n} de ${max} personas${lleno ? " · <b class='rojo-t'>equipo lleno</b>" : ""}</small></div>
       ${adm ? `<span class="ei-botones"><button type="button" class="btn-icono ei-btn" id="ei-renombrar" aria-label="Cambiar el nombre del equipo" title="Cambiar nombre">✏️</button><button type="button" class="btn primario chico" id="nuevo-usuario">＋ Persona</button></span>` : ""}</div>
@@ -3293,12 +3293,24 @@ async function pintarEquipoInfo() {
   pintarInvitaciones();
 }
 const enlaceInvitacion = (cod) => `${location.origin}${location.pathname}#unirse/${cod}`;
+// v3.94 · Registro real: quién entró, por dónde (enlace o agregada por el admin) y si ya inició sesión
 async function pintarInvitaciones() {
   const l = $("#ei-lista"); if (!l) return;
-  const { data } = await sb.from("invitaciones").select("*").eq("activa", true).eq("un_uso", false).order("creado", { ascending: false });
-  l.innerHTML = (data || []).map((i) => `<div class="ei-inv"><code>${esc(enlaceInvitacion(i.codigo))}</code>
-      <small class="suave">${i.usos} ${i.usos === 1 ? "persona entró" : "personas entraron"} · ${fechaHora(i.creado)}</small>
-      <span class="ei-botones"><button type="button" class="btn chico" data-inv-compartir="${i.codigo}">📤 Enviar</button><button type="button" class="btn chico" data-inv-off="${i.codigo}">Desactivar</button></span></div>`).join("");
+  const [{ data }, { data: ing }] = await Promise.all([
+    sb.from("invitaciones").select("*").eq("activa", true).eq("un_uso", false).order("creado", { ascending: false }),
+    sb.rpc("ingresos_equipo"),
+  ]);
+  const gente = ing || [];
+  const estado = (p) => p.ultimo_ingreso ? `<span class="ei-ok">✓ Ya entró</span>` : p.confirmado ? `<span class="ei-pend">⏳ Aún no entra</span>` : `<span class="ei-pend">✉️ Falta confirmar su correo</span>`;
+  const enlaces = (data || []).map((i) => { const usaron = gente.filter((p) => p.codigo === i.codigo);
+    return `<div class="ei-inv"><code>${esc(enlaceInvitacion(i.codigo))}</code>
+      <small class="suave">${usaron.length ? `Entraron con este enlace: <b>${usaron.map((p) => esc(p.nombre)).join(", ")}</b>` : "Nadie ha entrado con este enlace todavía"} · creado ${fechaHora(i.creado)}</small>
+      <span class="ei-botones"><button type="button" class="btn chico" data-inv-compartir="${i.codigo}">📤 Enviar</button><button type="button" class="btn chico" data-inv-off="${i.codigo}">Desactivar</button></span></div>`; }).join("");
+  const COMO = { enlace: "🔗 Con el enlace", agregada: "＋ La agregó el administrador", creador: "⭐ Creó el equipo", otro: "—" };
+  const lista = gente.length ? `<h4 class="ei-sub">Quién entró y cómo <span class="cant">${gente.length}</span></h4>
+    <div class="ei-gente">${gente.map((p) => `<div class="ei-persona"><div><b>${esc(p.nombre)}</b><small class="suave">${esc(p.email || "")}</small></div>
+      <div class="ei-det"><small>${COMO[p.como] || "—"} · ${fechaHora(p.cuando)}</small>${estado(p)}</div></div>`).join("")}</div>` : "";
+  l.innerHTML = enlaces + lista;
   l.onclick = async (e) => {
     const b = e.target.closest("button"); if (!b) return;
     if (b.dataset.invCompartir) return compartirInvitacion(b.dataset.invCompartir);
@@ -6319,7 +6331,7 @@ function modalNuevaClave() {
 // =====================================================================
 //  ARRANQUE
 // =====================================================================
-const VERSION_APP = "3.93";
+const VERSION_APP = "3.94";
 // Versión nueva instalada: se borran los datos guardados de la anterior.
 // La sesión, el tema y los cambios sin enviar se conservan (nadie tiene que volver a entrar).
 try {
