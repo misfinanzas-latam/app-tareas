@@ -1368,8 +1368,8 @@ function barraFiltros(modo, n, nVenc) {
   const lejanas = !llegada && E.lejanasPrimero;
   const activos = E.extras.size + (otraPersona ? 1 : 0) + (llegada ? 1 : 0) + (lejanas ? 1 : 0);
   const chips = [
-    lejanas ? `<button type="button" class="chip-filtro orden" data-quitar-filtro="orden">🗓 Más lejanas primero <span aria-hidden="true">✕</span></button>` : "",
-    llegada ? `<button type="button" class="chip-filtro orden" data-quitar-filtro="orden">${E.nuevasPrimero ? "🆕 Más nuevas primero" : "➕ Más viejas primero"} <span aria-hidden="true">✕</span></button>` : "",
+    lejanas ? `<button type="button" class="chip-filtro orden" data-quitar-filtro="orden">📅 Lo que vence después arriba <span aria-hidden="true">✕</span></button>` : "",
+    llegada ? `<button type="button" class="chip-filtro orden" data-quitar-filtro="orden">${E.nuevasPrimero ? "🆕 Lo más nuevo arriba" : "➕ Lo más viejo arriba"} <span aria-hidden="true">✕</span></button>` : "",
     otraPersona ? `<button type="button" class="chip-filtro" data-quitar-filtro="persona">${E.persona === "todos" ? "👥 Todo el equipo" : `${avatar(perfil(E.persona))} ${esc(perfil(E.persona)?.nombre.split(" ")[0] || "")}`} <span aria-hidden="true">✕</span></button>` : "",
     ...[...E.extras].map((k) => `<button type="button" class="chip-filtro" data-quitar-filtro="${k}">${EXTRAS[k]} <span aria-hidden="true">✕</span></button>`),
   ].join("");
@@ -1397,10 +1397,11 @@ function pintarMenuFiltros() {
   const m = $("#menu-filtros"); if (!m) return;
   const quien = E.persona === "todos" ? "Todo el equipo" : E.persona && E.persona !== "yo" ? esc(perfil(E.persona)?.nombre.split(" ")[0] || "") : "Mías";
   const algo = E.extras.size || E.ordenLista !== "entrega" || E.lejanasPrimero || (esAdmin() && E.persona && E.persona !== "yo");
-  m.innerHTML = `<div class="mf-seg" style="--i:${E.ordenLista === "llegada" ? 1 : 0}"><button type="button" data-orden-lista="entrega" class="${E.ordenLista === "entrega" ? "activo" : ""}">📅 Por vencimiento</button><button type="button" data-orden-lista="llegada" class="${E.ordenLista === "llegada" ? "activo" : ""}">➕ Por creación</button></div>
-    ${E.ordenLista === "llegada"
-      ? `<div class="mf-dir"><button type="button" data-nuevas="0" class="${E.nuevasPrimero ? "" : "activo"}">⬆️ Más viejas primero</button><button type="button" data-nuevas="1" class="${E.nuevasPrimero ? "activo" : ""}">🆕 Más nuevas primero</button></div>`
-      : `<div class="mf-dir"><button type="button" data-lejanas="0" class="${E.lejanasPrimero ? "" : "activo"}">⏰ Más pronto primero</button><button type="button" data-lejanas="1" class="${E.lejanasPrimero ? "activo" : ""}">🗓 Más lejanas primero</button></div>`}
+  const inv = E.ordenLista === "llegada" ? E.nuevasPrimero : E.lejanasPrimero;
+  const frase = E.ordenLista === "llegada" ? (inv ? "Lo más nuevo va arriba" : "Lo más viejo va arriba") : (inv ? "Lo que vence después va arriba" : "Lo que vence antes va arriba");
+  m.innerHTML = `<div class="mf-orden-fila"><div class="mf-seg" style="--i:${E.ordenLista === "llegada" ? 1 : 0}"><button type="button" data-orden-lista="entrega" class="${E.ordenLista === "entrega" ? "activo" : ""}">Fecha límite</button><button type="button" data-orden-lista="llegada" class="${E.ordenLista === "llegada" ? "activo" : ""}">Fecha de creación</button></div>
+      <button type="button" class="mf-flechas ${inv ? "inv" : ""}" data-invertir aria-label="Voltear el orden" title="Voltear el orden"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="f-arriba" d="M8 20V5M4 9l4-4 4 4"/><path class="f-abajo" d="M16 4v15M12 15l4 4 4-4"/></svg></button></div>
+    <p class="mf-ayuda">${frase}</p>
     <div class="mf-chips">${Object.entries(EXTRAS_CORTO).map(([k, v]) => `<button type="button" data-extra="${k}" class="${E.extras.has(k) ? "activo" : ""}" aria-pressed="${E.extras.has(k)}">${v}</button>`).join("")}</div>
     ${esAdmin() ? `<button type="button" class="mf-fila" data-mf-personas>👤 Ver tareas de <b>${quien}</b><svg class="mf-flecha" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></button>
       <div class="mf-personas" hidden>
@@ -1411,10 +1412,7 @@ function pintarMenuFiltros() {
   m.onclick = (e) => {
     const o = e.target.closest("[data-orden-lista]");
     if (o) { ponerOrdenLista(o.dataset.ordenLista); render(); return pintarMenuFiltros(); }
-    const lj = e.target.closest("[data-lejanas]");
-    if (lj) { ponerLejanasPrimero(lj.dataset.lejanas === "1"); render(); return pintarMenuFiltros(); }
-    const nv = e.target.closest("[data-nuevas]");
-    if (nv) { ponerNuevasPrimero(nv.dataset.nuevas === "1"); render(); return pintarMenuFiltros(); }
+    if (e.target.closest("[data-invertir]")) { E.ordenLista === "llegada" ? ponerNuevasPrimero(!E.nuevasPrimero) : ponerLejanasPrimero(!E.lejanasPrimero); navigator.vibrate?.(6); render(); return pintarMenuFiltros(); }
     const c = e.target.closest("[data-extra]");
     if (c) { const k = c.dataset.extra; E.extras.has(k) ? E.extras.delete(k) : E.extras.add(k); guardarExtras(); render(); return pintarMenuFiltros(); }
     if (e.target.closest("[data-mf-personas]")) { const l = $(".mf-personas", m), f = e.target.closest("[data-mf-personas]"); l.hidden = !l.hidden; f.classList.toggle("abierta", !l.hidden); return; }
@@ -1479,7 +1477,7 @@ function vistaInicio() {
     cuerpo = unir(partes);
     cuerpo ||= vacio("🗓️", "Nada para los próximos 7 días.");
   } else if (modo === "todas" && llegada) {
-    cuerpo = grupo(E.nuevasPrimero ? "🆕 Por creación · de la más nueva a la más vieja" : "➕ Por creación · de la más vieja a la más nueva", activas) + grupo("⏳ Empiezan más adelante", pend.filter((t) => !yaInicio(t)))
+    cuerpo = grupo(E.nuevasPrimero ? "🆕 Lo más nuevo arriba" : "➕ Lo más viejo arriba", activas) + grupo("⏳ Empiezan más adelante", pend.filter((t) => !yaInicio(t)))
       || vacio("✨", "No hay tareas pendientes.");
   } else if (modo === "todas") {
     const fut = activas.filter((t) => t.fecha_limite && t.fecha_limite > lim);
@@ -6006,7 +6004,7 @@ function modalNuevaClave() {
 // =====================================================================
 //  ARRANQUE
 // =====================================================================
-const VERSION_APP = "3.78";
+const VERSION_APP = "3.79";
 // Versión nueva instalada: se borran los datos guardados de la anterior.
 // La sesión, el tema y los cambios sin enviar se conservan (nadie tiene que volver a entrar).
 try {
