@@ -2618,3 +2618,7 @@ body.orden-llegada .tarea.fila-std > .asa { visibility: hidden; }
 .mf-flecha { width: 16px; height: 16px; fill: none; stroke: var(--gris); stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; transition: transform .2s; flex: none; }
 .mf-fila.abierta .mf-flecha { transform: rotate(90deg); }
 .mf-ayuda { margin: -.25rem .2rem 0; font-size: .74rem; color: var(--texto-2); text-align: center; }
+.mf-dir { display: grid; grid-template-columns: 1fr 1fr; gap: .35rem; margin-top: -.2rem; }
+.mf-dir button { height: 30px; border-radius: 9px; border: 0; background: none; font: inherit; font-size: .76rem; font-weight: 600; color: var(--texto-2); cursor: pointer; transition: background-color .18s, color .18s; }
+.mf-dir button.activo { background: color-mix(in srgb, #3b82f6 13%, transparent); color: #1d4ed8; }
+:root[data-modo="oscuro"] .mf-dir button.activo { color: #93c5fd; }
