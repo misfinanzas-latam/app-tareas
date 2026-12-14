@@ -659,6 +659,9 @@ function leerRuta() {
   else if (h === "visita") { abrir = "visita"; E.vista = "inicio"; }
   else if (h === "nueva") { abrir = "nueva"; E.vista = "inicio"; }
   else if (h === "pendientes") { abrir = "pendientes"; E.vista = "inicio"; }
+  else if (h.startsWith("gcal-error/")) { history.replaceState(null, "", "#inicio"); E.vista = "inicio";
+    const msg = h.slice(11) || "No se pudo conectar Google Calendar";   // el hash ya viene decodificado
+    setTimeout(() => { aviso("📆 " + msg, true); cargarGcal(); }, 600); }
   else if (h === "gcal-ok" || h === "gcal-cancelado") { history.replaceState(null, "", "#inicio"); E.vista = "inicio";
     setTimeout(() => { aviso(h === "gcal-ok" ? "✅ Google Calendar conectado: tus tareas aparecen en el calendario «Tareas» en 1–2 minutos" : "No se conectó Google Calendar", h !== "gcal-ok"); cargarGcal(); }, 600); }
   else if (VISTAS.includes(h)) E.vista = h;
@@ -6268,7 +6271,7 @@ function modalNuevaClave() {
 // =====================================================================
 //  ARRANQUE
 // =====================================================================
-const VERSION_APP = "3.90";
+const VERSION_APP = "3.91";
 // Versión nueva instalada: se borran los datos guardados de la anterior.
 // La sesión, el tema y los cambios sin enviar se conservan (nadie tiene que volver a entrar).
 try {
