@@ -2805,3 +2805,13 @@ body.orden-llegada .tarea.fila-std > .asa { visibility: hidden; }
   .cal-dia .cd-agregar-txt { display: none; }
   .cal-dia .cd-agregar { font-size: 1.3rem; width: 36px; height: 36px; border-radius: 50%; background: color-mix(in srgb, var(--texto) 6%, transparent); }
 }
+/* v3.94 · Quién entró al equipo y cómo */
+.ei-sub { margin: 1rem 0 .4rem; font-size: .8rem; font-weight: 800; letter-spacing: .04em; text-transform: uppercase; color: var(--texto-2); display: flex; gap: .4rem; align-items: center; }
+.ei-gente { display: grid; gap: .35rem; }
+.ei-persona { display: flex; justify-content: space-between; gap: .6rem; align-items: center; padding: .5rem .65rem; border-radius: 12px; background: color-mix(in srgb, var(--texto) 4%, transparent); flex-wrap: wrap; }
+.ei-persona small { display: block; }
+.ei-det { text-align: right; display: grid; gap: .1rem; justify-items: end; }
+.ei-ok, .ei-pend { font-size: .75rem; font-weight: 700; padding: .1rem .5rem; border-radius: 99px; }
+.ei-ok { background: color-mix(in srgb, #22c55e 15%, transparent); color: #15803d; }
+.ei-pend { background: color-mix(in srgb, #f59e0b 15%, transparent); color: #b45309; }
+:root[data-modo="oscuro"] .ei-ok { color: #86efac; } :root[data-modo="oscuro"] .ei-pend { color: #fcd34d; }
