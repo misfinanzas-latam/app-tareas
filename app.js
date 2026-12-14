@@ -2750,6 +2750,7 @@ function menuAdjuntar(btn) {
   $("#menu-adjuntar")?.remove();
   btn.insertAdjacentHTML("afterend", `<div id="menu-adjuntar" class="menu-adjuntar" role="menu">
     <button type="button" data-adj="archivo">📎 Archivo o foto de la galería</button>
+    <button type="button" data-adj="pegar">📋 Pegar imagen copiada</button>
     <button type="button" data-adj="escanear">📄 Escanear documento (PDF)</button>
     <button type="button" data-adj="enlace">🔗 Enlace de Google Drive, Docs u OneDrive</button>
     <button type="button" data-adj="gdoc">📝 Nuevo documento de Google</button>
@@ -2762,6 +2763,7 @@ function menuAdjuntar(btn) {
     m.remove(); document.removeEventListener("click", cerrar, true);
     const a = x.dataset.adj;
     if (a === "archivo") chatForm.archivo.click();
+    else if (a === "pegar") pegarImagenBoton();
     else if (a === "escanear") abrirEscaner();
     else if (a === "enlace") {
       const u = prompt("Pega el enlace del documento (Google Drive, Docs u OneDrive).\nEl archivo se queda en tu nube; aquí solo se guarda el enlace.");
@@ -5048,6 +5050,37 @@ function ponerAdjunto(file) {
   chatForm.classList.toggle("con-adjunto", !!adjuntoChat);
 }
 chatForm.archivo.addEventListener("change", () => ponerAdjunto(chatForm.archivo.files[0]));
+// v3.88 · Pegar una imagen copiada (captura de pantalla, foto copiada) directo en el chat: Ctrl+V / ⌘V o «Pegar» en el teléfono
+function nombrarCaptura(f) {
+  const d = new Date(), z = (n) => String(n).padStart(2, "0"), ext = (f.type.split("/")[1] || "png").replace("jpeg", "jpg");
+  return new File([f], `captura-${d.getFullYear()}${z(d.getMonth() + 1)}${z(d.getDate())}-${z(d.getHours())}${z(d.getMinutes())}${z(d.getSeconds())}.${ext}`, { type: f.type || "image/png" });
+}
+function imagenPegada(e) {
+  const it = [...(e.clipboardData?.items || [])].find((x) => x.kind === "file" && x.type.startsWith("image/"));
+  const f = it?.getAsFile() || [...(e.clipboardData?.files || [])].find((x) => x.type.startsWith("image/"));
+  return f ? nombrarCaptura(f) : null;
+}
+document.addEventListener("paste", (e) => {
+  const f = imagenPegada(e); if (!f) return;
+  // 1) Chat de la tarea (abierto)
+  if (chatDlg.open) { e.preventDefault(); ponerAdjunto(f); navigator.vibrate?.(8); aviso("📋 Imagen pegada"); return; }
+  // 2) Comentarios dentro de la ficha de la tarea o de un proyecto
+  const fc = document.activeElement?.closest?.("form.nuevo-comentario");
+  if (fc?.archivo) { e.preventDefault(); const dt = new DataTransfer(); dt.items.add(f); fc.archivo.files = dt.files; mostrarPrevia(fc); aviso("📋 Imagen pegada"); }
+});
+// Desde el menú 📎 (útil en el teléfono, donde no siempre aparece «Pegar» con una imagen)
+async function pegarImagenBoton() {
+  try {
+    if (!navigator.clipboard?.read) throw new Error("no");
+    for (const item of await navigator.clipboard.read()) {
+      const tipo = item.types.find((t) => t.startsWith("image/"));
+      if (tipo) { ponerAdjunto(nombrarCaptura(await item.getType(tipo))); navigator.vibrate?.(8); return; }
+    }
+    aviso("No hay ninguna imagen copiada. Copia una foto o haz una captura y vuelve a intentar", true);
+  } catch (err) {
+    aviso(err?.name === "NotAllowedError" ? "El teléfono no dio permiso para leer lo copiado. Mantén el dedo en el cuadro de mensaje y toca «Pegar»" : "Tu navegador no deja leer imágenes copiadas desde aquí. Mantén el dedo en el cuadro de mensaje y toca «Pegar»", true);
+  }
+}
 $("#chat-mas").addEventListener("click", (e) => { e.preventDefault(); menuAdjuntar(e.currentTarget); });
 iniciarMencionesChat();
 chatForm.camara.addEventListener("change", () => ponerAdjunto(chatForm.camara.files[0]));
@@ -6155,7 +6188,7 @@ function modalNuevaClave() {
 // =====================================================================
 //  ARRANQUE
 // =====================================================================
-const VERSION_APP = "3.87";
+const VERSION_APP = "3.88";
 // Versión nueva instalada: se borran los datos guardados de la anterior.
 // La sesión, el tema y los cambios sin enviar se conservan (nadie tiene que volver a entrar).
 try {
