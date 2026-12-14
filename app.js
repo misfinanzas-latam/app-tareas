@@ -4800,11 +4800,17 @@ async function marcarChatVisto(id) {
   if (!id || !E.yo) return;
   const c = conteosMap.get(id);
   if (c?.ultimo) { E.misLecturas.set(id, c.ultimo); pintarPuntosChat(id); }
+  // v3.97: los mensajes de este chat dejan de contar al instante (la franja, el botón de chats y la burbuja del ícono se actualizan ya)
+  const ahora = new Date().toISOString();
+  if (!(E.misLecturas.get(id) >= ahora)) E.misLecturas.set(id, ahora);
+  const x = sinLeer.porTarea.get(id);
+  if (x) { const porTarea = new Map(sinLeer.porTarea); porTarea.delete(id); sinLeer = { total: Math.max(0, sinLeer.total - x.n), porTarea };
+    pintarBotonChats(false); ponerInsignia(sinLeer.total); pintarFranjaPendientes(); if (bandejaDlg.open) pintarBandeja(); }
   // v3.71: se marca vista al instante en este teléfono (sin esperar al servidor) y se quitan los avisos
   const clave = `${id}:${E.yo.id}`, previa = E.lecturas?.get(clave);
   if (E.lecturas && (!previa || previa.visto < new Date().toISOString())) { E.lecturas.set(clave, { tarea_id: id, usuario_id: E.yo.id, visto: new Date().toISOString() }); refrescarAvisosLectura(id); }
   const { error } = await sb.rpc("marcar_leida", { tarea: id });
-  if (error) { guardarLecturaPendiente(id); return; }
+  if (error) { guardarLecturaPendiente(id); contarSinLeer(); return; }
   quitarLecturaPendiente(id);
   const { data } = await sb.from("lecturas").select("visto").eq("tarea_id", id).eq("usuario_id", E.yo.id).maybeSingle();
   if (data?.visto) { const x = { tarea_id: id, usuario_id: E.yo.id, visto: data.visto };
@@ -5623,7 +5629,8 @@ let contandoSinLeer = null, avisoEntrada = false;
 function contarSinLeer() {
   clearTimeout(contarSinLeer.t);
   contarSinLeer.t = setTimeout(async () => {
-    if (!E.yo || contandoSinLeer) return;
+    if (!E.yo) return;
+    if (contandoSinLeer) { contarSinLeer.otra = true; return; }   // v3.97: si ya estaba contando, se vuelve a contar al terminar (antes se perdía)
     contandoSinLeer = (async () => {
       const tareas = E.tareas.filter((t) => chatNuevo(t)).slice(0, 300);
       const porTarea = new Map();
@@ -5649,7 +5656,7 @@ function contarSinLeer() {
       pintarFranjaPendientes();
       if (bandejaDlg.open) pintarBandeja();
     })();
-    try { await contandoSinLeer; } finally { contandoSinLeer = null; }
+    try { await contandoSinLeer; } finally { contandoSinLeer = null; if (contarSinLeer.otra) { contarSinLeer.otra = false; contarSinLeer(); } }
   }, 400);
 }
 // ---------- v3.32 · Franja de pendientes: no tiene «cerrar»; se quita sola al leer los mensajes y abrir las tareas ----------
@@ -6350,7 +6357,7 @@ function modalNuevaClave() {
 // =====================================================================
 //  ARRANQUE
 // =====================================================================
-const VERSION_APP = "3.96";
+const VERSION_APP = "3.97";
 // Versión nueva instalada: se borran los datos guardados de la anterior.
 // La sesión, el tema y los cambios sin enviar se conservan (nadie tiene que volver a entrar).
 try {
