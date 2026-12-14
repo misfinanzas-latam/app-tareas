@@ -158,11 +158,17 @@ const errorTexto = (e) => (e?.message || String(e)).replace(/new row violates ro
 // ---------- Apariencia (tema, modo, fondo) ----------
 const TEMAS = { sol: "Sol", oceano: "Océano", coral: "Coral" };
 const MODOS = { auto: "Automático", claro: "Claro", intermedio: "Intermedio", oscuro: "Oscuro" };
-const FONDOS = { liso: "Liso", burbujas: "Burbujas", degradado: "Degradado" };
+const FONDOS = { aurora: "Aurora", liso: "Liso", burbujas: "Burbujas", degradado: "Degradado" };
 const ESTILOS_CHAT = { whatsapp: "WhatsApp", iphone: "iPhone", moderno: "Moderno" };   // cómo se ve el chat (cada quien elige)
 function apariencia() {
-  const base = { tema: "sol", modo: "auto", fondo: "burbujas", chat: "whatsapp", titulo: 1 };
-  try { const a = { ...base, ...JSON.parse(localStorage.getItem("apariencia") || "{}") }; if (!ESTILOS_CHAT[a.chat]) a.chat = "whatsapp"; return a; } catch { return base; }
+  const base = { tema: "sol", modo: "auto", fondo: "aurora", chat: "whatsapp", titulo: 1 };
+  try {
+    const a = { ...base, ...JSON.parse(localStorage.getItem("apariencia") || "{}") }; if (!ESTILOS_CHAT[a.chat]) a.chat = "whatsapp";
+    // v3.83: el fondo «Aurora» se pone una vez para todos; después cada quien puede cambiarlo en Apariencia
+    if (!localStorage.getItem("fondo-aurora")) { a.fondo = "aurora"; localStorage.setItem("fondo-aurora", "1"); localStorage.setItem("apariencia", JSON.stringify(a)); }
+    if (!FONDOS[a.fondo]) a.fondo = "aurora";
+    return a;
+  } catch { return base; }
 }
 function aplicarApariencia(cambios = {}) {
   const a = { ...apariencia(), ...cambios };
@@ -173,9 +179,34 @@ function aplicarApariencia(cambios = {}) {
   r.style.setProperty("--esc-tit", Math.min(1, Math.max(.7, +a.titulo || 1)));   // v3.64: tamaño de los títulos (el máximo es el de siempre)
   document.querySelectorAll("dialog.chat").forEach((d) => (d.dataset.estilo = a.chat));
   const oscuro = a.modo === "oscuro" || (a.modo === "auto" && matchMedia("(prefers-color-scheme: dark)").matches);
-  $('meta[name="theme-color"]')?.setAttribute("content", a.modo === "intermedio" ? "#474d57" : oscuro ? "#0d0e10" : "#f4f4f0");
+  $('meta[name="theme-color"]')?.setAttribute("content", a.modo === "intermedio" ? "#474d57" : oscuro ? "#0d0e10" : a.fondo === "aurora" ? "#d8dde6" : "#f4f4f0");
 }
 aplicarApariencia();
+// v3.83 · Fondo Aurora que responde al toque: en claro, las manchas de color se apartan como si presionaras y sale una onda;
+// en oscuro, una luz se enciende donde tocas y te sigue mientras arrastras.
+(() => {
+  const raiz = document.documentElement, luz = document.querySelector(".luz-tacto");
+  if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  let abajo = false, cuadro = 0, px = 0, py = 0;
+  const poner = (x, y) => {
+    px = x; py = y; if (cuadro) return;
+    cuadro = requestAnimationFrame(() => {
+      cuadro = 0;
+      raiz.style.setProperty("--tx", px + "px"); raiz.style.setProperty("--ty", py + "px");
+      raiz.style.setProperty("--dx", ((px / innerWidth) - .5).toFixed(3)); raiz.style.setProperty("--dy", ((py / innerHeight) - .5).toFixed(3));
+    });
+  };
+  addEventListener("pointerdown", (e) => {
+    if (raiz.dataset.fondo !== "aurora") return;
+    abajo = true; poner(e.clientX, e.clientY);
+    raiz.classList.add("toca");
+    if (luz) { luz.classList.remove("onda"); void luz.offsetWidth; luz.classList.add("onda"); }
+  }, { passive: true, capture: true });
+  addEventListener("pointermove", (e) => { if (abajo) poner(e.clientX, e.clientY); }, { passive: true, capture: true });
+  addEventListener("touchmove", (e) => { if (abajo && e.touches[0]) poner(e.touches[0].clientX, e.touches[0].clientY); }, { passive: true, capture: true });   // al deslizar el teléfono cancela el «pointer», pero la luz te sigue
+  const soltar = () => { abajo = false; raiz.classList.remove("toca"); };
+  ["pointerup", "touchend", "touchcancel"].forEach((ev) => addEventListener(ev, soltar, { passive: true, capture: true }));
+})();
 
 // ---------- Estado ----------
 const E = {
@@ -6086,7 +6117,7 @@ function modalNuevaClave() {
 // =====================================================================
 //  ARRANQUE
 // =====================================================================
-const VERSION_APP = "3.82";
+const VERSION_APP = "3.83";
 // Versión nueva instalada: se borran los datos guardados de la anterior.
 // La sesión, el tema y los cambios sin enviar se conservan (nadie tiene que volver a entrar).
 try {
