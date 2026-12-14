@@ -151,7 +151,7 @@ function aviso(texto, error = false) {
   a.textContent = texto;
   a.className = "aviso visible" + (error ? " error" : "");
   clearTimeout(aviso.t);
-  aviso.t = setTimeout(() => (a.className = "aviso"), error ? 5000 : 2600);
+  aviso.t = setTimeout(() => (a.className = "aviso"), error ? Math.max(5000, String(texto).length * 60) : 2600);   // los avisos largos duran más
 }
 const errorTexto = (e) => (e?.message || String(e)).replace(/new row violates row-level security policy.*/, "No tienes permiso para esta acción");
 
@@ -4034,14 +4034,26 @@ async function activarAvisos() {
   if (permiso !== "granted") return aviso("Permiso denegado. Actívalo en la configuración del navegador (ícono 🔒 junto a la dirección).", true);
   try {
     const reg = await navigator.serviceWorker.ready;
-    const sub = await reg.pushManager.getSubscription() ||
-      await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64aBytes(CONFIG.VAPID_PUBLIC_KEY) });
+    // v3.95: si el servicio de avisos de Google falla («push service error»), se limpia y se reintenta 2 veces antes de rendirse
+    const suscribir = () => reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64aBytes(CONFIG.VAPID_PUBLIC_KEY) });
+    let sub = await reg.pushManager.getSubscription();
+    for (let intento = 0; !sub; intento++) {
+      try { sub = await suscribir(); }
+      catch (e) {
+        if (intento >= 2 || !/push service|AbortError|registration failed/i.test(`${e?.name} ${e?.message}`)) throw e;
+        try { await (await reg.pushManager.getSubscription())?.unsubscribe(); } catch {}
+        await new Promise((r) => setTimeout(r, 1500 * (intento + 1)));
+      }
+    }
     const error = await guardarSuscripcion(sub);
     if (error) throw error;
     aviso("🔔 Notificaciones activadas en este dispositivo");
     reg.showNotification("🔔 Notificaciones activadas", { body: "Te avisaremos de asignaciones, tareas y etapas terminadas, comentarios y recordatorios.", icon: "icon-192.png" });
   } catch (err) {
-    aviso("No se pudo activar: " + errorTexto(err) + (navigator.brave ? " (En Brave: Configuración → Privacidad → activa «Usar servicios de Google para mensajes push»)" : ""), true);
+    const servicio = /push service|registration failed/i.test(`${err?.name} ${err?.message}`);
+    aviso(servicio && /Android/i.test(navigator.userAgent)
+      ? "Este teléfono no logra conectarse con el servicio de avisos de Google. Prueba: cambiar de Wi-Fi a datos (o al revés), actualizar «Servicios de Google Play» y quitar el ahorro de batería a Chrome. Luego toca otra vez «Activar notificaciones»."
+      : "No se pudo activar: " + errorTexto(err) + (navigator.brave ? " (En Brave: Configuración → Privacidad → activa «Usar servicios de Google para mensajes push»)" : ""), true);
   }
   revisarAvisos();
   if (E.vista === "panel") render();
@@ -6331,7 +6343,7 @@ function modalNuevaClave() {
 // =====================================================================
 //  ARRANQUE
 // =====================================================================
-const VERSION_APP = "3.94";
+const VERSION_APP = "3.95";
 // Versión nueva instalada: se borran los datos guardados de la anterior.
 // La sesión, el tema y los cambios sin enviar se conservan (nadie tiene que volver a entrar).
 try {
