@@ -1270,8 +1270,22 @@ async function eliminarConDeshacer(id) {
 // Lista con subtareas anidadas debajo de su tarea
 const conSubtareas = (lista, opc = {}) => aplicarOrden(raiz(lista)).map((t) =>
   filaTarea(t, opc) + subtareasDe(t.id).filter((s) => !hecha(s)).map((s) => filaTarea(s, { ...opc, sub: true, padre: false })).join("")).join("");
-const grupo = (tit, lista, opc = {}, clase = "", extra = "") => (lista = aplicarOrden(lista)).length || extra
-  ? `<section class="grupo"><h3 class="${clase}">${tit} <span class="cant">${lista.length}</span>${extra}</h3>${opc.anidar ? conSubtareas(lista, opc) : lista.map((t) => filaTarea(t, opc)).join("")}</section>` : "";
+// v3.87: en el inicio cada sección se puede cerrar/abrir tocando su título (se recuerda)
+E.plegados = (() => { try { return new Set(JSON.parse(localStorage.getItem("plegados") || "[]")); } catch { return new Set(); } })();
+const clavePliegue = (tit) => String(tit).replace(/<[^>]+>/g, "").replace(/\s+/g, " ").trim();
+function grupo(tit, lista, opc = {}, clase = "", extra = "") { return grupoPlegable(tit, lista, opc, clase, extra); }
+function grupoPlegable(tit, lista, opc = {}, clase = "", extra = "") {
+  if (!((lista = aplicarOrden(lista)).length || extra)) return "";
+  const k = opc.plegar ? clavePliegue(opc.clave || tit) : "", cerrado = k && E.plegados.has(k);
+  const filas = cerrado ? "" : opc.anidar ? conSubtareas(lista, opc) : lista.map((t) => filaTarea(t, opc)).join("");
+  return `<section class="grupo ${k ? "plegable" : ""} ${cerrado ? "plegado" : ""}"><h3 class="${clase}" ${k ? `data-plegar="${esc(k)}" role="button" aria-expanded="${!cerrado}" tabindex="0"` : ""}>${k ? `<svg class="pl-flecha" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>` : ""}${tit} <span class="cant">${lista.length}</span>${extra}</h3>${filas}</section>`;
+}
+document.addEventListener("click", (e) => {
+  const h = e.target.closest("[data-plegar]"); if (!h || e.target.closest("button, a, input")) return;
+  const k = h.dataset.plegar; E.plegados.has(k) ? E.plegados.delete(k) : E.plegados.add(k);
+  try { localStorage.setItem("plegados", JSON.stringify([...E.plegados].slice(-80))); } catch {}
+  navigator.vibrate?.(5); render();
+});
 
 // ---------- Panel (tipo widget) con productividad ----------
 function productividad() {
@@ -1367,7 +1381,7 @@ function vistaHoy() {
 }
 // ---------- Inicio: una sola pantalla con lo de hoy y botones para ver la semana, todo o sin fecha ----------
 // ---------- v3.44 · Filtros: Hoy / Semana / Todo + un botón «Filtros» (persona y extras) ----------
-const EXTRAS = { vencidas: "⚠️ Vencidas", alta: "🚩 Urgentes y altas", sinfecha: "📭 Sin fecha", freedcamp: "🔗 Freedcamp" };
+const EXTRAS = { sinleer: "👁️ Sin leer", vencidas: "⚠️ Vencidas", alta: "🚩 Urgentes y altas", sinfecha: "📭 Sin fecha", freedcamp: "🔗 Freedcamp" };
 E.extras = (() => { try { return new Set(JSON.parse(localStorage.getItem("filtros-extra") || "[]").filter((k) => EXTRAS[k])); } catch { return new Set(); } })();
 function guardarExtras() { try { localStorage.setItem("filtros-extra", JSON.stringify([...E.extras])); } catch {} }
 // v3.74 · Orden de la lista: por fecha de entrega (la más próxima primero) o por orden de llegada (de la primera a la última agregada)
@@ -1378,15 +1392,25 @@ ponerOrdenLista(E.ordenLista);
 // v3.77: «Por creación» se puede invertir (más nuevas primero)
 E.nuevasPrimero = (() => { try { return localStorage.getItem("orden-nuevas") === "1"; } catch { return false; } })();
 E.lejanasPrimero = (() => { try { return localStorage.getItem("orden-lejanas") === "1"; } catch { return false; } })();
+// v3.87: agrupar el inicio por fecha (normal) o por carpeta (proyecto)
+E.agrupar = (() => { try { return localStorage.getItem("agrupar") === "carpeta" ? "carpeta" : "fecha"; } catch { return "fecha"; } })();
+function ponerAgrupar(v) { E.agrupar = v === "carpeta" ? "carpeta" : "fecha"; try { localStorage.setItem("agrupar", E.agrupar); } catch {} }
 function ponerLejanasPrimero(v) { E.lejanasPrimero = !!v; try { localStorage.setItem("orden-lejanas", v ? "1" : "0"); } catch {} }
 function ponerNuevasPrimero(v) { E.nuevasPrimero = !!v; try { localStorage.setItem("orden-nuevas", v ? "1" : "0"); } catch {} }
 const porLlegada = (l) => [...l].sort((a, b) => ((a.creado || "").localeCompare(b.creado || "") || String(a.id).localeCompare(String(b.id))) * (E.nuevasPrimero ? -1 : 1));
+// v3.87 · «Sin leer»: asignada y aún no abierta. Mías: las que otros me asignaron. Si el admin ve a otra persona o al equipo, cuenta lo que ellos no han abierto
+function sinLeerPor(t) {
+  if (!E.lecturas || !E.yo) return false;
+  const quienes = esAdmin() && E.persona === "todos" ? asignadosDe(t) : [esAdmin() && E.persona && E.persona !== "yo" ? E.persona : E.yo.id];
+  return quienes.some((u) => asignadaA(t, u) && t.creado_por !== u && ["sin-leer", "recibida"].includes(estadoLectura(t, u, E.lecturas).clase));
+}
 function pasaExtras(t, h) {
   for (const k of E.extras) {
     if (k === "vencidas" && !(t.fecha_limite && t.fecha_limite < h)) return false;
     if (k === "alta" && !(t.prioridad && t.prioridad <= 2)) return false;
     if (k === "sinfecha" && t.fecha_limite) return false;
     if (k === "freedcamp" && !t.freedcamp_id) return false;
+    if (k === "sinleer" && !sinLeerPor(t)) return false;
   }
   return true;
 }
@@ -1397,8 +1421,9 @@ function barraFiltros(modo, n, nVenc) {
   const otraPersona = esAdmin() && E.persona && E.persona !== "yo";
   const llegada = E.ordenLista === "llegada";
   const lejanas = !llegada && E.lejanasPrimero;
-  const activos = E.extras.size + (otraPersona ? 1 : 0) + (llegada ? 1 : 0) + (lejanas ? 1 : 0);
+  const activos = E.extras.size + (otraPersona ? 1 : 0) + (llegada ? 1 : 0) + (lejanas ? 1 : 0) + (E.agrupar === "carpeta" ? 1 : 0);
   const chips = [
+    E.agrupar === "carpeta" ? `<button type="button" class="chip-filtro orden" data-quitar-filtro="agrupar">📁 Por carpeta <span aria-hidden="true">✕</span></button>` : "",
     lejanas ? `<button type="button" class="chip-filtro orden" data-quitar-filtro="orden">📅 Lo que vence después arriba <span aria-hidden="true">✕</span></button>` : "",
     llegada ? `<button type="button" class="chip-filtro orden" data-quitar-filtro="orden">${E.nuevasPrimero ? "🆕 Lo más nuevo arriba" : "➕ Lo más viejo arriba"} <span aria-hidden="true">✕</span></button>` : "",
     otraPersona ? `<button type="button" class="chip-filtro" data-quitar-filtro="persona">${E.persona === "todos" ? "👥 Todo el equipo" : `${avatar(perfil(E.persona))} ${esc(perfil(E.persona)?.nombre.split(" ")[0] || "")}`} <span aria-hidden="true">✕</span></button>` : "",
@@ -1413,9 +1438,9 @@ function barraFiltros(modo, n, nVenc) {
     ${chips ? `<div class="filtros-activos">${chips}${activos > 1 ? `<button type="button" class="chip-limpiar" data-limpiar-filtros>Quitar todo</button>` : ""}</div>` : ""}
   </div>`;
 }
-document.addEventListener("click", (e) => { if (e.target.closest("[data-limpiar-filtros]")) { E.extras.clear(); if (esAdmin()) E.persona = "yo"; ponerOrdenLista("entrega"); ponerLejanasPrimero(false); guardarExtras(); render(); } });
+document.addEventListener("click", (e) => { if (e.target.closest("[data-limpiar-filtros]")) { E.extras.clear(); if (esAdmin()) E.persona = "yo"; ponerOrdenLista("entrega"); ponerLejanasPrimero(false); ponerAgrupar("fecha"); guardarExtras(); render(); } });
 // v3.75 · «Ordenar y filtrar» como un menú pequeño bajo el botón (no una ventana completa)
-const EXTRAS_CORTO = { vencidas: "⚠️ Vencidas", alta: "🚩 Urgentes", sinfecha: "📭 Sin fecha", freedcamp: "🔗 Freedcamp" };
+const EXTRAS_CORTO = { sinleer: "👁️ Sin leer", vencidas: "⚠️ Vencidas", alta: "🚩 Urgentes", sinfecha: "📭 Sin fecha", freedcamp: "🔗 Freedcamp" };
 function hojaFiltros() {
   let m = $("#menu-filtros");
   if (m) return cerrarMenuFiltros();
@@ -1427,11 +1452,12 @@ function hojaFiltros() {
 function pintarMenuFiltros() {
   const m = $("#menu-filtros"); if (!m) return;
   const quien = E.persona === "todos" ? "Todo el equipo" : E.persona && E.persona !== "yo" ? esc(perfil(E.persona)?.nombre.split(" ")[0] || "") : "Mías";
-  const algo = E.extras.size || E.ordenLista !== "entrega" || E.lejanasPrimero || (esAdmin() && E.persona && E.persona !== "yo");
+  const algo = E.extras.size || E.ordenLista !== "entrega" || E.lejanasPrimero || E.agrupar === "carpeta" || (esAdmin() && E.persona && E.persona !== "yo");
   const enTodo = true, porCreacion = E.ordenLista === "llegada";   // v3.82: fecha de creación en todas las listas
   const inv = porCreacion ? E.nuevasPrimero : E.lejanasPrimero;
   const frase = porCreacion ? (inv ? "Lo más nuevo va arriba" : "Lo más viejo va arriba") : (inv ? "Lo que vence después va arriba" : "Lo que vence antes va arriba");
-  m.innerHTML = `<div class="mf-orden-fila">${enTodo ? `<div class="mf-seg" style="--i:${porCreacion ? 1 : 0}"><button type="button" data-orden-lista="entrega" class="${porCreacion ? "" : "activo"}">Fecha límite</button><button type="button" data-orden-lista="llegada" class="${porCreacion ? "activo" : ""}">Fecha de creación</button></div>` : `<div class="mf-solo">Ordenado por <b>fecha límite</b></div>`}
+  m.innerHTML = `<div class="mf-agrupar"><span>Agrupar por</span><div class="mf-seg" style="--i:${E.agrupar === "carpeta" ? 1 : 0}"><button type="button" data-agrupar="fecha" class="${E.agrupar === "carpeta" ? "" : "activo"}">📅 Fecha</button><button type="button" data-agrupar="carpeta" class="${E.agrupar === "carpeta" ? "activo" : ""}">📁 Carpeta</button></div></div>
+    <div class="mf-orden-fila">${enTodo ? `<div class="mf-seg" style="--i:${porCreacion ? 1 : 0}"><button type="button" data-orden-lista="entrega" class="${porCreacion ? "" : "activo"}">Fecha límite</button><button type="button" data-orden-lista="llegada" class="${porCreacion ? "activo" : ""}">Fecha de creación</button></div>` : `<div class="mf-solo">Ordenado por <b>fecha límite</b></div>`}
       <button type="button" class="mf-flechas ${inv ? "inv" : ""}" data-invertir aria-label="Voltear el orden" title="Voltear el orden"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="f-arriba" d="M8 20V5M4 9l4-4 4 4"/><path class="f-abajo" d="M16 4v15M12 15l4 4 4-4"/></svg></button></div>
     <p class="mf-ayuda">${frase}</p>
     <div class="mf-chips">${Object.entries(EXTRAS_CORTO).map(([k, v]) => `<button type="button" data-extra="${k}" class="${E.extras.has(k) ? "activo" : ""}" aria-pressed="${E.extras.has(k)}">${v}</button>`).join("")}</div>
@@ -1444,13 +1470,15 @@ function pintarMenuFiltros() {
   m.onclick = (e) => {
     const o = e.target.closest("[data-orden-lista]");
     if (o) { ponerOrdenLista(o.dataset.ordenLista); render(); return pintarMenuFiltros(); }
+    const ag = e.target.closest("[data-agrupar]");
+    if (ag) { ponerAgrupar(ag.dataset.agrupar); render(); return pintarMenuFiltros(); }
     if (e.target.closest("[data-invertir]")) { E.ordenLista === "llegada" ? ponerNuevasPrimero(!E.nuevasPrimero) : ponerLejanasPrimero(!E.lejanasPrimero); navigator.vibrate?.(6); render(); return pintarMenuFiltros(); }
     const c = e.target.closest("[data-extra]");
     if (c) { const k = c.dataset.extra; E.extras.has(k) ? E.extras.delete(k) : E.extras.add(k); guardarExtras(); render(); return pintarMenuFiltros(); }
     if (e.target.closest("[data-mf-personas]")) { const l = $(".mf-personas", m), f = e.target.closest("[data-mf-personas]"); l.hidden = !l.hidden; f.classList.toggle("abierta", !l.hidden); return; }
     const b = e.target.closest("[data-fp]");
     if (b) { E.persona = b.dataset.fp; render(); return cerrarMenuFiltros(); }
-    if (e.target.closest("#hf-limpiar")) { E.extras.clear(); if (esAdmin()) E.persona = "yo"; ponerOrdenLista("entrega"); ponerLejanasPrimero(false); guardarExtras(); render(); return pintarMenuFiltros(); }
+    if (e.target.closest("#hf-limpiar")) { E.extras.clear(); if (esAdmin()) E.persona = "yo"; ponerOrdenLista("entrega"); ponerLejanasPrimero(false); ponerAgrupar("fecha"); guardarExtras(); render(); return pintarMenuFiltros(); }
     if (e.target.closest("[data-mf-cerrar]")) cerrarMenuFiltros();
   };
 }
@@ -1496,7 +1524,17 @@ function vistaInicio() {
   const mover = venc.filter(puedePosponer).length && !esInvitado()
     ? `<span class="acc-grupo"><button class="btn texto" data-posponer-vencidas="0">Pasar a hoy</button><button class="btn texto" data-posponer-vencidas="1">A mañana</button></span>` : "";
   let cuerpo = "";
-  if (modo === "hoy") {
+  const grupo = (tit, lista, opc = {}, clase = "", extra = "") => grupoPlegable(tit, lista, { ...opc, plegar: true, clave: modo + "·" + clavePliegue(tit) }, clase, extra);
+  if (E.agrupar === "carpeta") {
+    // v3.87: por carpeta (proyecto). Respeta Hoy / Semana / Todo y los filtros; el orden dentro de cada carpeta es el elegido
+    const base = modo === "hoy" ? activas.filter((t) => t.fecha_limite && t.fecha_limite <= h)
+      : modo === "semana" ? activas.filter((t) => t.fecha_limite && t.fecha_limite <= lim) : pend;
+    const porP = new Map(); base.forEach((t) => { const k = t.proyecto_id && proyecto(t.proyecto_id) ? t.proyecto_id : ""; porP.set(k, [...(porP.get(k) || []), t]); });
+    const claves = [...porP.keys()].sort((a, b) => (!a) - (!b) || (proyecto(a)?.nombre || "").localeCompare(proyecto(b)?.nombre || "", "es"));
+    cuerpo = claves.map((k) => { const p = proyecto(k);
+      return grupo(p ? `<span class="punto-carpeta" style="background:${esc(p.color || "#94a3b8")}"></span>${esc(p.nombre)}` : "📂 Sin carpeta", porP.get(k), {}, "carpeta"); }).join("")
+      || vacio("📁", modo === "hoy" ? "Nada pendiente para hoy." : modo === "semana" ? "Nada para los próximos 7 días." : "No hay tareas pendientes.");
+  } else if (modo === "hoy") {
     cuerpo = unir([grupo("Vencidas", venc, {}, "vencido", mover), grupo("Hoy", activas.filter((t) => t.fecha_limite === h))])
       || vacio("🎉", "Nada pendiente para hoy.");
   } else if (modo === "semana") {
@@ -3720,7 +3758,7 @@ $("#contenido").addEventListener("click", async (e) => {
   if ((el = q("[data-restaurar]"))) { e.stopPropagation(); return archivarConDeshacer(el.dataset.restaurar, false); }
   if ((el = q("[data-lista]"))) { E.lista = el.dataset.lista; return render(); }
   if ((el = q("[data-abrir-filtros]"))) return hojaFiltros();
-  if ((el = q("[data-quitar-filtro]"))) { const k = el.dataset.quitarFiltro; if (k === "persona") E.persona = "yo"; else if (k === "orden") { ponerOrdenLista("entrega"); ponerLejanasPrimero(false); } else E.extras.delete(k); guardarExtras(); return render(); }
+  if ((el = q("[data-quitar-filtro]"))) { const k = el.dataset.quitarFiltro; if (k === "persona") E.persona = "yo"; else if (k === "agrupar") ponerAgrupar("fecha"); else if (k === "orden") { ponerOrdenLista("entrega"); ponerLejanasPrimero(false); } else E.extras.delete(k); guardarExtras(); return render(); }
   if ((el = q("[data-cerrar-etapa]"))) { e.stopPropagation(); return alternarCierreEtapa(el.dataset.cerrarEtapa); }
   if ((el = q("[data-reporte]"))) return abrirReporte(el.dataset.reporte);
   if ((el = q("[data-hoy-agrupar]"))) { try { localStorage.setItem("hoy-agrupar", el.dataset.hoyAgrupar); } catch {} return render(); }
@@ -6117,7 +6155,7 @@ function modalNuevaClave() {
 // =====================================================================
 //  ARRANQUE
 // =====================================================================
-const VERSION_APP = "3.86";
+const VERSION_APP = "3.87";
 // Versión nueva instalada: se borran los datos guardados de la anterior.
 // La sesión, el tema y los cambios sin enviar se conservan (nadie tiene que volver a entrar).
 try {
