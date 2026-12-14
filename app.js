@@ -1376,30 +1376,54 @@ function barraFiltros(modo, n, nVenc) {
   </div>`;
 }
 document.addEventListener("click", (e) => { if (e.target.closest("[data-limpiar-filtros]")) { E.extras.clear(); if (esAdmin()) E.persona = "yo"; ponerOrdenLista("entrega"); guardarExtras(); render(); } });
+// v3.75 · «Ordenar y filtrar» como un menú pequeño bajo el botón (no una ventana completa)
+const EXTRAS_CORTO = { vencidas: "⚠️ Vencidas", alta: "🚩 Urgentes", sinfecha: "📭 Sin fecha", freedcamp: "🔗 Freedcamp" };
 function hojaFiltros() {
-  const h = hoy(), base = tareasDelFiltro().filter((t) => !hecha(t));
-  const cuenta = (k) => base.filter((t) => { const g = E.extras; E.extras = new Set([k]); const ok = pasaExtras(t, h); E.extras = g; return ok; }).length;
-  const persona = esAdmin() ? `<h4>Ver tareas de</h4><div class="hf-personas">
-      <button type="button" data-fp="yo" class="${E.persona === "yo" ? "activo" : ""}">${avatar(E.yo)}<span>Mías</span></button>
-      <button type="button" data-fp="todos" class="${E.persona === "todos" ? "activo" : ""}"><span class="avatar hf-equipo">👥</span><span>Equipo</span></button>
-      ${E.perfiles.filter((p) => p.id !== E.yo.id).map((p) => `<button type="button" data-fp="${p.id}" class="${E.persona === p.id ? "activo" : ""}">${avatar(p)}<span>${esc(p.nombre.split(" ")[0])}</span></button>`).join("")}</div>` : "";
-  abrirModal(cabezaModal("Ordenar y filtrar", "") + `<div class="modal-cuerpo hoja-filtros v374">
-    <h4>Ordenar por</h4><div class="hf-orden">${Object.entries(ORDENES).map(([k, [ic, t, d]]) => `<button type="button" data-orden-lista="${k}" class="${E.ordenLista === k ? "activo" : ""}" aria-pressed="${E.ordenLista === k}"><span class="hf-ic">${ic}</span><span class="hf-tx"><b>${t}</b><small>${d}</small></span><span class="hf-check" aria-hidden="true">✓</span></button>`).join("")}</div>
-    <h4>Mostrar solo</h4><div class="hf-chips">${Object.entries(EXTRAS).map(([k, v]) => `<button type="button" data-extra="${k}" class="${E.extras.has(k) ? "activo" : ""}" aria-pressed="${E.extras.has(k)}">${v}<b>${cuenta(k)}</b></button>`).join("")}</div>
-    ${persona}
-    <a class="hf-hechas" href="#completadas">✓ Ver tareas hechas <span>›</span></a>
-    <div class="hf-pie"><button type="button" class="btn texto" id="hf-limpiar">Restablecer</button><button type="button" class="btn primario" data-cerrar>Listo</button></div></div>`);
-  const cuerpo = $(".hoja-filtros");
-  cuerpo.addEventListener("click", (e) => {
-    const b = e.target.closest("[data-fp]");
-    if (b) { E.persona = b.dataset.fp; $$("[data-fp]", cuerpo).forEach((x) => x.classList.toggle("activo", x === b)); render(); return; }
-    const o = e.target.closest("[data-orden-lista]");
-    if (o) { ponerOrdenLista(o.dataset.ordenLista); $$("[data-orden-lista]", cuerpo).forEach((x) => { x.classList.toggle("activo", x === o); x.setAttribute("aria-pressed", x === o); }); render(); return; }
-    const c = e.target.closest("[data-extra]");
-    if (c) { const k = c.dataset.extra; E.extras.has(k) ? E.extras.delete(k) : E.extras.add(k); c.classList.toggle("activo", E.extras.has(k)); c.setAttribute("aria-pressed", E.extras.has(k)); guardarExtras(); render(); return; }
-    if (e.target.closest("#hf-limpiar")) { E.extras.clear(); if (esAdmin()) E.persona = "yo"; ponerOrdenLista("entrega"); guardarExtras(); render(); cerrarModal(); }
-  });
+  let m = $("#menu-filtros");
+  if (m) return cerrarMenuFiltros();
+  m = document.createElement("div"); m.id = "menu-filtros"; m.className = "menu-filtros"; m.setAttribute("role", "dialog"); m.setAttribute("aria-label", "Ordenar y filtrar");
+  document.body.append(m); pintarMenuFiltros(); colocarMenuFiltros();
+  requestAnimationFrame(() => m.classList.add("visible"));
+  setTimeout(() => { document.addEventListener("pointerdown", fueraMenuFiltros, true); addEventListener("scroll", cerrarMenuFiltros, { passive: true, once: true }); }, 0);
 }
+function pintarMenuFiltros() {
+  const m = $("#menu-filtros"); if (!m) return;
+  const quien = E.persona === "todos" ? "Todo el equipo" : E.persona && E.persona !== "yo" ? esc(perfil(E.persona)?.nombre.split(" ")[0] || "") : "Mías";
+  const algo = E.extras.size || E.ordenLista !== "entrega" || (esAdmin() && E.persona && E.persona !== "yo");
+  m.innerHTML = `<div class="mf-seg" style="--i:${E.ordenLista === "llegada" ? 1 : 0}"><button type="button" data-orden-lista="entrega" class="${E.ordenLista === "entrega" ? "activo" : ""}">📅 Por entrega</button><button type="button" data-orden-lista="llegada" class="${E.ordenLista === "llegada" ? "activo" : ""}">🕓 Por llegada</button></div>
+    <div class="mf-chips">${Object.entries(EXTRAS_CORTO).map(([k, v]) => `<button type="button" data-extra="${k}" class="${E.extras.has(k) ? "activo" : ""}" aria-pressed="${E.extras.has(k)}">${v}</button>`).join("")}</div>
+    ${esAdmin() ? `<button type="button" class="mf-fila" data-mf-personas>👤 Ver tareas de <b>${quien}</b><svg class="mf-flecha" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></button>
+      <div class="mf-personas" hidden>
+        <button type="button" data-fp="yo" class="${E.persona === "yo" ? "activo" : ""}">${avatar(E.yo)}<span>Mías</span></button>
+        <button type="button" data-fp="todos" class="${E.persona === "todos" ? "activo" : ""}"><span class="avatar mf-equipo">👥</span><span>Equipo</span></button>
+        ${E.perfiles.filter((p) => p.id !== E.yo.id).map((p) => `<button type="button" data-fp="${p.id}" class="${E.persona === p.id ? "activo" : ""}">${avatar(p)}<span>${esc(p.nombre.split(" ")[0])}</span></button>`).join("")}</div>` : ""}
+    <div class="mf-pie"><a href="#completadas" data-mf-cerrar>✓ Ver hechas</a>${algo ? `<button type="button" id="hf-limpiar">Restablecer</button>` : ""}</div>`;
+  m.onclick = (e) => {
+    const o = e.target.closest("[data-orden-lista]");
+    if (o) { ponerOrdenLista(o.dataset.ordenLista); render(); return pintarMenuFiltros(); }
+    const c = e.target.closest("[data-extra]");
+    if (c) { const k = c.dataset.extra; E.extras.has(k) ? E.extras.delete(k) : E.extras.add(k); guardarExtras(); render(); return pintarMenuFiltros(); }
+    if (e.target.closest("[data-mf-personas]")) { const l = $(".mf-personas", m), f = e.target.closest("[data-mf-personas]"); l.hidden = !l.hidden; f.classList.toggle("abierta", !l.hidden); return; }
+    const b = e.target.closest("[data-fp]");
+    if (b) { E.persona = b.dataset.fp; render(); return cerrarMenuFiltros(); }
+    if (e.target.closest("#hf-limpiar")) { E.extras.clear(); if (esAdmin()) E.persona = "yo"; ponerOrdenLista("entrega"); guardarExtras(); render(); return pintarMenuFiltros(); }
+    if (e.target.closest("[data-mf-cerrar]")) cerrarMenuFiltros();
+  };
+}
+function colocarMenuFiltros() {
+  const m = $("#menu-filtros"), b = $("[data-abrir-filtros]"); if (!m || !b) return;
+  const r = b.getBoundingClientRect(), w = Math.min(330, innerWidth - 20);
+  m.style.width = w + "px"; m.style.top = r.bottom + 8 + "px"; m.style.left = Math.max(10, Math.min(innerWidth - w - 10, r.right - w)) + "px";
+  m.style.setProperty("--origen", `${r.left + r.width / 2 - Math.max(10, Math.min(innerWidth - w - 10, r.right - w))}px`);
+}
+function fueraMenuFiltros(e) { if (!e.target.closest("#menu-filtros, [data-abrir-filtros]")) cerrarMenuFiltros(); }
+function cerrarMenuFiltros() {
+  const m = $("#menu-filtros"); if (!m) return;
+  document.removeEventListener("pointerdown", fueraMenuFiltros, true); removeEventListener("scroll", cerrarMenuFiltros);
+  m.classList.remove("visible"); m.id = ""; setTimeout(() => m.remove(), 220);
+}
+addEventListener("hashchange", cerrarMenuFiltros);
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") cerrarMenuFiltros(); });
 function vistaInicio() {
   const h = hoy(), lim = sumarDias(h, 6), man = sumarDias(h, 1);
   // v3.44: un solo bloque de filtros. «Sin fecha» y «Freedcamp» pasan a ser filtros extra que se combinan con Hoy/Semana/Todo
@@ -5965,7 +5989,7 @@ function modalNuevaClave() {
 // =====================================================================
 //  ARRANQUE
 // =====================================================================
-const VERSION_APP = "3.74";
+const VERSION_APP = "3.75";
 // Versión nueva instalada: se borran los datos guardados de la anterior.
 // La sesión, el tema y los cambios sin enviar se conservan (nadie tiene que volver a entrar).
 try {
