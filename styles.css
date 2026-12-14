@@ -2757,3 +2757,16 @@ body.orden-llegada .tarea.fila-std > .asa { visibility: hidden; }
 .gcal-otra { margin-top: .9rem; }
 .gcal-otra summary { cursor: pointer; font-size: .85rem; color: var(--texto-2); font-weight: 600; }
 .aviso-linea { background: color-mix(in srgb, #f59e0b 14%, transparent); border-radius: 10px; padding: .45rem .6rem; font-size: .85rem; }
+/* v3.92 · Reuniones de Google en el calendario */
+.mini-reunion { display: grid; grid-template-columns: auto 1fr; column-gap: .6rem; align-items: baseline; padding: .55rem .75rem; margin: .25rem 0; border-radius: 12px; text-decoration: none; color: var(--texto);
+  background: color-mix(in srgb, #8b5cf6 10%, var(--superficie)); border-left: 3px solid #8b5cf6; }
+.mini-reunion .mr-hora { font-size: .78rem; font-weight: 700; color: #7c3aed; white-space: nowrap; }
+.mini-reunion .mr-tit { font-weight: 600; font-size: .92rem; }
+.mini-reunion small { grid-column: 2; color: var(--texto-2); font-size: .78rem; }
+:root[data-modo="oscuro"] .mini-reunion .mr-hora { color: #c4b5fd; }
+.ct-dia { position: relative; }
+.ct-reu { position: absolute; top: 6px; right: 7px; width: 6px; height: 6px; border-radius: 50%; background: #8b5cf6; }
+.ct-dia.sel .ct-reu { background: #fff; }
+.cm-puntos i.reu, .cm-leyenda i.reu { background: #8b5cf6; }
+.aviso-agenda { margin: .2rem 0 .6rem; padding: .55rem .75rem; border-radius: 12px; font-size: .85rem; background: color-mix(in srgb, #8b5cf6 12%, transparent); }
+.aviso-agenda .btn.texto { padding: 0 .2rem; font-size: .85rem; }
