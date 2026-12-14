@@ -1277,8 +1277,9 @@ function grupo(tit, lista, opc = {}, clase = "", extra = "") { return grupoPlega
 function grupoPlegable(tit, lista, opc = {}, clase = "", extra = "") {
   if (!((lista = aplicarOrden(lista)).length || extra)) return "";
   const k = opc.plegar ? clavePliegue(opc.clave || tit) : "", cerrado = k && E.plegados.has(k);
+  const nNuevo = opc.sinLeer ? lista.filter((t) => opc.sinLeer.has(t.id)).length : 0;
   const filas = cerrado ? "" : opc.anidar ? conSubtareas(lista, opc) : lista.map((t) => filaTarea(t, opc)).join("");
-  return `<section class="grupo ${k ? "plegable" : ""} ${cerrado ? "plegado" : ""}"><h3 class="${clase}" ${k ? `data-plegar="${esc(k)}" role="button" aria-expanded="${!cerrado}" tabindex="0"` : ""}>${k ? `<svg class="pl-flecha" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>` : ""}${tit} <span class="cant">${lista.length}</span>${extra}</h3>${filas}</section>`;
+  return `<section class="grupo ${k ? "plegable" : ""} ${cerrado ? "plegado" : ""}"><h3 class="${clase}" ${k ? `data-plegar="${esc(k)}" role="button" aria-expanded="${!cerrado}" tabindex="0"` : ""}>${k ? `<svg class="pl-flecha" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>` : ""}${tit} <span class="cant">${lista.length}</span>${nNuevo ? PUNTO_NUEVO(nNuevo) : ""}${extra}</h3>${filas}</section>`;
 }
 document.addEventListener("click", (e) => {
   const h = e.target.closest("[data-plegar]"); if (!h || e.target.closest("button, a, input")) return;
@@ -1398,6 +1399,14 @@ function ponerAgrupar(v) { E.agrupar = v === "carpeta" ? "carpeta" : "fecha"; tr
 function ponerLejanasPrimero(v) { E.lejanasPrimero = !!v; try { localStorage.setItem("orden-lejanas", v ? "1" : "0"); } catch {} }
 function ponerNuevasPrimero(v) { E.nuevasPrimero = !!v; try { localStorage.setItem("orden-nuevas", v ? "1" : "0"); } catch {} }
 const porLlegada = (l) => [...l].sort((a, b) => ((a.creado || "").localeCompare(b.creado || "") || String(a.id).localeCompare(String(b.id))) * (E.nuevasPrimero ? -1 : 1));
+// v3.89 · Punto rojo = hay algo sin leer: tarea nueva o con cambios que no has abierto, o mensajes sin leer en su chat
+function idsSinLeer() {
+  const s = new Set();
+  try { tareasSinAbrir().forEach((t) => s.add(t.id)); } catch {}
+  try { sinLeer.porTarea.forEach((x, id) => { if (x?.n) s.add(id); }); } catch {}
+  return s;
+}
+const PUNTO_NUEVO = (n) => `<i class="punto-nuevo" title="${n} ${n === 1 ? "con algo sin leer" : "con algo sin leer"}" aria-label="${n} sin leer"></i>`;
 // v3.87 · «Sin leer»: asignada y aún no abierta. Mías: las que otros me asignaron. Si el admin ve a otra persona o al equipo, cuenta lo que ellos no han abierto
 function sinLeerPor(t) {
   if (!E.lecturas || !E.yo) return false;
@@ -1432,7 +1441,7 @@ function barraFiltros(modo, n, nVenc) {
   requestAnimationFrame(() => requestAnimationFrame(() => { const x = $(".filtros-seg"); if (x) x.style.setProperty("--i", x.dataset.i); }));
   return `<div class="filtros v374">
     <div class="filtros-capsula">
-      <div class="segmentado filtros-seg" data-i="${idx}" style="--i:${previo < 0 ? idx : previo}">${seg("hoy", nVenc ? `Hoy<i class="punto-venc" title="Incluye ${nVenc} ${nVenc === 1 ? "tarea vencida" : "tareas vencidas"}" aria-label="incluye ${nVenc} vencidas"></i>` : "Hoy", n.hoy)}${seg("semana", "Semana", n.semana)}${seg("todas", "Todo", n.todas)}</div>
+      <div class="segmentado filtros-seg" data-i="${idx}" style="--i:${previo < 0 ? idx : previo}">${seg("hoy", "Hoy" + (n.nuevo?.hoy ? PUNTO_NUEVO(n.nuevo.hoy) : ""), n.hoy)}${seg("semana", "Semana" + (n.nuevo?.semana ? PUNTO_NUEVO(n.nuevo.semana) : ""), n.semana)}${seg("todas", "Todo" + (n.nuevo?.todas ? PUNTO_NUEVO(n.nuevo.todas) : ""), n.todas)}</div>
       <button type="button" class="btn-filtros ${activos ? "con" : ""}" data-abrir-filtros aria-label="Ordenar y filtrar${activos ? ` (${activos} activos)` : ""}" title="Ordenar y filtrar"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2.2"/><circle cx="9" cy="17" r="2.2"/></svg>${activos ? `<span class="n">${activos}</span>` : ""}</button>
     </div>
     ${chips ? `<div class="filtros-activos">${chips}${activos > 1 ? `<button type="button" class="chip-limpiar" data-limpiar-filtros>Quitar todo</button>` : ""}</div>` : ""}
@@ -1520,11 +1529,14 @@ function vistaInicio() {
     sinfecha: activasT.filter((t) => !t.fecha_limite).length,
     freedcamp: pendTodas.filter((t) => t.freedcamp_id).length,
   };
+  { const sl = idsSinLeer(), c = (l) => l.filter((t) => sl.has(t.id)).length;   // v3.89: cuántas tienen algo sin leer en cada pestaña
+    n.nuevo = { hoy: c(activasT.filter((t) => t.fecha_limite && t.fecha_limite <= h)), semana: c(activasT.filter((t) => t.fecha_limite && t.fecha_limite <= lim)), todas: c(pendTodas) }; }
   const chip = (k, txt) => `<button class="pill ${modo === k ? "activo" : ""}" data-lista="${k}">${txt}${n[k] ? ` <b>${n[k]}</b>` : ""}</button>`;
   const mover = venc.filter(puedePosponer).length && !esInvitado()
     ? `<span class="acc-grupo"><button class="btn texto" data-posponer-vencidas="0">Pasar a hoy</button><button class="btn texto" data-posponer-vencidas="1">A mañana</button></span>` : "";
   let cuerpo = "";
-  const grupo = (tit, lista, opc = {}, clase = "", extra = "") => grupoPlegable(tit, lista, { ...opc, plegar: true, clave: modo + "·" + clavePliegue(tit) }, clase, extra);
+  const sl = idsSinLeer(); E.firmaSL = [...sl].sort().join();
+  const grupo = (tit, lista, opc = {}, clase = "", extra = "") => grupoPlegable(tit, lista, { ...opc, plegar: true, sinLeer: sl, clave: modo + "·" + clavePliegue(tit) }, clase, extra);
   if (E.agrupar === "carpeta") {
     // v3.87: por carpeta (proyecto). Respeta Hoy / Semana / Todo y los filtros; el orden dentro de cada carpeta es el elegido
     const base = modo === "hoy" ? activas.filter((t) => t.fecha_limite && t.fecha_limite <= h)
@@ -5563,7 +5575,13 @@ function tareasSinAbrir() {
       return c === "cambio" || (["sin-leer", "recibida"].includes(c) && t.creado_por !== E.yo.id); })
     .sort((a, b) => Date.parse(b.cambiado || b.creado) - Date.parse(a.cambiado || a.creado));
 }
+function puntosSinLeerAlDia() {
+  if (E.vista !== "inicio" || !document.querySelector(".filtros.v374") || modal.open || document.body.matches(".modo-sel, .modo-orden")) return;
+  const firma = [...idsSinLeer()].sort().join();
+  if (E.firmaSL !== undefined && firma !== E.firmaSL) render();
+}
 function pintarFranjaPendientes() {
+  queueMicrotask(() => { try { puntosSinLeerAlDia(); } catch {} });
   const f = $("#franja-pendientes"); if (!f || !E.yo || !E.iniciado) return;
   const sa = tareasSinAbrir();
   const m = sinLeer.total || 0, chats = sinLeer.porTarea?.size || 0, n = sa.length, p = posiblesNuevas().length;
@@ -6188,7 +6206,7 @@ function modalNuevaClave() {
 // =====================================================================
 //  ARRANQUE
 // =====================================================================
-const VERSION_APP = "3.88";
+const VERSION_APP = "3.89";
 // Versión nueva instalada: se borran los datos guardados de la anterior.
 // La sesión, el tema y los cambios sin enviar se conservan (nadie tiene que volver a entrar).
 try {
