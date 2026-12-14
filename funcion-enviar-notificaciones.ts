@@ -646,11 +646,9 @@ const ZONA = "America/El_Salvador";   // UTC-6 todo el año (sin horario de vera
 const REDIR = `${Deno.env.get("SUPABASE_URL")}/functions/v1/rapid-function/gcal-callback`;
 const ALCANCE = "openid email https://www.googleapis.com/auth/calendar.app.created";
 
-const pagina = (titulo: string, texto: string, volver = true) => new Response(
-  `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${titulo}</title>
-<body style="font-family:system-ui,sans-serif;max-width:30rem;margin:15vh auto;padding:1rem;text-align:center;color:#1f2937">
-<h2>${titulo}</h2><p>${texto}</p>${volver ? `<p><a href="${APP_URL}" style="display:inline-block;padding:.7rem 1.2rem;border-radius:12px;background:#2563eb;color:#fff;text-decoration:none;font-weight:600">Volver a la app</a></p>` : ""}</body>`,
-  { headers: { "Content-Type": "text/html; charset=utf-8" } });
+// Supabase muestra como texto las páginas HTML de las funciones: los mensajes se devuelven a la app, que los muestra
+const pagina = (titulo: string, texto: string) =>
+  Response.redirect(`${APP_URL}#gcal-error/${encodeURIComponent(`${titulo}. ${texto}`.replace(/<[^>]+>/g, ""))}`, 302);
 
 async function gcalInicio(estado: string) {
   if (!GCID || !GCSECRET) return pagina("Aún no está listo", "El administrador todavía no termina de configurar la conexión con Google Calendar.");
