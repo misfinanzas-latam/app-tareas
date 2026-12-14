@@ -1344,7 +1344,10 @@ const ORDENES = { entrega: ["📅", "Por vencimiento", "Las que vencen primero"]
 E.ordenLista = (() => { try { const v = localStorage.getItem("orden-lista"); return ORDENES[v] ? v : "entrega"; } catch { return "entrega"; } })();
 function ponerOrdenLista(v) { E.ordenLista = ORDENES[v] ? v : "entrega"; try { localStorage.setItem("orden-lista", E.ordenLista); } catch {} document.body.classList.toggle("orden-llegada", E.ordenLista === "llegada"); }
 ponerOrdenLista(E.ordenLista);
-const porLlegada = (l) => [...l].sort((a, b) => (a.creado || "").localeCompare(b.creado || "") || String(a.id).localeCompare(String(b.id)));
+// v3.77: «Por creación» se puede invertir (más nuevas primero)
+E.nuevasPrimero = (() => { try { return localStorage.getItem("orden-nuevas") === "1"; } catch { return false; } })();
+function ponerNuevasPrimero(v) { E.nuevasPrimero = !!v; try { localStorage.setItem("orden-nuevas", v ? "1" : "0"); } catch {} }
+const porLlegada = (l) => [...l].sort((a, b) => ((a.creado || "").localeCompare(b.creado || "") || String(a.id).localeCompare(String(b.id))) * (E.nuevasPrimero ? -1 : 1));
 function pasaExtras(t, h) {
   for (const k of E.extras) {
     if (k === "vencidas" && !(t.fecha_limite && t.fecha_limite < h)) return false;
@@ -1362,7 +1365,7 @@ function barraFiltros(modo, n, nVenc) {
   const llegada = E.ordenLista === "llegada";
   const activos = E.extras.size + (otraPersona ? 1 : 0) + (llegada ? 1 : 0);
   const chips = [
-    llegada ? `<button type="button" class="chip-filtro orden" data-quitar-filtro="orden">➕ Por creación <span aria-hidden="true">✕</span></button>` : "",
+    llegada ? `<button type="button" class="chip-filtro orden" data-quitar-filtro="orden">${E.nuevasPrimero ? "🆕 Más nuevas primero" : "➕ Más viejas primero"} <span aria-hidden="true">✕</span></button>` : "",
     otraPersona ? `<button type="button" class="chip-filtro" data-quitar-filtro="persona">${E.persona === "todos" ? "👥 Todo el equipo" : `${avatar(perfil(E.persona))} ${esc(perfil(E.persona)?.nombre.split(" ")[0] || "")}`} <span aria-hidden="true">✕</span></button>` : "",
     ...[...E.extras].map((k) => `<button type="button" class="chip-filtro" data-quitar-filtro="${k}">${EXTRAS[k]} <span aria-hidden="true">✕</span></button>`),
   ].join("");
@@ -1391,7 +1394,9 @@ function pintarMenuFiltros() {
   const quien = E.persona === "todos" ? "Todo el equipo" : E.persona && E.persona !== "yo" ? esc(perfil(E.persona)?.nombre.split(" ")[0] || "") : "Mías";
   const algo = E.extras.size || E.ordenLista !== "entrega" || (esAdmin() && E.persona && E.persona !== "yo");
   m.innerHTML = `<div class="mf-seg" style="--i:${E.ordenLista === "llegada" ? 1 : 0}"><button type="button" data-orden-lista="entrega" class="${E.ordenLista === "entrega" ? "activo" : ""}">📅 Por vencimiento</button><button type="button" data-orden-lista="llegada" class="${E.ordenLista === "llegada" ? "activo" : ""}">➕ Por creación</button></div>
-    <p class="mf-ayuda">${E.ordenLista === "llegada" ? "Las creadas hace más tiempo van arriba" : "Las que vencen más pronto van arriba"}</p>
+    ${E.ordenLista === "llegada"
+      ? `<div class="mf-dir"><button type="button" data-nuevas="0" class="${E.nuevasPrimero ? "" : "activo"}">⬆️ Más viejas primero</button><button type="button" data-nuevas="1" class="${E.nuevasPrimero ? "activo" : ""}">🆕 Más nuevas primero</button></div>`
+      : `<p class="mf-ayuda">Las que vencen más pronto van arriba</p>`}
     <div class="mf-chips">${Object.entries(EXTRAS_CORTO).map(([k, v]) => `<button type="button" data-extra="${k}" class="${E.extras.has(k) ? "activo" : ""}" aria-pressed="${E.extras.has(k)}">${v}</button>`).join("")}</div>
     ${esAdmin() ? `<button type="button" class="mf-fila" data-mf-personas>👤 Ver tareas de <b>${quien}</b><svg class="mf-flecha" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></button>
       <div class="mf-personas" hidden>
@@ -1402,6 +1407,8 @@ function pintarMenuFiltros() {
   m.onclick = (e) => {
     const o = e.target.closest("[data-orden-lista]");
     if (o) { ponerOrdenLista(o.dataset.ordenLista); render(); return pintarMenuFiltros(); }
+    const nv = e.target.closest("[data-nuevas]");
+    if (nv) { ponerNuevasPrimero(nv.dataset.nuevas === "1"); render(); return pintarMenuFiltros(); }
     const c = e.target.closest("[data-extra]");
     if (c) { const k = c.dataset.extra; E.extras.has(k) ? E.extras.delete(k) : E.extras.add(k); guardarExtras(); render(); return pintarMenuFiltros(); }
     if (e.target.closest("[data-mf-personas]")) { const l = $(".mf-personas", m), f = e.target.closest("[data-mf-personas]"); l.hidden = !l.hidden; f.classList.toggle("abierta", !l.hidden); return; }
@@ -1463,7 +1470,7 @@ function vistaInicio() {
     }
     cuerpo ||= vacio("🗓️", "Nada para los próximos 7 días.");
   } else if (modo === "todas" && llegada) {
-    cuerpo = grupo("➕ Por creación · de la más antigua a la más nueva", activas) + grupo("⏳ Empiezan más adelante", pend.filter((t) => !yaInicio(t)))
+    cuerpo = grupo(E.nuevasPrimero ? "🆕 Por creación · de la más nueva a la más vieja" : "➕ Por creación · de la más vieja a la más nueva", activas) + grupo("⏳ Empiezan más adelante", pend.filter((t) => !yaInicio(t)))
       || vacio("✨", "No hay tareas pendientes.");
   } else if (modo === "todas") {
     const fut = activas.filter((t) => t.fecha_limite && t.fecha_limite > lim);
@@ -5990,7 +5997,7 @@ function modalNuevaClave() {
 // =====================================================================
 //  ARRANQUE
 // =====================================================================
-const VERSION_APP = "3.76";
+const VERSION_APP = "3.77";
 // Versión nueva instalada: se borran los datos guardados de la anterior.
 // La sesión, el tema y los cambios sin enviar se conservan (nadie tiene que volver a entrar).
 try {
