@@ -1852,6 +1852,32 @@ function vistaCalendario() {
   titulo("Calendario");
   E.calModo === "mes" ? calMesCompacto() : calTiraSemana();
 }
+// v3.92 · Reuniones y citas de Google (solo para ver). Se piden por rango y se guardan 5 minutos
+E.agenda = { rango: "", hora: 0, porDia: {}, permiso: true, cargando: false };
+async function asegurarAgenda(desde, hasta) {
+  if (!E.gcal?.conectado) return;
+  const rango = desde + "|" + hasta, a = E.agenda;
+  if (a.cargando || (a.rango === rango && Date.now() - a.hora < 300000)) return;
+  a.cargando = true;
+  try {
+    const { data: ses } = await sb.auth.getSession();
+    const r = await fetch(`${CONFIG.SUPABASE_URL}/functions/v1/${CONFIG.FUNCION_SERVIDOR}?accion=gcal_agenda&desde=${desde}&hasta=${hasta}`,
+      { method: "POST", headers: { Authorization: `Bearer ${ses?.session?.access_token || ""}` } });
+    const j = await r.json();
+    const porDia = {}; (j.eventos || []).forEach((e) => (porDia[e.fecha] ||= []).push(e));
+    Object.assign(a, { rango, hora: Date.now(), porDia, permiso: j.permiso !== false });
+  } catch { a.hora = Date.now(); a.rango = rango; }
+  a.cargando = false;
+  if (E.vista === "calendario" && !modal.open) render();
+}
+const reunionesDe = (iso) => E.agenda.porDia[iso] || [];
+function htmlReuniones(iso) {
+  const l = reunionesDe(iso); if (!l.length) return "";
+  return l.map((e) => `<a class="mini-reunion" href="${esc(e.link)}" target="_blank" rel="noopener" title="Abrir en Google Calendar">
+    <span class="mr-hora">${e.hora ? `${e.hora}${e.fin ? "–" + e.fin : ""}` : "Todo el día"}</span><span class="mr-tit">${esc(e.titulo)}</span>${e.lugar ? `<small>📍 ${esc(e.lugar)}</small>` : ""}</a>`).join("");
+}
+const avisoAgenda = () => E.gcal?.conectado && !E.agenda.permiso
+  ? `<div class="aviso-agenda">📅 Para ver aquí tus reuniones de Google, vuelve a conectar una vez. <button type="button" class="btn texto" data-gcal-si>Volver a conectar</button></div>` : "";
 function datosCal(desde, hasta) {
   const base = tareasDelFiltro(), porDia = {};
   [...base.filter(fechaCal), ...repeticiones(base, desde, hasta)].forEach((t) => (porDia[fechaCal(t)] ||= []).push(t));
@@ -1861,16 +1887,17 @@ function listaDiaCal(iso, porDia, rangos, siempre = false) {
   const h = hoy(), ts = porDia[iso] || [];
   const delDia = ordenar(ts.filter((t) => !t._rep)), repDia = ts.filter((t) => t._rep);
   const rangosDia = rangos.filter((r) => r.ini <= iso && r.fin >= iso);
-  const n = delDia.filter((t) => !hecha(t)).length;
-  if (!siempre && !delDia.length && !repDia.length) return "";
+  const n = delDia.filter((t) => !hecha(t)).length, reu = htmlReuniones(iso);
+  if (!siempre && !delDia.length && !repDia.length && !reu) return "";
   const nombre = mayus(fecha(iso).toLocaleDateString("es", { weekday: "long", day: "numeric" })) + (iso === h ? " · hoy" : "");
   return `<div class="cl-cab"><span>${nombre}${n ? ` · ${n} ${n === 1 ? "tarea" : "tareas"}` : ""}</span><button class="btn texto no-invitado" data-nueva-fecha="${iso}">＋ Agregar</button></div>
     <section class="grupo cal-lista">
+      ${reu}
       ${rangosDia.map((r) => `<a class="mini-proyecto" data-g="proyecto:${r.pid}"><span class="punto" style="background:${esc(r.color)};margin-left:0"></span>
         <span class="mp-nombre">${r.tipo === "proyecto" ? "🏗️ " : "📂 "}${esc(r.label)}</span><small>${r.tipo === "fase" ? esc(r.proy) + " · " : ""}${fechaCorta(r.ini)} → ${fechaCorta(r.fin)}</small></a>`).join("")}
       ${delDia.map((t) => filaTarea(t)).join("")}
       ${repDia.map((t) => `<a class="mini-proyecto" data-abrir-tarea="${t.id}"><span class="mp-nombre">🔁 ${esc(t.titulo)}</span><small>${esc(textoRepeticion(t))}</small></a>`).join("")}
-      ${delDia.length || repDia.length || rangosDia.length ? "" : `<p class="suave">Nada este día. ${iso >= h ? "Toca «＋ Agregar» para crear una tarea." : ""}</p>`}</section>`;
+      ${delDia.length || repDia.length || rangosDia.length || reu ? "" : `<p class="suave">Nada este día. ${iso >= h ? "Toca «＋ Agregar» para crear una tarea." : ""}</p>`}</section>`;
 }
 function calTiraSemana() {
   const h = hoy();
@@ -1878,12 +1905,13 @@ function calTiraSemana() {
   E.calSemana = lunesDe(E.calDia);
   const dias = Array.from({ length: 7 }, (_, i) => sumarDias(E.calSemana, i));
   const porDia = datosCal(dias[0], sumarDias(E.calDia, 7)), rangos = rangosCal();
+  asegurarAgenda(dias[0], sumarDias(dias[6], 7));
   const mes = (iso) => fecha(iso).toLocaleDateString("es", { month: "short" }).replace(".", "");
   const rango = mes(dias[0]) === mes(dias[6]) ? `${mayus(mes(dias[0]))} ${+dias[0].slice(8)} – ${+dias[6].slice(8)}` : `${+dias[0].slice(8)} ${mes(dias[0])} – ${+dias[6].slice(8)} ${mes(dias[6])}`;
   const tira = dias.map((iso) => {
     const ts = (porDia[iso] || []).filter((t) => !hecha(t)), n = ts.length, venc = n && iso < h;
     return `<button type="button" class="ct-dia ${iso === E.calDia ? "sel" : ""} ${iso === h ? "es-hoy" : ""}" data-dia="${iso}" aria-label="${fecha(iso).toLocaleDateString("es", { weekday: "long", day: "numeric", month: "long" })}${n ? `, ${n} pendientes` : ""}">
-      <small>${fecha(iso).toLocaleDateString("es", { weekday: "short" }).replace(".", "").slice(0, 2).toUpperCase()}</small><b>${+iso.slice(8)}</b><em class="${venc ? "venc" : ""} ${n ? "" : "vacio"}">${n || "·"}</em></button>`;
+      <small>${fecha(iso).toLocaleDateString("es", { weekday: "short" }).replace(".", "").slice(0, 2).toUpperCase()}</small><b>${+iso.slice(8)}</b><em class="${venc ? "venc" : ""} ${n ? "" : "vacio"}">${n || "·"}</em>${reunionesDe(iso).length ? `<i class="ct-reu" title="Reuniones"></i>` : ""}</button>`;
   }).join("");
   // Lista: el día elegido y, debajo, los 6 días siguientes que tienen algo
   const resto = [1, 2, 3, 4, 5, 6].map((i) => listaDiaCal(sumarDias(E.calDia, i), porDia, rangos)).join("");
@@ -1892,7 +1920,7 @@ function calTiraSemana() {
         <span class="cal2-nav"><button type="button" data-semana="-1" aria-label="Semana anterior">‹</button><button type="button" data-semana="1" aria-label="Semana siguiente">›</button></span>
         ${E.calDia !== h ? `<button type="button" class="cal2-hoy" data-semana="0">Hoy</button>` : ""}</div>
       <div class="ct-tira" data-tira>${tira}</div></div>
-    ${listaDiaCal(E.calDia, porDia, rangos, true)}${resto}`);
+    ${avisoAgenda()}${listaDiaCal(E.calDia, porDia, rangos, true)}${resto}`);
 }
 function calMesCompacto() {
   const h = hoy();
@@ -1901,13 +1929,14 @@ function calMesCompacto() {
   const inicio = new Date(primero); inicio.setDate(1 - ((primero.getDay() + 6) % 7));
   const fin = isoLocal(new Date(inicio.getFullYear(), inicio.getMonth(), inicio.getDate() + 41));
   const porDia = datosCal(isoLocal(inicio), fin), rangos = rangosCal();
+  asegurarAgenda(isoLocal(inicio), fin);
   let celdas = "";
   for (let i = 0; i < 42; i++) {
     const d = new Date(inicio); d.setDate(inicio.getDate() + i);
     const iso = isoLocal(d);
     if (i >= 35 && d.getMonth() !== m - 1) break;
     const ts = porDia[iso] || [];
-    const puntos = ts.slice(0, 3).map((t) => `<i class="${hecha(t) ? "hecha" : iso < h ? "venc" : ""}"></i>`).join("");
+    const puntos = ts.slice(0, 3).map((t) => `<i class="${hecha(t) ? "hecha" : iso < h ? "venc" : ""}"></i>`).join("") + (reunionesDe(iso).length ? `<i class="reu"></i>` : "");
     celdas += `<button type="button" class="cm-dia ${d.getMonth() !== m - 1 ? "fuera" : ""} ${iso === h ? "es-hoy" : ""} ${iso === E.calDia ? "sel" : ""}" data-dia="${iso}"><b>${d.getDate()}</b><span class="cm-puntos">${puntos}${ts.length > 3 ? `<i class="mas"></i>` : ""}</span></button>`;
   }
   const nombre = primero.toLocaleDateString("es", { month: "long" });
@@ -1917,8 +1946,8 @@ function calMesCompacto() {
         ${E.calMes !== h.slice(0, 7) || E.calDia !== h ? `<button type="button" class="cal2-hoy" data-mes="0">Hoy</button>` : ""}</div>
       <div class="cm-sem">${["L", "M", "M", "J", "V", "S", "D"].map((x) => `<span>${x}</span>`).join("")}</div>
       <div class="cm-grid">${celdas}</div>
-      <div class="cm-leyenda"><span><i class="venc"></i>Vencida</span><span><i></i>Pendiente</span><span><i class="hecha"></i>Hecha</span></div></div>
-    ${listaDiaCal(E.calDia, porDia, rangos, true)}`);
+      <div class="cm-leyenda"><span><i class="venc"></i>Vencida</span><span><i></i>Pendiente</span><span><i class="hecha"></i>Hecha</span>${E.gcal?.conectado ? `<span><i class="reu"></i>Reunión</span>` : ""}</div></div>
+    ${avisoAgenda()}${listaDiaCal(E.calDia, porDia, rangos, true)}`);
 }
 // Deslizar la tira cambia de semana
 (() => {
@@ -6271,7 +6300,7 @@ function modalNuevaClave() {
 // =====================================================================
 //  ARRANQUE
 // =====================================================================
-const VERSION_APP = "3.91";
+const VERSION_APP = "3.92";
 // Versión nueva instalada: se borran los datos guardados de la anterior.
 // La sesión, el tema y los cambios sin enviar se conservan (nadie tiene que volver a entrar).
 try {
