@@ -1416,6 +1416,8 @@ const PUNTO_NUEVO = (n) => `<i class="punto-nuevo" title="${n} ${n === 1 ? "con 
 // v3.87 · «Sin leer»: asignada y aún no abierta. Mías: las que otros me asignaron. Si el admin ve a otra persona o al equipo, cuenta lo que ellos no han abierto
 function sinLeerPor(t) {
   if (!E.lecturas || !E.yo) return false;
+  // v3.96: en tus propias tareas, «Sin leer» = lo mismo que el punto rojo y la franja: sin abrir, con cambios o con mensajes sin leer
+  if (!esAdmin() || !E.persona || E.persona === "yo") return (E._sl || idsSinLeer()).has(t.id);
   const quienes = esAdmin() && E.persona === "todos" ? asignadosDe(t) : [esAdmin() && E.persona && E.persona !== "yo" ? E.persona : E.yo.id];
   return quienes.some((u) => asignadaA(t, u) && t.creado_por !== u && ["sin-leer", "recibida"].includes(estadoLectura(t, u, E.lecturas).clase));
 }
@@ -1521,6 +1523,7 @@ function vistaInicio() {
   const llegada = E.ordenLista === "llegada";   // v3.82: por creación en Hoy, Semana y Todo
   const inv = !llegada && E.lejanasPrimero;   // v3.78: «Por vencimiento» al revés (las más lejanas primero)
   E.sinOrdenManual = llegada || inv; queueMicrotask(() => (E.sinOrdenManual = false));   // con un orden elegido no se usa tu orden arrastrado
+  E._sl = idsSinLeer(); queueMicrotask(() => (E._sl = null));
   const pendTodas = (llegada ? porLlegada : inv ? (l) => ordenar(l).reverse() : ordenar)(tareasDelFiltro().filter((t) => !hecha(t) && pasaExtras(t, h)));
   const unir = (partes) => (inv ? [...partes].reverse() : partes).join("");
   // v3.68: «Recién agregadas» arriba; al abrirlas pasan a su lugar normal
@@ -1579,6 +1582,10 @@ function vistaInicio() {
       || vacio("🔗", "No hay tareas pendientes enlazadas con Freedcamp.");
   } else {
     cuerpo = grupo("Sin fecha", activas.filter((t) => !t.fecha_limite)) || vacio("👍", "Todas tus tareas tienen fecha.");
+  }
+  if (E.extras.has("sinleer") && !cuerpo.includes('class="tarea')) {   // v3.96: con «Sin leer» el mensaje dice si hay algo en otra pestaña
+    const otra = modo !== "todas" && n.todas ? "todas" : modo === "hoy" && n.semana ? "semana" : "";
+    cuerpo = vacio("👀", otra ? `Aquí no hay nada sin leer, pero en «${otra === "todas" ? "Todo" : "Semana"}» sí.` : "No tienes nada sin leer. 👍");
   }
   // v3.80: ya no hay sección aparte; las nuevas quedan en su lugar con la etiqueta «Nueva» y se avisan arriba en «Nuevo para ti»
   const proys = modo === "hoy" ? E.proyectos.filter((p) => !p.archivado && p.estado === "activo" && puedeVerProyecto(p.id)) : [];
@@ -6343,7 +6350,7 @@ function modalNuevaClave() {
 // =====================================================================
 //  ARRANQUE
 // =====================================================================
-const VERSION_APP = "3.95";
+const VERSION_APP = "3.96";
 // Versión nueva instalada: se borran los datos guardados de la anterior.
 // La sesión, el tema y los cambios sin enviar se conservan (nadie tiene que volver a entrar).
 try {
