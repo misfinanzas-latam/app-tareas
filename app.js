@@ -1346,6 +1346,8 @@ function ponerOrdenLista(v) { E.ordenLista = ORDENES[v] ? v : "entrega"; try { l
 ponerOrdenLista(E.ordenLista);
 // v3.77: «Por creación» se puede invertir (más nuevas primero)
 E.nuevasPrimero = (() => { try { return localStorage.getItem("orden-nuevas") === "1"; } catch { return false; } })();
+E.lejanasPrimero = (() => { try { return localStorage.getItem("orden-lejanas") === "1"; } catch { return false; } })();
+function ponerLejanasPrimero(v) { E.lejanasPrimero = !!v; try { localStorage.setItem("orden-lejanas", v ? "1" : "0"); } catch {} }
 function ponerNuevasPrimero(v) { E.nuevasPrimero = !!v; try { localStorage.setItem("orden-nuevas", v ? "1" : "0"); } catch {} }
 const porLlegada = (l) => [...l].sort((a, b) => ((a.creado || "").localeCompare(b.creado || "") || String(a.id).localeCompare(String(b.id))) * (E.nuevasPrimero ? -1 : 1));
 function pasaExtras(t, h) {
@@ -1363,8 +1365,10 @@ function barraFiltros(modo, n, nVenc) {
   const seg = (k, txt, c) => `<button type="button" class="${modo === k ? "activo" : ""}" data-lista="${k}" aria-pressed="${modo === k}">${txt}${c ? `<b>${c}</b>` : ""}</button>`;
   const otraPersona = esAdmin() && E.persona && E.persona !== "yo";
   const llegada = E.ordenLista === "llegada";
-  const activos = E.extras.size + (otraPersona ? 1 : 0) + (llegada ? 1 : 0);
+  const lejanas = !llegada && E.lejanasPrimero;
+  const activos = E.extras.size + (otraPersona ? 1 : 0) + (llegada ? 1 : 0) + (lejanas ? 1 : 0);
   const chips = [
+    lejanas ? `<button type="button" class="chip-filtro orden" data-quitar-filtro="orden">🗓 Más lejanas primero <span aria-hidden="true">✕</span></button>` : "",
     llegada ? `<button type="button" class="chip-filtro orden" data-quitar-filtro="orden">${E.nuevasPrimero ? "🆕 Más nuevas primero" : "➕ Más viejas primero"} <span aria-hidden="true">✕</span></button>` : "",
     otraPersona ? `<button type="button" class="chip-filtro" data-quitar-filtro="persona">${E.persona === "todos" ? "👥 Todo el equipo" : `${avatar(perfil(E.persona))} ${esc(perfil(E.persona)?.nombre.split(" ")[0] || "")}`} <span aria-hidden="true">✕</span></button>` : "",
     ...[...E.extras].map((k) => `<button type="button" class="chip-filtro" data-quitar-filtro="${k}">${EXTRAS[k]} <span aria-hidden="true">✕</span></button>`),
@@ -1378,7 +1382,7 @@ function barraFiltros(modo, n, nVenc) {
     ${chips ? `<div class="filtros-activos">${chips}${activos > 1 ? `<button type="button" class="chip-limpiar" data-limpiar-filtros>Quitar todo</button>` : ""}</div>` : ""}
   </div>`;
 }
-document.addEventListener("click", (e) => { if (e.target.closest("[data-limpiar-filtros]")) { E.extras.clear(); if (esAdmin()) E.persona = "yo"; ponerOrdenLista("entrega"); guardarExtras(); render(); } });
+document.addEventListener("click", (e) => { if (e.target.closest("[data-limpiar-filtros]")) { E.extras.clear(); if (esAdmin()) E.persona = "yo"; ponerOrdenLista("entrega"); ponerLejanasPrimero(false); guardarExtras(); render(); } });
 // v3.75 · «Ordenar y filtrar» como un menú pequeño bajo el botón (no una ventana completa)
 const EXTRAS_CORTO = { vencidas: "⚠️ Vencidas", alta: "🚩 Urgentes", sinfecha: "📭 Sin fecha", freedcamp: "🔗 Freedcamp" };
 function hojaFiltros() {
@@ -1392,11 +1396,11 @@ function hojaFiltros() {
 function pintarMenuFiltros() {
   const m = $("#menu-filtros"); if (!m) return;
   const quien = E.persona === "todos" ? "Todo el equipo" : E.persona && E.persona !== "yo" ? esc(perfil(E.persona)?.nombre.split(" ")[0] || "") : "Mías";
-  const algo = E.extras.size || E.ordenLista !== "entrega" || (esAdmin() && E.persona && E.persona !== "yo");
+  const algo = E.extras.size || E.ordenLista !== "entrega" || E.lejanasPrimero || (esAdmin() && E.persona && E.persona !== "yo");
   m.innerHTML = `<div class="mf-seg" style="--i:${E.ordenLista === "llegada" ? 1 : 0}"><button type="button" data-orden-lista="entrega" class="${E.ordenLista === "entrega" ? "activo" : ""}">📅 Por vencimiento</button><button type="button" data-orden-lista="llegada" class="${E.ordenLista === "llegada" ? "activo" : ""}">➕ Por creación</button></div>
     ${E.ordenLista === "llegada"
       ? `<div class="mf-dir"><button type="button" data-nuevas="0" class="${E.nuevasPrimero ? "" : "activo"}">⬆️ Más viejas primero</button><button type="button" data-nuevas="1" class="${E.nuevasPrimero ? "activo" : ""}">🆕 Más nuevas primero</button></div>`
-      : `<p class="mf-ayuda">Las que vencen más pronto van arriba</p>`}
+      : `<div class="mf-dir"><button type="button" data-lejanas="0" class="${E.lejanasPrimero ? "" : "activo"}">⏰ Más pronto primero</button><button type="button" data-lejanas="1" class="${E.lejanasPrimero ? "activo" : ""}">🗓 Más lejanas primero</button></div>`}
     <div class="mf-chips">${Object.entries(EXTRAS_CORTO).map(([k, v]) => `<button type="button" data-extra="${k}" class="${E.extras.has(k) ? "activo" : ""}" aria-pressed="${E.extras.has(k)}">${v}</button>`).join("")}</div>
     ${esAdmin() ? `<button type="button" class="mf-fila" data-mf-personas>👤 Ver tareas de <b>${quien}</b><svg class="mf-flecha" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></button>
       <div class="mf-personas" hidden>
@@ -1407,6 +1411,8 @@ function pintarMenuFiltros() {
   m.onclick = (e) => {
     const o = e.target.closest("[data-orden-lista]");
     if (o) { ponerOrdenLista(o.dataset.ordenLista); render(); return pintarMenuFiltros(); }
+    const lj = e.target.closest("[data-lejanas]");
+    if (lj) { ponerLejanasPrimero(lj.dataset.lejanas === "1"); render(); return pintarMenuFiltros(); }
     const nv = e.target.closest("[data-nuevas]");
     if (nv) { ponerNuevasPrimero(nv.dataset.nuevas === "1"); render(); return pintarMenuFiltros(); }
     const c = e.target.closest("[data-extra]");
@@ -1414,7 +1420,7 @@ function pintarMenuFiltros() {
     if (e.target.closest("[data-mf-personas]")) { const l = $(".mf-personas", m), f = e.target.closest("[data-mf-personas]"); l.hidden = !l.hidden; f.classList.toggle("abierta", !l.hidden); return; }
     const b = e.target.closest("[data-fp]");
     if (b) { E.persona = b.dataset.fp; render(); return cerrarMenuFiltros(); }
-    if (e.target.closest("#hf-limpiar")) { E.extras.clear(); if (esAdmin()) E.persona = "yo"; ponerOrdenLista("entrega"); guardarExtras(); render(); return pintarMenuFiltros(); }
+    if (e.target.closest("#hf-limpiar")) { E.extras.clear(); if (esAdmin()) E.persona = "yo"; ponerOrdenLista("entrega"); ponerLejanasPrimero(false); guardarExtras(); render(); return pintarMenuFiltros(); }
     if (e.target.closest("[data-mf-cerrar]")) cerrarMenuFiltros();
   };
 }
@@ -1440,8 +1446,10 @@ function vistaInicio() {
   const quien = esAdmin() && E.persona !== "yo" ? (E.persona === "todos" ? "Todo el equipo" : esc(perfil(E.persona)?.nombre || "")) : "";
   titulo(`<span class="saludo">${quien || `Hola, ${esc(E.yo.nombre.split(" ")[0])}`}</span> <span class="subt fecha-hoy">${new Date().toLocaleDateString("es", { weekday: innerWidth < 430 ? "short" : "long", day: "numeric", month: "short" }).replace(/\./g, "")}</span>`);
   const llegada = E.ordenLista === "llegada";
-  E.sinOrdenManual = llegada; queueMicrotask(() => (E.sinOrdenManual = false));   // en «orden de llegada» no se usa tu orden arrastrado
-  const pendTodas = (llegada ? porLlegada : ordenar)(tareasDelFiltro().filter((t) => !hecha(t) && pasaExtras(t, h)));
+  const inv = !llegada && E.lejanasPrimero;   // v3.78: «Por vencimiento» al revés (las más lejanas primero)
+  E.sinOrdenManual = llegada || inv; queueMicrotask(() => (E.sinOrdenManual = false));   // con un orden elegido no se usa tu orden arrastrado
+  const pendTodas = (llegada ? porLlegada : inv ? (l) => ordenar(l).reverse() : ordenar)(tareasDelFiltro().filter((t) => !hecha(t) && pasaExtras(t, h)));
+  const unir = (partes) => (inv ? [...partes].reverse() : partes).join("");
   // v3.68: «Recién agregadas» arriba; al abrirlas pasan a su lugar normal
   const recien = pendTodas.filter(esRecien), idsRecien = new Set(recien.map((t) => t.id));
   const pend = pendTodas.filter((t) => !idsRecien.has(t.id));
@@ -1460,23 +1468,24 @@ function vistaInicio() {
     ? `<span class="acc-grupo"><button class="btn texto" data-posponer-vencidas="0">Pasar a hoy</button><button class="btn texto" data-posponer-vencidas="1">A mañana</button></span>` : "";
   let cuerpo = "";
   if (modo === "hoy") {
-    cuerpo = grupo("Vencidas", venc, {}, "vencido", mover) + grupo("Hoy", activas.filter((t) => t.fecha_limite === h))
+    cuerpo = unir([grupo("Vencidas", venc, {}, "vencido", mover), grupo("Hoy", activas.filter((t) => t.fecha_limite === h))])
       || vacio("🎉", "Nada pendiente para hoy.");
   } else if (modo === "semana") {
-    cuerpo = grupo("Vencidas", venc, {}, "vencido", mover);
+    const partes = [grupo("Vencidas", venc, {}, "vencido", mover)];
     for (let i = 0; i < 7; i++) {
       const d = sumarDias(h, i);
-      cuerpo += grupo(i < 2 ? formatoFecha(d) + " · " + fecha(d).toLocaleDateString("es", { weekday: "long" }) : mayus(formatoFecha(d)), activas.filter((t) => t.fecha_limite === d));
+      partes.push(grupo(i < 2 ? formatoFecha(d) + " · " + fecha(d).toLocaleDateString("es", { weekday: "long" }) : mayus(formatoFecha(d)), activas.filter((t) => t.fecha_limite === d)));
     }
+    cuerpo = unir(partes);
     cuerpo ||= vacio("🗓️", "Nada para los próximos 7 días.");
   } else if (modo === "todas" && llegada) {
     cuerpo = grupo(E.nuevasPrimero ? "🆕 Por creación · de la más nueva a la más vieja" : "➕ Por creación · de la más vieja a la más nueva", activas) + grupo("⏳ Empiezan más adelante", pend.filter((t) => !yaInicio(t)))
       || vacio("✨", "No hay tareas pendientes.");
   } else if (modo === "todas") {
     const fut = activas.filter((t) => t.fecha_limite && t.fecha_limite > lim);
-    cuerpo = grupo("Vencidas", venc, {}, "vencido", mover) + grupo("Hoy", activas.filter((t) => t.fecha_limite === h))
-      + grupo("Mañana", activas.filter((t) => t.fecha_limite === man)) + grupo("Esta semana", activas.filter((t) => t.fecha_limite > man && t.fecha_limite <= lim))
-      + grupo("Más adelante", fut) + grupo("Sin fecha", activas.filter((t) => !t.fecha_limite))
+    cuerpo = unir([grupo("Vencidas", venc, {}, "vencido", mover), grupo("Hoy", activas.filter((t) => t.fecha_limite === h)),
+      grupo("Mañana", activas.filter((t) => t.fecha_limite === man)), grupo("Esta semana", activas.filter((t) => t.fecha_limite > man && t.fecha_limite <= lim)),
+      grupo("Más adelante", fut), grupo("Sin fecha", activas.filter((t) => !t.fecha_limite))])
       + grupo("⏳ Empiezan más adelante", pend.filter((t) => !yaInicio(t)).sort((a, b) => a.fecha_inicio.localeCompare(b.fecha_inicio)))
       || vacio("✨", "No hay tareas pendientes.");
   } else if (modo === "freedcamp") {
@@ -3605,7 +3614,7 @@ $("#contenido").addEventListener("click", async (e) => {
   if ((el = q("[data-restaurar]"))) { e.stopPropagation(); return archivarConDeshacer(el.dataset.restaurar, false); }
   if ((el = q("[data-lista]"))) { E.lista = el.dataset.lista; return render(); }
   if ((el = q("[data-abrir-filtros]"))) return hojaFiltros();
-  if ((el = q("[data-quitar-filtro]"))) { const k = el.dataset.quitarFiltro; if (k === "persona") E.persona = "yo"; else if (k === "orden") ponerOrdenLista("entrega"); else E.extras.delete(k); guardarExtras(); return render(); }
+  if ((el = q("[data-quitar-filtro]"))) { const k = el.dataset.quitarFiltro; if (k === "persona") E.persona = "yo"; else if (k === "orden") { ponerOrdenLista("entrega"); ponerLejanasPrimero(false); } else E.extras.delete(k); guardarExtras(); return render(); }
   if ((el = q("[data-cerrar-etapa]"))) { e.stopPropagation(); return alternarCierreEtapa(el.dataset.cerrarEtapa); }
   if ((el = q("[data-reporte]"))) return abrirReporte(el.dataset.reporte);
   if ((el = q("[data-hoy-agrupar]"))) { try { localStorage.setItem("hoy-agrupar", el.dataset.hoyAgrupar); } catch {} return render(); }
@@ -5997,7 +6006,7 @@ function modalNuevaClave() {
 // =====================================================================
 //  ARRANQUE
 // =====================================================================
-const VERSION_APP = "3.77";
+const VERSION_APP = "3.78";
 // Versión nueva instalada: se borran los datos guardados de la anterior.
 // La sesión, el tema y los cambios sin enviar se conservan (nadie tiene que volver a entrar).
 try {
