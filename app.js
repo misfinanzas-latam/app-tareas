@@ -187,7 +187,7 @@ aplicarApariencia();
 (() => {
   const raiz = document.documentElement;
   if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-  let abajo = false, cuadro = 0, px = 0, py = 0;
+  let abajo = false, cuadro = 0, px = 0, py = 0, desde = 0, apagar = 0;
   const poner = (x, y) => {
     px = x; py = y; if (cuadro) return;
     cuadro = requestAnimationFrame(() => {
@@ -198,12 +198,13 @@ aplicarApariencia();
   };
   addEventListener("pointerdown", (e) => {
     if (raiz.dataset.fondo !== "aurora") return;
-    abajo = true; poner(e.clientX, e.clientY);
+    abajo = true; poner(e.clientX, e.clientY); desde = performance.now(); clearTimeout(apagar);
     raiz.classList.add("toca");
   }, { passive: true, capture: true });
   addEventListener("pointermove", (e) => { if (abajo) poner(e.clientX, e.clientY); }, { passive: true, capture: true });
   addEventListener("touchmove", (e) => { if (abajo && e.touches[0]) poner(e.touches[0].clientX, e.touches[0].clientY); }, { passive: true, capture: true });   // al deslizar el teléfono cancela el «pointer», pero la luz te sigue
-  const soltar = () => { abajo = false; raiz.classList.remove("toca"); };
+  // v3.86: un toque normal dura ~0.1 s; el efecto se queda al menos 0.5 s para que alcance a verse
+  const soltar = () => { if (!abajo) return; abajo = false; apagar = setTimeout(() => raiz.classList.remove("toca"), Math.max(0, 500 - (performance.now() - desde))); };
   ["pointerup", "touchend", "touchcancel"].forEach((ev) => addEventListener(ev, soltar, { passive: true, capture: true }));
 })();
 
@@ -6116,7 +6117,7 @@ function modalNuevaClave() {
 // =====================================================================
 //  ARRANQUE
 // =====================================================================
-const VERSION_APP = "3.85";
+const VERSION_APP = "3.86";
 // Versión nueva instalada: se borran los datos guardados de la anterior.
 // La sesión, el tema y los cambios sin enviar se conservan (nadie tiene que volver a entrar).
 try {
