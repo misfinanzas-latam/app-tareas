@@ -1852,6 +1852,7 @@ function vistaCalendario() {
   titulo("Calendario");
   E.calModo === "mes" ? calMesCompacto() : calTiraSemana();
 }
+const ICO_GCAL_MINI = `<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><rect x="3" y="4.5" width="18" height="16" rx="3" fill="#fff" stroke="#1a73e8" stroke-width="1.8"/><rect x="3" y="4.5" width="18" height="4.5" rx="2" fill="#1a73e8"/><text x="12" y="18.3" text-anchor="middle" font-size="8.5" font-weight="700" fill="#1a73e8" font-family="system-ui,sans-serif">31</text></svg>`;
 // v3.92 · Reuniones y citas de Google (solo para ver). Se piden por rango y se guardan 5 minutos
 E.agenda = { rango: "", hora: 0, porDia: {}, permiso: true, cargando: false };
 async function asegurarAgenda(desde, hasta) {
@@ -1883,21 +1884,39 @@ function datosCal(desde, hasta) {
   [...base.filter(fechaCal), ...repeticiones(base, desde, hasta)].forEach((t) => (porDia[fechaCal(t)] ||= []).push(t));
   return porDia;
 }
+// v3.93 · Cada día del calendario es un panel que se cierra/abre; adentro: Google Calendar (aparte), proyectos, tareas pendientes y hechas
+const FLECHA_PL = `<svg class="pl-flecha" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>`;
+function panelCal(clave, titulo, cant, cuerpo, { clase = "", abiertoPorDefecto = true, extra = "" } = {}) {
+  // Los paneles abiertos por defecto se recuerdan cerrados; los cerrados por defecto se recuerdan abiertos («+»)
+  const k = abiertoPorDefecto ? clave : clave + "+", marcado = E.plegados.has(k), abierto = abiertoPorDefecto ? !marcado : marcado;
+  return `<div class="cal-panel ${clase} ${abierto ? "" : "plegado"}"><div class="cp-cab" data-plegar="${esc(k)}" role="button" tabindex="0" aria-expanded="${abierto}">${FLECHA_PL}<span class="cp-tit">${titulo}</span>${cant !== "" ? `<span class="cant">${cant}</span>` : ""}${extra}</div>
+    ${abierto ? `<div class="cp-cuerpo">${cuerpo}</div>` : ""}</div>`;
+}
 function listaDiaCal(iso, porDia, rangos, siempre = false) {
   const h = hoy(), ts = porDia[iso] || [];
   const delDia = ordenar(ts.filter((t) => !t._rep)), repDia = ts.filter((t) => t._rep);
+  const pend = delDia.filter((t) => !hecha(t)), hechas = delDia.filter(hecha);
   const rangosDia = rangos.filter((r) => r.ini <= iso && r.fin >= iso);
-  const n = delDia.filter((t) => !hecha(t)).length, reu = htmlReuniones(iso);
-  if (!siempre && !delDia.length && !repDia.length && !reu) return "";
-  const nombre = mayus(fecha(iso).toLocaleDateString("es", { weekday: "long", day: "numeric" })) + (iso === h ? " · hoy" : "");
-  return `<div class="cl-cab"><span>${nombre}${n ? ` · ${n} ${n === 1 ? "tarea" : "tareas"}` : ""}</span><button class="btn texto no-invitado" data-nueva-fecha="${iso}">＋ Agregar</button></div>
-    <section class="grupo cal-lista">
-      ${reu}
-      ${rangosDia.map((r) => `<a class="mini-proyecto" data-g="proyecto:${r.pid}"><span class="punto" style="background:${esc(r.color)};margin-left:0"></span>
-        <span class="mp-nombre">${r.tipo === "proyecto" ? "🏗️ " : "📂 "}${esc(r.label)}</span><small>${r.tipo === "fase" ? esc(r.proy) + " · " : ""}${fechaCorta(r.ini)} → ${fechaCorta(r.fin)}</small></a>`).join("")}
-      ${delDia.map((t) => filaTarea(t)).join("")}
-      ${repDia.map((t) => `<a class="mini-proyecto" data-abrir-tarea="${t.id}"><span class="mp-nombre">🔁 ${esc(t.titulo)}</span><small>${esc(textoRepeticion(t))}</small></a>`).join("")}
-      ${delDia.length || repDia.length || rangosDia.length || reu ? "" : `<p class="suave">Nada este día. ${iso >= h ? "Toca «＋ Agregar» para crear una tarea." : ""}</p>`}</section>`;
+  const reus = reunionesDe(iso);
+  if (!siempre && !delDia.length && !repDia.length && !reus.length) return "";
+  const nombre = mayus(fecha(iso).toLocaleDateString("es", { weekday: "long", day: "numeric", month: "short" }).replace(".", "")) + (iso === h ? " · hoy" : "");
+  const kDia = "cal·" + iso, cerrado = E.plegados.has(kDia);
+  const resumen = [pend.length && `${pend.length} ${pend.length === 1 ? "tarea" : "tareas"}`, reus.length && `${reus.length} ${reus.length === 1 ? "reunión" : "reuniones"}`].filter(Boolean).join(" · ");
+  const google = E.gcal?.conectado ? panelCal("cal·google", `<span class="cp-ico-g">${ICO_GCAL_MINI}</span>Google Calendar`, reus.length,
+      reus.length ? htmlReuniones(iso) : `<p class="suave cp-vacio">Sin reuniones este día.</p>`, { clase: "cp-google" }) : "";
+  const tareas = panelCal("cal·tareas", "✅ Tareas", pend.length + repDia.length,
+      `${pend.map((t) => filaTarea(t)).join("")}
+       ${repDia.map((t) => `<a class="mini-proyecto" data-abrir-tarea="${t.id}"><span class="mp-nombre">🔁 ${esc(t.titulo)}</span><small>${esc(textoRepeticion(t))}</small></a>`).join("")}
+       ${pend.length || repDia.length ? "" : `<p class="suave cp-vacio">Nada pendiente. ${iso >= h ? "Toca «＋ Agregar» para crear una tarea." : ""}</p>`}`, { clase: "cp-tareas" });
+  const proys = rangosDia.length ? panelCal("cal·proyectos", "🏗️ Proyectos en curso", rangosDia.length,
+      rangosDia.map((r) => `<a class="mini-proyecto" data-g="proyecto:${r.pid}"><span class="punto" style="background:${esc(r.color)};margin-left:0"></span>
+        <span class="mp-nombre">${r.tipo === "proyecto" ? "🏗️ " : "📂 "}${esc(r.label)}</span><small>${r.tipo === "fase" ? esc(r.proy) + " · " : ""}${fechaCorta(r.ini)} → ${fechaCorta(r.fin)}</small></a>`).join(""), { abiertoPorDefecto: false }) : "";
+  const hech = hechas.length ? panelCal("cal·hechas", "✓ Hechas", hechas.length, hechas.map((t) => filaTarea(t)).join(""), { abiertoPorDefecto: false, clase: "cp-hechas" }) : "";
+  return `<section class="grupo cal-dia ${cerrado ? "plegado" : ""} ${iso === h ? "es-hoy" : ""}">
+    <h3 class="cd-cab" data-plegar="${esc(kDia)}" role="button" tabindex="0" aria-expanded="${!cerrado}">${FLECHA_PL}<span class="cd-txt"><span class="cd-nombre">${nombre}</span>${resumen ? `<small class="cd-res">${resumen}</small>` : ""}</span>
+      <button type="button" class="btn texto no-invitado cd-agregar" data-nueva-fecha="${iso}" aria-label="Agregar tarea este día">＋<span class="cd-agregar-txt"> Agregar</span></button></h3>
+    ${cerrado ? "" : `<div class="cd-cuerpo ${google ? "con-google" : ""}"><div class="cd-principal">${tareas}${hech}${proys}</div>${google ? `<div class="cd-lado">${google}</div>` : ""}</div>`}
+  </section>`;
 }
 function calTiraSemana() {
   const h = hoy();
@@ -6300,7 +6319,7 @@ function modalNuevaClave() {
 // =====================================================================
 //  ARRANQUE
 // =====================================================================
-const VERSION_APP = "3.92";
+const VERSION_APP = "3.93";
 // Versión nueva instalada: se borran los datos guardados de la anterior.
 // La sesión, el tema y los cambios sin enviar se conservan (nadie tiene que volver a entrar).
 try {
