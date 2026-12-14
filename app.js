@@ -367,6 +367,7 @@ async function iniciar() {
 async function entrar(sesion) {
   if (E.iniciado) return;
   E.iniciado = true;
+  setTimeout(() => cargarGcal(), 2500);   // v3.90: estado de Google Calendar (para la invitación y Mi perfil)
   let { data: yo, error } = await sb.from("perfiles").select("*").eq("id", sesion.user.id).single();
   if (error && esErrorRed(error)) { const c = leerCacheDatos(); if (c?.yo?.id === sesion.user.id) { yo = c.yo; error = null; } }
   if (error || !yo) {
@@ -658,6 +659,8 @@ function leerRuta() {
   else if (h === "visita") { abrir = "visita"; E.vista = "inicio"; }
   else if (h === "nueva") { abrir = "nueva"; E.vista = "inicio"; }
   else if (h === "pendientes") { abrir = "pendientes"; E.vista = "inicio"; }
+  else if (h === "gcal-ok" || h === "gcal-cancelado") { history.replaceState(null, "", "#inicio"); E.vista = "inicio";
+    setTimeout(() => { aviso(h === "gcal-ok" ? "✅ Google Calendar conectado: tus tareas aparecen en el calendario «Tareas» en 1–2 minutos" : "No se conectó Google Calendar", h !== "gcal-ok"); cargarGcal(); }, 600); }
   else if (VISTAS.includes(h)) E.vista = h;
   else if (ALIAS[h] || h.startsWith("f/")) { E.vista = "inicio"; E.lista = ALIAS[h] || "hoy"; }
   else E.vista = "inicio";
@@ -1577,7 +1580,7 @@ function vistaInicio() {
   // v3.80: ya no hay sección aparte; las nuevas quedan en su lugar con la etiqueta «Nueva» y se avisan arriba en «Nuevo para ti»
   const proys = modo === "hoy" ? E.proyectos.filter((p) => !p.archivado && p.estado === "activo" && puedeVerProyecto(p.id)) : [];
   const nPosibles = posiblesNuevas().length;
-  contenido(`${tarjetaRiesgo()}
+  contenido(`${tarjetaGcal()}${tarjetaRiesgo()}
     ${barraFiltros(modo, n, venc.length)}
     ${cuerpo}
     
@@ -4145,6 +4148,8 @@ function modalTarea(t = null, valores = {}) {
         ${seccionD("hora", "🕒 Hora y duración", `<div class="props">
           ${propF("Hora", `<div class="campo-limpiar"><input type="time" name="hora" value="${horaCorta(def.hora)}" aria-label="Hora" />${btnLimpiar("hora", "Quitar la hora")}</div>`)}
           ${propF("Duración", `<select name="duracion_min" aria-label="Cuánto dura">${optsDur}</select>`)}
+          ${propF("Google", `<label class="check-inline"><input type="checkbox" name="gcal" ${def.gcal === false ? "" : "checked"} /> 📆 Ver en Google Calendar</label>
+            <small class="ayuda">Aparece en el calendario «Tareas» de quienes conectaron su Google. Si lo mueven allá, se mueve aquí.</small>`)}
         </div>`, { resumen: resHora(def.hora, def.duracion_min) })}
         ${seccionD("repeticion", "🔁 Repetición", `<div class="props">
           ${propF("Comienza", `<input type="date" name="rep_comienza" class="fecha-chica" value="${def.fecha_limite || ""}" aria-label="Cuándo comienza" />
@@ -4432,6 +4437,7 @@ function modalTarea(t = null, valores = {}) {
       proyecto_id: f.proyecto_id.value || null, seccion_id: f.proyecto_id.value ? f.seccion_id.value || null : null,
       asignado_a: pend.personas[0] || null,
       fecha_limite: f.fecha_limite.value || null, hora: f.hora.value || null, duracion_min: +f.duracion_min.value || null,
+      ...(f.gcal ? { gcal: f.gcal.checked } : {}),
       fecha_inicio: f.fecha_inicio.value || null, repetir: rep, prioridad: +f.prioridad.value,
       repetir_cada: rep === "no" ? 1 : Math.min(366, Math.max(1, Math.round(+f.repetir_cada.value) || 1)),
       repetir_hasta: rep !== "no" ? f.repetir_hasta.value || null : null,  // en blanco = sin fecha de finalización
@@ -6129,6 +6135,59 @@ function modalEtiqueta(x = null) {
   });
 }
 
+// ---------- v3.90 · Google Calendar en ambos sentidos ----------
+E.gcal = null;   // { listo, conectado, email, error }
+async function cargarGcal() {
+  try {
+    const [l, e] = await Promise.all([
+      fetch(`${CONFIG.SUPABASE_URL}/functions/v1/${CONFIG.FUNCION_SERVIDOR}?accion=gcal_listo`).then((r) => r.json()).catch(() => ({ listo: false })),
+      sb.rpc("gcal_estado"),
+    ]);
+    const x = (e.data || [])[0] || {};
+    E.gcal = { listo: !!l.listo, conectado: !!x.conectado, email: x.email || "", error: x.error || "" };
+  } catch { E.gcal = { listo: false, conectado: false }; }
+  const c = $("#gcal-caja"); if (c) c.innerHTML = htmlGcal();
+  if (E.vista === "inicio" && $("#gcal-invita") === null && invitarGcal()) render();
+}
+function htmlGcal() {
+  const g = E.gcal;
+  if (!g) return `<p class="ayuda">Revisando…</p>`;
+  if (!g.listo) return `<p class="ayuda">La conexión con Google Calendar aún no está activada. ${esAdmin() ? "Falta terminar la configuración en Google Cloud." : "El administrador la está preparando."}</p>`;
+  if (g.conectado) return `<div class="gcal-ok"><span class="gcal-ico">✓</span><div><b>Conectado</b>${g.email ? `<small>${esc(g.email)}</small>` : ""}</div></div>
+    <p class="ayuda">Tus tareas con fecha están en el calendario <b>«Tareas»</b> de tu Google. Si mueves o cambias el nombre de una allá, cambia aquí en 1–2 minutos; si la borras allá, se marca como hecha.</p>
+    <button type="button" class="btn texto" data-gcal="desconectar">Desconectar</button>`;
+  return `${g.error ? `<p class="aviso-linea">⚠️ ${esc(g.error)}</p>` : ""}
+    <p class="ayuda">Tus tareas aparecen en un calendario <b>«Tareas»</b> de tu Google y los cambios van y vienen solos. Se hace una sola vez.</p>
+    <button type="button" class="btn primario btn-gcal" data-gcal="conectar"><svg class="ico-gcal" viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><rect x="3" y="4.5" width="18" height="16" rx="3" fill="#fff" stroke="#1a73e8" stroke-width="1.6"/><path d="M3 9h18" stroke="#1a73e8" stroke-width="1.6"/><rect x="3" y="4.5" width="18" height="4.5" rx="2" fill="#1a73e8"/><text x="12" y="18.2" text-anchor="middle" font-size="8.5" font-weight="700" fill="#1a73e8" font-family="system-ui,sans-serif">31</text></svg> Conectar Google Calendar</button>
+    <small class="ayuda">Si Google muestra «Google no verificó esta app», toca <b>Configuración avanzada</b> → <b>Ir a Tareas</b>. Es la app de tu empresa.</small>`;
+}
+async function conectarGcal() {
+  const { data, error } = await sb.rpc("gcal_iniciar");
+  if (error || !data) return aviso(errorTexto(error || { message: "No se pudo iniciar" }), true);
+  location.href = `${CONFIG.SUPABASE_URL}/functions/v1/${CONFIG.FUNCION_SERVIDOR}?accion=gcal_inicio&s=${encodeURIComponent(data)}`;
+}
+async function accionGcal(e) {
+  const b = e.target.closest("[data-gcal]"); if (!b) return;
+  if (b.dataset.gcal === "conectar") return conectarGcal();
+  if (b.dataset.gcal === "desconectar") {
+    if (!confirm("¿Desconectar Google Calendar? El calendario «Tareas» se queda en tu Google pero ya no se actualiza.")) return;
+    const { error } = await sb.rpc("gcal_desconectar"); if (error) return aviso(errorTexto(error), true);
+    aviso("Google Calendar desconectado"); cargarGcal();
+  }
+}
+// Invitación (una sola vez) en el inicio para quien aún no conecta
+const invitarGcal = () => E.gcal?.listo && !E.gcal.conectado && !esInvitado() && localStorage.getItem("gcal-invita") !== "no";
+function tarjetaGcal() {
+  if (!invitarGcal()) return "";
+  return `<section class="grupo gcal-invita" id="gcal-invita"><div class="gi-fila"><svg class="ico-gcal" viewBox="0 0 24 24" width="36" height="36" aria-hidden="true"><rect x="3" y="4.5" width="18" height="16" rx="3" fill="#fff" stroke="#1a73e8" stroke-width="1.6"/><path d="M3 9h18" stroke="#1a73e8" stroke-width="1.6"/><rect x="3" y="4.5" width="18" height="4.5" rx="2" fill="#1a73e8"/><text x="12" y="18.2" text-anchor="middle" font-size="8.5" font-weight="700" fill="#1a73e8" font-family="system-ui,sans-serif">31</text></svg>
+    <div><b>Ve tus tareas en Google Calendar</b><small>Se sincroniza sola en ambos sentidos. Un toque y listo.</small></div></div>
+    <div class="gi-botones"><button type="button" class="btn texto" data-gcal-no>Ahora no</button><button type="button" class="btn primario chico" data-gcal-si>Conectar</button></div></section>`;
+}
+document.addEventListener("click", (e) => {
+  if (e.target.closest("[data-gcal-si]")) conectarGcal();
+  else if (e.target.closest("[data-gcal-no]")) { try { localStorage.setItem("gcal-invita", "no"); } catch {} $("#gcal-invita")?.remove(); aviso("Puedes conectarlo cuando quieras en Mi perfil → Google Calendar"); }
+});
+
 // ---------- Mi perfil: datos, apariencia, meta y calendario ----------
 function modalMiPerfil() {
   const a = apariencia();
@@ -6152,8 +6211,10 @@ function modalMiPerfil() {
       <div style="margin-top:.8rem"><label style="margin-bottom:.35rem">💬 Estilo del chat</label><div class="segmentado" style="margin:0">${Object.entries(ESTILOS_CHAT).map(([k, v]) => `<button type="button" data-chat-estilo="${k}" class="${a.chat === k ? "activo" : ""}">${v}</button>`).join("")}</div></div>
       <div style="margin-top:.8rem"><label style="margin-bottom:.35rem">🔠 Letra de los títulos de las tareas</label><label class="tam-letra"><span class="tl-a chica">A</span><input type="range" id="tam-titulo-2" min="0.7" max="1" step="0.05" value="${a.titulo || 1}" aria-label="Tamaño de la letra de las tareas" /><span class="tl-a">A</span></label></div>
       <p class="ayuda">Los cambios de apariencia se aplican al instante en este dispositivo.</p>`, { resumen: resAp() })}
-      ${seccionD("calendario", "📆 Calendario", `<p class="ayuda">Ver mis tareas en Google Calendar u Outlook.</p>
-        <div id="cal-feed"><button type="button" class="btn primario" id="cal-generar">Generar mi enlace privado</button></div>`, { resumen: "Google / Outlook" })}
+      ${seccionD("calendario", "📆 Google Calendar", `<div id="gcal-caja">${htmlGcal()}</div>
+        <details class="gcal-otra"><summary>Otra opción: solo ver (Outlook o Google sin conectar)</summary>
+          <p class="ayuda">Un enlace que Google u Outlook leen cada varias horas. Solo muestra; los cambios no regresan a la app.</p>
+          <div id="cal-feed"><button type="button" class="btn" id="cal-generar">Generar mi enlace privado</button></div></details>`, { resumen: E.gcal?.conectado ? "Conectado" : "Sin conectar" })}
     </div></div>`);
   const c = $("#modal-cuerpo");
   activarBloqueFoto($("#form-perfil"));
@@ -6187,6 +6248,7 @@ function modalMiPerfil() {
     $("#cal-renovar").onclick = () => confirm("¿Cambiar el enlace? Tendrás que volver a suscribirte.") && mostrarFeed(true);
   };
   $("#cal-generar").onclick = () => mostrarFeed();
+  $("#gcal-caja").addEventListener("click", accionGcal);
 }
 
 function modalNuevaClave() {
@@ -6206,7 +6268,7 @@ function modalNuevaClave() {
 // =====================================================================
 //  ARRANQUE
 // =====================================================================
-const VERSION_APP = "3.89";
+const VERSION_APP = "3.90";
 // Versión nueva instalada: se borran los datos guardados de la anterior.
 // La sesión, el tema y los cambios sin enviar se conservan (nadie tiene que volver a entrar).
 try {
