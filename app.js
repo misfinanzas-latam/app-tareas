@@ -1339,6 +1339,12 @@ function vistaHoy() {
 const EXTRAS = { vencidas: "⚠️ Vencidas", alta: "🚩 Urgentes y altas", sinfecha: "📭 Sin fecha", freedcamp: "🔗 Freedcamp" };
 E.extras = (() => { try { return new Set(JSON.parse(localStorage.getItem("filtros-extra") || "[]").filter((k) => EXTRAS[k])); } catch { return new Set(); } })();
 function guardarExtras() { try { localStorage.setItem("filtros-extra", JSON.stringify([...E.extras])); } catch {} }
+// v3.74 · Orden de la lista: por fecha de entrega (la más próxima primero) o por orden de llegada (de la primera a la última agregada)
+const ORDENES = { entrega: ["📅", "Fecha de entrega", "La más próxima primero"], llegada: ["🕓", "Orden de llegada", "De la primera a la última agregada"] };
+E.ordenLista = (() => { try { const v = localStorage.getItem("orden-lista"); return ORDENES[v] ? v : "entrega"; } catch { return "entrega"; } })();
+function ponerOrdenLista(v) { E.ordenLista = ORDENES[v] ? v : "entrega"; try { localStorage.setItem("orden-lista", E.ordenLista); } catch {} document.body.classList.toggle("orden-llegada", E.ordenLista === "llegada"); }
+ponerOrdenLista(E.ordenLista);
+const porLlegada = (l) => [...l].sort((a, b) => (a.creado || "").localeCompare(b.creado || "") || String(a.id).localeCompare(String(b.id)));
 function pasaExtras(t, h) {
   for (const k of E.extras) {
     if (k === "vencidas" && !(t.fecha_limite && t.fecha_limite < h)) return false;
@@ -1349,38 +1355,50 @@ function pasaExtras(t, h) {
   return true;
 }
 function barraFiltros(modo, n, nVenc) {
-  const seg = (k, txt, c) => `<button type="button" class="${modo === k ? "activo" : ""}" data-lista="${k}">${txt}${c ? ` <b>${c}</b>` : ""}</button>`;
+  const orden = ["hoy", "semana", "todas"], idx = Math.max(0, orden.indexOf(modo));
+  const previo = orden.indexOf(E.segPrevio ?? modo); E.segPrevio = modo;
+  const seg = (k, txt, c) => `<button type="button" class="${modo === k ? "activo" : ""}" data-lista="${k}" aria-pressed="${modo === k}">${txt}${c ? `<b>${c}</b>` : ""}</button>`;
   const otraPersona = esAdmin() && E.persona && E.persona !== "yo";
-  const activos = E.extras.size + (otraPersona ? 1 : 0);
+  const llegada = E.ordenLista === "llegada";
+  const activos = E.extras.size + (otraPersona ? 1 : 0) + (llegada ? 1 : 0);
   const chips = [
+    llegada ? `<button type="button" class="chip-filtro orden" data-quitar-filtro="orden">🕓 Orden de llegada <span aria-hidden="true">✕</span></button>` : "",
     otraPersona ? `<button type="button" class="chip-filtro" data-quitar-filtro="persona">${E.persona === "todos" ? "👥 Todo el equipo" : `${avatar(perfil(E.persona))} ${esc(perfil(E.persona)?.nombre.split(" ")[0] || "")}`} <span aria-hidden="true">✕</span></button>` : "",
     ...[...E.extras].map((k) => `<button type="button" class="chip-filtro" data-quitar-filtro="${k}">${EXTRAS[k]} <span aria-hidden="true">✕</span></button>`),
   ].join("");
-  return `<div class="filtros">
-    <div class="filtros-fila"><div class="segmentado filtros-seg">${seg("hoy", nVenc ? `Hoy<i class="punto-venc" title="Incluye ${nVenc} ${nVenc === 1 ? "tarea vencida" : "tareas vencidas"}" aria-label="incluye ${nVenc} vencidas"></i>` : "Hoy", n.hoy)}${seg("semana", "Semana", n.semana)}${seg("todas", "Todo", n.todas)}</div>
-      <button type="button" class="btn-filtros ${activos ? "con" : ""}" data-abrir-filtros aria-label="Filtros${activos ? ` (${activos} activos)` : ""}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M7 12h10M10 18h4"/></svg>${activos ? `<span class="n">${activos}</span>` : ""}</button></div>
-    ${chips ? `<div class="filtros-activos">${chips}<button type="button" class="btn texto chico" data-limpiar-filtros>Quitar todos</button></div>` : ""}
+  requestAnimationFrame(() => requestAnimationFrame(() => { const x = $(".filtros-seg"); if (x) x.style.setProperty("--i", x.dataset.i); }));
+  return `<div class="filtros v374">
+    <div class="filtros-capsula">
+      <div class="segmentado filtros-seg" data-i="${idx}" style="--i:${previo < 0 ? idx : previo}">${seg("hoy", nVenc ? `Hoy<i class="punto-venc" title="Incluye ${nVenc} ${nVenc === 1 ? "tarea vencida" : "tareas vencidas"}" aria-label="incluye ${nVenc} vencidas"></i>` : "Hoy", n.hoy)}${seg("semana", "Semana", n.semana)}${seg("todas", "Todo", n.todas)}</div>
+      <button type="button" class="btn-filtros ${activos ? "con" : ""}" data-abrir-filtros aria-label="Ordenar y filtrar${activos ? ` (${activos} activos)` : ""}" title="Ordenar y filtrar"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2.2"/><circle cx="9" cy="17" r="2.2"/></svg>${activos ? `<span class="n">${activos}</span>` : ""}</button>
+    </div>
+    ${chips ? `<div class="filtros-activos">${chips}${activos > 1 ? `<button type="button" class="chip-limpiar" data-limpiar-filtros>Quitar todo</button>` : ""}</div>` : ""}
   </div>`;
 }
-document.addEventListener("click", (e) => { if (e.target.closest("[data-limpiar-filtros]")) { E.extras.clear(); if (esAdmin()) E.persona = "yo"; guardarExtras(); render(); } });
+document.addEventListener("click", (e) => { if (e.target.closest("[data-limpiar-filtros]")) { E.extras.clear(); if (esAdmin()) E.persona = "yo"; ponerOrdenLista("entrega"); guardarExtras(); render(); } });
 function hojaFiltros() {
   const h = hoy(), base = tareasDelFiltro().filter((t) => !hecha(t));
   const cuenta = (k) => base.filter((t) => { const g = E.extras; E.extras = new Set([k]); const ok = pasaExtras(t, h); E.extras = g; return ok; }).length;
-  const persona = esAdmin() ? `<h4>Ver tareas de</h4><div class="selector-chips filtro-personas">
-      <button type="button" data-fp="yo" class="${E.persona === "yo" ? "activo" : ""}">${avatar(E.yo)} Mías</button>
-      <button type="button" data-fp="todos" class="${E.persona === "todos" ? "activo" : ""}">👥 Todo el equipo</button>
-      ${E.perfiles.filter((p) => p.id !== E.yo.id).map((p) => `<button type="button" data-fp="${p.id}" class="${E.persona === p.id ? "activo" : ""}">${avatar(p)} ${esc(p.nombre.split(" ")[0])}</button>`).join("")}</div>` : "";
-  abrirModal(cabezaModal("Filtros", "Se combinan con Hoy, Semana o Todo") + `<div class="modal-cuerpo hoja-filtros">${persona}
-    <h4>Mostrar solo</h4><div class="lista-extras">${Object.entries(EXTRAS).map(([k, v]) => `<label class="extra-op"><input type="checkbox" data-extra="${k}" ${E.extras.has(k) ? "checked" : ""}/><span>${v}</span><b>${cuenta(k)}</b></label>`).join("")}</div>
-    <a class="fila-enlace" href="#completadas">✓ Ver tareas hechas <span>›</span></a>
-    <div class="modal-pie"><button type="button" class="btn texto" id="hf-limpiar">Quitar filtros</button><div class="der"><button type="button" class="btn primario" data-cerrar>Listo</button></div></div></div>`);
+  const persona = esAdmin() ? `<h4>Ver tareas de</h4><div class="hf-personas">
+      <button type="button" data-fp="yo" class="${E.persona === "yo" ? "activo" : ""}">${avatar(E.yo)}<span>Mías</span></button>
+      <button type="button" data-fp="todos" class="${E.persona === "todos" ? "activo" : ""}"><span class="avatar hf-equipo">👥</span><span>Equipo</span></button>
+      ${E.perfiles.filter((p) => p.id !== E.yo.id).map((p) => `<button type="button" data-fp="${p.id}" class="${E.persona === p.id ? "activo" : ""}">${avatar(p)}<span>${esc(p.nombre.split(" ")[0])}</span></button>`).join("")}</div>` : "";
+  abrirModal(cabezaModal("Ordenar y filtrar", "") + `<div class="modal-cuerpo hoja-filtros v374">
+    <h4>Ordenar por</h4><div class="hf-orden">${Object.entries(ORDENES).map(([k, [ic, t, d]]) => `<button type="button" data-orden-lista="${k}" class="${E.ordenLista === k ? "activo" : ""}" aria-pressed="${E.ordenLista === k}"><span class="hf-ic">${ic}</span><span class="hf-tx"><b>${t}</b><small>${d}</small></span><span class="hf-check" aria-hidden="true">✓</span></button>`).join("")}</div>
+    <h4>Mostrar solo</h4><div class="hf-chips">${Object.entries(EXTRAS).map(([k, v]) => `<button type="button" data-extra="${k}" class="${E.extras.has(k) ? "activo" : ""}" aria-pressed="${E.extras.has(k)}">${v}<b>${cuenta(k)}</b></button>`).join("")}</div>
+    ${persona}
+    <a class="hf-hechas" href="#completadas">✓ Ver tareas hechas <span>›</span></a>
+    <div class="hf-pie"><button type="button" class="btn texto" id="hf-limpiar">Restablecer</button><button type="button" class="btn primario" data-cerrar>Listo</button></div></div>`);
   const cuerpo = $(".hoja-filtros");
   cuerpo.addEventListener("click", (e) => {
     const b = e.target.closest("[data-fp]");
-    if (b) { E.persona = b.dataset.fp; $$("[data-fp]", cuerpo).forEach((x) => x.classList.toggle("activo", x === b)); render(); }
-    if (e.target.closest("#hf-limpiar")) { E.extras.clear(); if (esAdmin()) E.persona = "yo"; guardarExtras(); render(); cerrarModal(); }
+    if (b) { E.persona = b.dataset.fp; $$("[data-fp]", cuerpo).forEach((x) => x.classList.toggle("activo", x === b)); render(); return; }
+    const o = e.target.closest("[data-orden-lista]");
+    if (o) { ponerOrdenLista(o.dataset.ordenLista); $$("[data-orden-lista]", cuerpo).forEach((x) => { x.classList.toggle("activo", x === o); x.setAttribute("aria-pressed", x === o); }); render(); return; }
+    const c = e.target.closest("[data-extra]");
+    if (c) { const k = c.dataset.extra; E.extras.has(k) ? E.extras.delete(k) : E.extras.add(k); c.classList.toggle("activo", E.extras.has(k)); c.setAttribute("aria-pressed", E.extras.has(k)); guardarExtras(); render(); return; }
+    if (e.target.closest("#hf-limpiar")) { E.extras.clear(); if (esAdmin()) E.persona = "yo"; ponerOrdenLista("entrega"); guardarExtras(); render(); cerrarModal(); }
   });
-  cuerpo.addEventListener("change", (e) => { const c = e.target.closest("[data-extra]"); if (!c) return; c.checked ? E.extras.add(c.dataset.extra) : E.extras.delete(c.dataset.extra); guardarExtras(); render(); });
 }
 function vistaInicio() {
   const h = hoy(), lim = sumarDias(h, 6), man = sumarDias(h, 1);
@@ -1389,7 +1407,9 @@ function vistaInicio() {
   const modo = E.lista || "hoy";
   const quien = esAdmin() && E.persona !== "yo" ? (E.persona === "todos" ? "Todo el equipo" : esc(perfil(E.persona)?.nombre || "")) : "";
   titulo(`<span class="saludo">${quien || `Hola, ${esc(E.yo.nombre.split(" ")[0])}`}</span> <span class="subt fecha-hoy">${new Date().toLocaleDateString("es", { weekday: innerWidth < 430 ? "short" : "long", day: "numeric", month: "short" }).replace(/\./g, "")}</span>`);
-  const pendTodas = ordenar(tareasDelFiltro().filter((t) => !hecha(t) && pasaExtras(t, h)));
+  const llegada = E.ordenLista === "llegada";
+  E.sinOrdenManual = llegada; queueMicrotask(() => (E.sinOrdenManual = false));   // en «orden de llegada» no se usa tu orden arrastrado
+  const pendTodas = (llegada ? porLlegada : ordenar)(tareasDelFiltro().filter((t) => !hecha(t) && pasaExtras(t, h)));
   // v3.68: «Recién agregadas» arriba; al abrirlas pasan a su lugar normal
   const recien = pendTodas.filter(esRecien), idsRecien = new Set(recien.map((t) => t.id));
   const pend = pendTodas.filter((t) => !idsRecien.has(t.id));
@@ -1417,6 +1437,9 @@ function vistaInicio() {
       cuerpo += grupo(i < 2 ? formatoFecha(d) + " · " + fecha(d).toLocaleDateString("es", { weekday: "long" }) : mayus(formatoFecha(d)), activas.filter((t) => t.fecha_limite === d));
     }
     cuerpo ||= vacio("🗓️", "Nada para los próximos 7 días.");
+  } else if (modo === "todas" && llegada) {
+    cuerpo = grupo("🕓 De la primera a la última agregada", activas) + grupo("⏳ Empiezan más adelante", pend.filter((t) => !yaInicio(t)))
+      || vacio("✨", "No hay tareas pendientes.");
   } else if (modo === "todas") {
     const fut = activas.filter((t) => t.fecha_limite && t.fecha_limite > lim);
     cuerpo = grupo("Vencidas", venc, {}, "vencido", mover) + grupo("Hoy", activas.filter((t) => t.fecha_limite === h))
@@ -3550,7 +3573,7 @@ $("#contenido").addEventListener("click", async (e) => {
   if ((el = q("[data-restaurar]"))) { e.stopPropagation(); return archivarConDeshacer(el.dataset.restaurar, false); }
   if ((el = q("[data-lista]"))) { E.lista = el.dataset.lista; return render(); }
   if ((el = q("[data-abrir-filtros]"))) return hojaFiltros();
-  if ((el = q("[data-quitar-filtro]"))) { const k = el.dataset.quitarFiltro; if (k === "persona") E.persona = "yo"; else E.extras.delete(k); guardarExtras(); return render(); }
+  if ((el = q("[data-quitar-filtro]"))) { const k = el.dataset.quitarFiltro; if (k === "persona") E.persona = "yo"; else if (k === "orden") ponerOrdenLista("entrega"); else E.extras.delete(k); guardarExtras(); return render(); }
   if ((el = q("[data-cerrar-etapa]"))) { e.stopPropagation(); return alternarCierreEtapa(el.dataset.cerrarEtapa); }
   if ((el = q("[data-reporte]"))) return abrirReporte(el.dataset.reporte);
   if ((el = q("[data-hoy-agrupar]"))) { try { localStorage.setItem("hoy-agrupar", el.dataset.hoyAgrupar); } catch {} return render(); }
@@ -5942,7 +5965,7 @@ function modalNuevaClave() {
 // =====================================================================
 //  ARRANQUE
 // =====================================================================
-const VERSION_APP = "3.73";
+const VERSION_APP = "3.74";
 // Versión nueva instalada: se borran los datos guardados de la anterior.
 // La sesión, el tema y los cambios sin enviar se conservan (nadie tiene que volver a entrar).
 try {
@@ -6035,7 +6058,7 @@ document.addEventListener("touchend", async () => {
 const claveOrden = () => "orden-tareas:" + (E.yo?.id || "");
 E.orden = new Map();
 function aplicarOrden(lista, mapa = E.orden) {
-  if (!mapa?.size || lista.length < 2) return lista;
+  if (!mapa?.size || lista.length < 2 || (E.sinOrdenManual && mapa === E.orden)) return lista;
   const idx = []; lista.forEach((t, i) => { if (mapa.has(t.id)) idx.push(i); });
   if (idx.length < 2) return lista;
   const ord = idx.map((i) => lista[i]).sort((a, b) => mapa.get(a.id) - mapa.get(b.id));
