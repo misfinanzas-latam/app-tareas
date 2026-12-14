@@ -20,10 +20,11 @@
       if (a.modo === "intermedio") { document.documentElement.dataset.modo = "oscuro"; document.documentElement.dataset.tono = "intermedio"; }
       if (a.titulo) document.documentElement.style.setProperty("--esc-tit", a.titulo); } catch (e) {}
   </script>
-  <link rel="stylesheet" href="styles.css?v=3.82" />
+  <link rel="stylesheet" href="styles.css?v=3.83" />
 </head>
 <body>
   <div class="fondo-deco"><i></i><i></i><i></i></div>
+  <div class="luz-tacto" aria-hidden="true"></div>
 
   <!-- Pantalla de carga -->
   <div id="cargando" class="pantalla-centro"><div class="spinner"></div></div>
@@ -125,6 +126,6 @@
   <dialog id="modal"><div id="modal-cuerpo"></div></dialog>
   <div id="aviso" class="aviso"></div>
 
-  <script type="module" src="app.js?v=3.82"></script>
+  <script type="module" src="app.js?v=3.83"></script>
 </body>
 </html>
