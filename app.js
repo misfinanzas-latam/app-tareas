@@ -4798,6 +4798,7 @@ const pintarPuntosChat = (id) => { const t = tarea(id); if (!t) return; const nu
 // Abrir la tarea o su chat la marca como vista (también cuenta como «leída» en Seguimiento)
 async function marcarChatVisto(id) {
   if (!id || !E.yo) return;
+  try { marcarVistoLocal(id); } catch {}
   const c = conteosMap.get(id);
   if (c?.ultimo) { E.misLecturas.set(id, c.ultimo); pintarPuntosChat(id); }
   // v3.97: los mensajes de este chat dejan de contar al instante (la franja, el botón de chats y la burbuja del ícono se actualizan ya)
@@ -5662,10 +5663,18 @@ function contarSinLeer() {
 // ---------- v3.32 · Franja de pendientes: no tiene «cerrar»; se quita sola al leer los mensajes y abrir las tareas ----------
 // (en el teléfono, el «🔔 Recordatorio» se repite cada 5 minutos mientras haya pendientes)
 $("#estado-red").insertAdjacentHTML("afterend", `<div id="franja-pendientes" class="franja-pendientes oculto" role="alert"></div>`);
+// v3.98: lo que abriste en este teléfono se quita al instante de «Novedades» (aunque el reloj del servidor vaya adelantado)
+const vistoLocal = (() => { try { return new Map(Object.entries(JSON.parse(localStorage.getItem("visto-local") || "{}"))); } catch { return new Map(); } })();
+function marcarVistoLocal(id) {
+  const t = tarea(id); if (!t) return;
+  vistoLocal.set(id, t.cambiado || t.creado);
+  try { localStorage.setItem("visto-local", JSON.stringify(Object.fromEntries([...vistoLocal].slice(-300)))); } catch {}
+}
 function tareasSinAbrir() {
   if (!E.yo) return [];
   // v3.72: «sin abrir» = no la has abierto (aunque ya te llegó). Las que creas tú solo cuentan si otra persona las cambió
   return E.tareas.filter((t) => { if (!asignadaA(t, E.yo.id) || hecha(t) || t.archivada || !(Date.parse(t.cambiado || t.creado) > CORTE_CHAT)) return false;
+      if (vistoLocal.get(t.id) && vistoLocal.get(t.id) === (t.cambiado || t.creado)) return false;   // v3.98: ya la abriste en este teléfono y no ha cambiado desde entonces
       const c = estadoLectura(t, E.yo.id, E.lecturas).clase;
       return c === "cambio" || (["sin-leer", "recibida"].includes(c) && t.creado_por !== E.yo.id); })
     .sort((a, b) => Date.parse(b.cambiado || b.creado) - Date.parse(a.cambiado || a.creado));
@@ -5678,32 +5687,50 @@ function puntosSinLeerAlDia() {
 function pintarFranjaPendientes() {
   queueMicrotask(() => { try { puntosSinLeerAlDia(); } catch {} });
   const f = $("#franja-pendientes"); if (!f || !E.yo || !E.iniciado) return;
-  const sa = tareasSinAbrir();
-  const m = sinLeer.total || 0, chats = sinLeer.porTarea?.size || 0, n = sa.length, p = posiblesNuevas().length;
-  f.classList.toggle("oculto", !m && !n && !p);
-  if (!m && !n && f.dataset.antes) cerrarAvisosPendientes();
-  if (!m && !n && !p) { f.dataset.antes = ""; return; }
-  const firma = `${m}|${chats}|${sa.map((t) => t.id).join(",")}|${p}`; if (f.dataset.antes === firma) return; f.dataset.antes = firma;
-  // v3.37: un solo aviso arriba con todo lo pendiente (mensajes, tareas sin abrir y posibles de Freedcamp)
-  f.innerHTML = `<button type="button" class="fp-linea" data-fp-abrir aria-expanded="${f.classList.contains("abierta")}"><span class="fp-ico" aria-hidden="true">🔔</span><span class="fp-txt"><span class="fp-tit">Nuevo para ti:</span> ${[
-      n && `<b>${n}</b> ${n === 1 ? "tarea" : "tareas"}`,
-      m && `<b>${m}</b> ${m === 1 ? "mensaje" : "mensajes"}`,
-      p && `<b>${p}</b> de Freedcamp`].filter(Boolean).join(" · ")}</span><span class="flecha-pl" aria-hidden="true"></span></button>
-    <div class="fp-botones">
-      ${n ? `<div class="fp-lista"><small class="fp-sub">Tareas nuevas o con cambios</small>${sa.slice(0, 5).map((t) => `<button type="button" class="fp-item" data-fp-tarea="${t.id}"><span class="fp-item-tit">${esc(t.titulo)}</span><small>${[t.fecha_limite && formatoFecha(t.fecha_limite), proyecto(t.proyecto_id)?.nombre && esc(proyecto(t.proyecto_id).nombre), estadoLectura(t, E.yo.id, E.lecturas).clase === "cambio" && "con cambios"].filter(Boolean).join(" · ")}</small><span class="fp-ir" aria-hidden="true">›</span></button>`).join("")}${n > 5 ? `<small class="fp-mas">y ${n - 5} más</small>` : ""}</div>` : ""}
-      <div class="fp-acciones">${m ? `<button type="button" class="btn chico" data-fp="chats">💬 Leer ${m === 1 ? "el mensaje" : `los ${m} mensajes`}</button>` : ""}${p ? `<button type="button" class="btn chico" data-fp="posibles">📥 Revisar externas</button>` : ""}</div></div>`;
+  // v3.98: «Novedades» = una tarjeta arriba en Inicio con cada cosa nueva por separado; al tocar una, se abre y se quita
+  const sa = tareasSinAbrir(), p = posiblesNuevas().length;
+  const chats = [...(sinLeer.porTarea || new Map()).entries()].filter(([id]) => tarea(id));
+  const items = [
+    ...sa.map((t) => ({ tipo: "tarea", id: t.id, cuando: t.cambiado || t.creado, t })),
+    ...chats.map(([id, x]) => ({ tipo: "chat", id, cuando: x.ultimo?.creado, t: tarea(id), x })),
+  ].sort((a, b) => Date.parse(b.cuando || 0) - Date.parse(a.cuando || 0));
+  if (p) items.push({ tipo: "posibles", id: "posibles", cuando: "" });
+  const total = items.length;
+  if (!total && f.dataset.antes) cerrarAvisosPendientes();
+  f.classList.toggle("oculto", !total || E.vista !== "inicio");
+  if (!total) { f.dataset.antes = ""; f.innerHTML = ""; return; }
+  const plegada = localStorage.getItem("nov-plegada") === "1", todas = f.dataset.todas === "1";
+  const firma = `${plegada}|${todas}|${items.map((x) => x.tipo + x.id + (x.x?.n || "") + x.cuando).join(",")}`; if (f.dataset.antes === firma) return; f.dataset.antes = firma;
+  const cuandoTxt = (iso) => { if (!iso) return ""; const d = new Date(iso); return isoLocal(d) === hoy() ? horaMsg(iso) : isoLocal(d) === sumarDias(hoy(), -1) ? "Ayer" : fechaCorta(isoLocal(d)); };
+  const fila = (it) => {
+    if (it.tipo === "posibles") return `<button type="button" class="nov-item" data-nov="posibles"><span class="nov-ico" aria-hidden="true">📥</span><span class="nov-txt"><b>${p} ${p === 1 ? "tarea externa" : "tareas externas"} por revisar</b><small>De Freedcamp</small></span><span class="nov-ir" aria-hidden="true">›</span></button>`;
+    const t = it.t, proy = proyecto(t.proyecto_id)?.nombre;
+    if (it.tipo === "chat") { const c = it.x.ultimo, quien = nombreAutor(c).split(" ")[0];
+      const dice = c.texto || (/\.(jpe?g|png|gif|webp|heic)$/i.test(c.foto_path || "") ? "📷 Foto" : "📎 Archivo");
+      return `<button type="button" class="nov-item" data-nov="chat" data-id="${t.id}"><span class="nov-ico chat" aria-hidden="true">💬</span><span class="nov-txt"><b>${esc(t.titulo)}</b><small>${esc(quien)}: ${esc(dice)}</small></span><span class="nov-der"><time>${esc(cuandoTxt(c.creado))}</time>${it.x.n > 1 ? `<span class="nov-n">${it.x.n > 99 ? "99+" : it.x.n}</span>` : `<span class="nov-punto"></span>`}</span></button>`; }
+    const cambio = estadoLectura(t, E.yo.id, E.lecturas).clase === "cambio", de = perfil(t.creado_por)?.nombre?.split(" ")[0];
+    return `<button type="button" class="nov-item" data-nov="tarea" data-id="${t.id}"><span class="nov-ico ${cambio ? "cambio" : "nueva"}" aria-hidden="true">${cambio ? "✏️" : "✨"}</span><span class="nov-txt"><b>${esc(t.titulo)}</b><small>${[cambio ? "Con cambios" : "Tarea nueva", de && t.creado_por !== E.yo.id && `de ${esc(de)}`, proy && esc(proy)].filter(Boolean).join(" · ")}</small></span><span class="nov-der"><time>${esc(cuandoTxt(it.cuando))}</time><span class="nov-punto"></span></span></button>`;
+  };
+  const MAX = 5, vis = todas ? items : items.slice(0, MAX);
+  f.innerHTML = `<button type="button" class="nov-cab" data-nov="plegar" aria-expanded="${!plegada}"><span class="nov-tit">Novedades</span><span class="nov-total">${total}</span><span class="nov-ayuda">${plegada ? "Toca para ver" : "Toca cada una para verla"}</span><span class="flecha-pl" aria-hidden="true"></span></button>
+    ${plegada ? "" : `<div class="nov-lista">${vis.map(fila).join("")}${items.length > MAX ? `<button type="button" class="nov-mas" data-nov="mas">${todas ? "Ver menos" : `Ver ${items.length - MAX} más`}</button>` : ""}</div>`}`;
+  f.classList.toggle("plegada", plegada);
 }
 document.addEventListener("click", (e) => { const b = e.target.closest("[data-mas-persona]"); if (!b) return; e.preventDefault(); e.stopImmediatePropagation(); b.closest(".persona").classList.toggle("abierta"); }, true);
 // v3.54: «Duplicar» va junto a Imprimir y Editar (ya no ocupa una fila sola)
 document.addEventListener("click", (e) => { if (e.target.closest("[data-duplicar-vt]")) $("#duplicar-tarea")?.click(); });
 $("#franja-pendientes").addEventListener("click", (e) => {
-  // v3.60: cada tarea sin abrir se abre directo desde la lista; si ya no está pendiente, el aviso se actualiza
-  const it = e.target.closest("[data-fp-tarea]");
-  if (it) { const t = tarea(it.dataset.fpTarea), f = $("#franja-pendientes"); f.dataset.antes = ""; f.classList.remove("abierta");
-    if (t) modalTarea(t); else aviso("Esa tarea ya no está pendiente"); pintarFranjaPendientes(); return; }
-  if (e.target.closest("[data-fp-abrir]")) { const f = $("#franja-pendientes"); f.classList.toggle("abierta"); e.target.closest("[data-fp-abrir]").setAttribute("aria-expanded", f.classList.contains("abierta")); return; }
-  const b = e.target.closest("[data-fp]"); if (!b) return;
-  if (b.dataset.fp === "chats") abrirBandeja(); else if (b.dataset.fp === "posibles") location.hash = "posibles";
+  // v3.98: cada novedad se abre por separado y se quita de la tarjeta al instante
+  const b = e.target.closest("[data-nov]"); if (!b) return;
+  const f = $("#franja-pendientes"), q = b.dataset.nov;
+  if (q === "plegar") { localStorage.setItem("nov-plegada", localStorage.getItem("nov-plegada") === "1" ? "0" : "1"); f.dataset.antes = ""; return pintarFranjaPendientes(); }
+  if (q === "mas") { f.dataset.todas = f.dataset.todas === "1" ? "" : "1"; f.dataset.antes = ""; return pintarFranjaPendientes(); }
+  if (q === "posibles") { location.hash = "posibles"; return; }
+  const t = tarea(b.dataset.id);
+  b.classList.add("saliendo");
+  if (!t) { aviso("Esa tarea ya no está disponible"); f.dataset.antes = ""; return pintarFranjaPendientes(); }
+  if (q === "chat") abrirChat(t); else { marcarVistoLocal(t.id); modalTarea(t); }
+  f.dataset.antes = ""; setTimeout(pintarFranjaPendientes, 180);
 });
 // El aviso «🔔 Recordatorio» abre aquí: primero los mensajes sin leer; si no hay, la tarea sin abrir más reciente
 function abrirPendientes(intento = 0) {
@@ -6357,7 +6384,7 @@ function modalNuevaClave() {
 // =====================================================================
 //  ARRANQUE
 // =====================================================================
-const VERSION_APP = "3.97";
+const VERSION_APP = "3.98";
 // Versión nueva instalada: se borran los datos guardados de la anterior.
 // La sesión, el tema y los cambios sin enviar se conservan (nadie tiene que volver a entrar).
 try {
