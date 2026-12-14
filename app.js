@@ -1159,7 +1159,7 @@ function filaTarea(t, opc = {}) {
   const puedeMarcar = puedeEditar(t);
   return `<div class="tarea fila-std ${hecha(t) ? "completa" : ""} ${opc.sub ? "sub" : ""} ${claseEstado(t)} ${t.freedcamp_id ? "es-fc" : ""}" data-id="${t.id}">
     <button class="check p${t.prioridad} ${hecha(t) ? "hecho" : t.estado === "en_progreso" ? "en-prog" : ""}" ${puedeMarcar ? `data-check="${t.id}"` : "disabled"} title="${hecha(t) ? "Reabrir" : t.estado === "en_progreso" ? "En progreso · toca para completarla" : "1 toque: en progreso · 2 toques: completada"}">✓</button>
-    <div class="tarea-cuerpo"><div class="tarea-titulo">${esc(t.titulo)}</div>${filaMeta(meta)}</div>
+    <div class="tarea-cuerpo"><div class="tarea-titulo">${esRecien(t) ? `<span class="et-nueva">Nueva</span>` : ""}${esc(t.titulo)}</div>${filaMeta(meta)}</div>
     ${avatares2(t)}${botonChat(t)}<span class="asa" data-asa aria-label="Arrastrar para ordenar"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 6h.01M8 12h.01M8 18h.01M16 6h.01M16 12h.01M16 18h.01"/></svg></span>
     ${puedeMarcar ? `<div class="acciones-desliza">${puedePosponer(t) ? `<button data-desliza="manana" aria-label="Pasar a mañana"><span>→</span>Mañana</button>` : ""}${puedeBorrarT(t) ? `<button data-desliza="eliminar" class="rojo" aria-label="Eliminar"><span>🗑</span>Eliminar</button>` : ""}</div>` : ""}
   </div>`;
@@ -1364,7 +1364,7 @@ function barraFiltros(modo, n, nVenc) {
   const previo = orden.indexOf(E.segPrevio ?? modo); E.segPrevio = modo;
   const seg = (k, txt, c) => `<button type="button" class="${modo === k ? "activo" : ""}" data-lista="${k}" aria-pressed="${modo === k}">${txt}${c ? `<b>${c}</b>` : ""}</button>`;
   const otraPersona = esAdmin() && E.persona && E.persona !== "yo";
-  const llegada = E.ordenLista === "llegada";
+  const llegada = E.ordenLista === "llegada" && modo === "todas";
   const lejanas = !llegada && E.lejanasPrimero;
   const activos = E.extras.size + (otraPersona ? 1 : 0) + (llegada ? 1 : 0) + (lejanas ? 1 : 0);
   const chips = [
@@ -1397,9 +1397,10 @@ function pintarMenuFiltros() {
   const m = $("#menu-filtros"); if (!m) return;
   const quien = E.persona === "todos" ? "Todo el equipo" : E.persona && E.persona !== "yo" ? esc(perfil(E.persona)?.nombre.split(" ")[0] || "") : "Mías";
   const algo = E.extras.size || E.ordenLista !== "entrega" || E.lejanasPrimero || (esAdmin() && E.persona && E.persona !== "yo");
-  const inv = E.ordenLista === "llegada" ? E.nuevasPrimero : E.lejanasPrimero;
-  const frase = E.ordenLista === "llegada" ? (inv ? "Lo más nuevo va arriba" : "Lo más viejo va arriba") : (inv ? "Lo que vence después va arriba" : "Lo que vence antes va arriba");
-  m.innerHTML = `<div class="mf-orden-fila"><div class="mf-seg" style="--i:${E.ordenLista === "llegada" ? 1 : 0}"><button type="button" data-orden-lista="entrega" class="${E.ordenLista === "entrega" ? "activo" : ""}">Fecha límite</button><button type="button" data-orden-lista="llegada" class="${E.ordenLista === "llegada" ? "activo" : ""}">Fecha de creación</button></div>
+  const enTodo = (E.lista || "hoy") === "todas", porCreacion = enTodo && E.ordenLista === "llegada";
+  const inv = porCreacion ? E.nuevasPrimero : E.lejanasPrimero;
+  const frase = porCreacion ? (inv ? "Lo más nuevo va arriba" : "Lo más viejo va arriba") : (inv ? "Lo que vence después va arriba" : "Lo que vence antes va arriba");
+  m.innerHTML = `<div class="mf-orden-fila">${enTodo ? `<div class="mf-seg" style="--i:${porCreacion ? 1 : 0}"><button type="button" data-orden-lista="entrega" class="${porCreacion ? "" : "activo"}">Fecha límite</button><button type="button" data-orden-lista="llegada" class="${porCreacion ? "activo" : ""}">Fecha de creación</button></div>` : `<div class="mf-solo">Ordenado por <b>fecha límite</b></div>`}
       <button type="button" class="mf-flechas ${inv ? "inv" : ""}" data-invertir aria-label="Voltear el orden" title="Voltear el orden"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="f-arriba" d="M8 20V5M4 9l4-4 4 4"/><path class="f-abajo" d="M16 4v15M12 15l4 4 4-4"/></svg></button></div>
     <p class="mf-ayuda">${frase}</p>
     <div class="mf-chips">${Object.entries(EXTRAS_CORTO).map(([k, v]) => `<button type="button" data-extra="${k}" class="${E.extras.has(k) ? "activo" : ""}" aria-pressed="${E.extras.has(k)}">${v}</button>`).join("")}</div>
@@ -1412,7 +1413,7 @@ function pintarMenuFiltros() {
   m.onclick = (e) => {
     const o = e.target.closest("[data-orden-lista]");
     if (o) { ponerOrdenLista(o.dataset.ordenLista); render(); return pintarMenuFiltros(); }
-    if (e.target.closest("[data-invertir]")) { E.ordenLista === "llegada" ? ponerNuevasPrimero(!E.nuevasPrimero) : ponerLejanasPrimero(!E.lejanasPrimero); navigator.vibrate?.(6); render(); return pintarMenuFiltros(); }
+    if (e.target.closest("[data-invertir]")) { E.ordenLista === "llegada" && (E.lista || "hoy") === "todas" ? ponerNuevasPrimero(!E.nuevasPrimero) : ponerLejanasPrimero(!E.lejanasPrimero); navigator.vibrate?.(6); render(); return pintarMenuFiltros(); }
     const c = e.target.closest("[data-extra]");
     if (c) { const k = c.dataset.extra; E.extras.has(k) ? E.extras.delete(k) : E.extras.add(k); guardarExtras(); render(); return pintarMenuFiltros(); }
     if (e.target.closest("[data-mf-personas]")) { const l = $(".mf-personas", m), f = e.target.closest("[data-mf-personas]"); l.hidden = !l.hidden; f.classList.toggle("abierta", !l.hidden); return; }
@@ -1443,14 +1444,13 @@ function vistaInicio() {
   const modo = E.lista || "hoy";
   const quien = esAdmin() && E.persona !== "yo" ? (E.persona === "todos" ? "Todo el equipo" : esc(perfil(E.persona)?.nombre || "")) : "";
   titulo(`<span class="saludo">${quien || `Hola, ${esc(E.yo.nombre.split(" ")[0])}`}</span> <span class="subt fecha-hoy">${new Date().toLocaleDateString("es", { weekday: innerWidth < 430 ? "short" : "long", day: "numeric", month: "short" }).replace(/\./g, "")}</span>`);
-  const llegada = E.ordenLista === "llegada";
+  const llegada = E.ordenLista === "llegada" && (E.lista || "hoy") === "todas";   // v3.80: por creación solo en «Todo»
   const inv = !llegada && E.lejanasPrimero;   // v3.78: «Por vencimiento» al revés (las más lejanas primero)
   E.sinOrdenManual = llegada || inv; queueMicrotask(() => (E.sinOrdenManual = false));   // con un orden elegido no se usa tu orden arrastrado
   const pendTodas = (llegada ? porLlegada : inv ? (l) => ordenar(l).reverse() : ordenar)(tareasDelFiltro().filter((t) => !hecha(t) && pasaExtras(t, h)));
   const unir = (partes) => (inv ? [...partes].reverse() : partes).join("");
   // v3.68: «Recién agregadas» arriba; al abrirlas pasan a su lugar normal
-  const recien = pendTodas.filter(esRecien), idsRecien = new Set(recien.map((t) => t.id));
-  const pend = pendTodas.filter((t) => !idsRecien.has(t.id));
+  const pend = pendTodas;
   const activas = pend.filter(yaInicio);
   const venc = activas.filter((t) => t.fecha_limite && t.fecha_limite < h);
   const activasT = pendTodas.filter(yaInicio);
@@ -1493,7 +1493,7 @@ function vistaInicio() {
   } else {
     cuerpo = grupo("Sin fecha", activas.filter((t) => !t.fecha_limite)) || vacio("👍", "Todas tus tareas tienen fecha.");
   }
-  if (recien.length) cuerpo = grupo("✨ Recién agregadas", recien, {}, "recien") + (cuerpo.includes('class="vacio') ? "" : cuerpo);
+  // v3.80: ya no hay sección aparte; las nuevas quedan en su lugar con la etiqueta «Nueva» y se avisan arriba en «Nuevo para ti»
   const proys = modo === "hoy" ? E.proyectos.filter((p) => !p.archivado && p.estado === "activo" && puedeVerProyecto(p.id)) : [];
   const nPosibles = posiblesNuevas().length;
   contenido(`${tarjetaRiesgo()}
@@ -3865,7 +3865,7 @@ function mostrarPrevia(fc) {
 function abrirModal(html) { $("#modal-cuerpo").innerHTML = html; if (!modal.open) modal.showModal(); }
 function cerrarModal() { modal.close(); }
 // El evento "close" llega después; si ya se abrió otro modal, no se borra
-modal.addEventListener("close", () => { if (!modal.open) { modalTareaId = null; $("#modal-cuerpo").innerHTML = ""; } setTimeout(() => { try { pintarFranjaPendientes(); if ($(".grupo h3.recien") && !modal.open && !document.body.matches(".modo-sel, .modo-orden")) render(); } catch {} }, 250); });
+modal.addEventListener("close", () => { if (!modal.open) { modalTareaId = null; $("#modal-cuerpo").innerHTML = ""; } setTimeout(() => { try { pintarFranjaPendientes(); if ($(".et-nueva") && !modal.open && !document.body.matches(".modo-sel, .modo-orden")) render(); } catch {} }, 250); });
 modal.addEventListener("click", (e) => { if (e.target === modal) cerrarModal(); });
 const PALETA = ["#ffb300", "#f97316", "#ef4444", "#ec4899", "#8b5cf6", "#3b82f6", "#06b6d4", "#10b981", "#84cc16", "#64748b"];
 const selectorColor = (valor = "#ffb300") => `<div class="colores">${PALETA.map((c) => `<label class="color-op" style="--c:${c}"><input type="radio" name="color_op" value="${c}" ${valor.toLowerCase() === c ? "checked" : ""}/><span></span></label>`).join("")}
@@ -4577,7 +4577,7 @@ document.addEventListener("visibilitychange", () => { if (!document.hidden) setT
 function refrescarAvisosLectura(id) {
   try { pintarFranjaPendientes(); } catch {}
   navigator.serviceWorker?.getRegistration?.().then((r) => r?.getNotifications?.()).then((ns) => (ns || []).filter((n) => n.tag === id || (n.data?.url || "").includes(id)).forEach((n) => n.close())).catch(() => {});
-  if (E.vista === "inicio" && !modal.open && !document.body.matches(".modo-sel, .modo-orden") && document.querySelector(`.grupo:has(> h3.recien) [data-id="${id}"]`)) render();
+  if (E.vista === "inicio" && !modal.open && !document.body.matches(".modo-sel, .modo-orden") && document.querySelector(`.tarea[data-id="${id}"] .et-nueva`)) render();
 }
 // Barra de la ventana de la tarea: muestra el último mensaje y abre el chat
 function lanzadorChatHTML(t) {
@@ -5119,7 +5119,8 @@ $("#filtro-persona").insertAdjacentHTML("afterend", `<button type="button" class
 document.body.insertAdjacentHTML("beforeend", `<dialog id="notas-dlg" class="notas-dlg" aria-labelledby="notas-titulo">
   <div class="nd-cab"><button type="button" class="chat-cerrar" data-nd-cerrar aria-label="Cerrar">${ICO_CHAT.atras}</button>
     <div class="nd-tit"><strong id="notas-titulo">Mis notas</strong><small id="notas-cuenta"></small></div>
-    <button type="button" class="btn chico no-invitado" id="nota-visita" title="Nota de visita">📋 Visita</button><button type="button" class="btn primario chico" id="nota-nueva">＋ Nota</button></div>
+    <div class="nota-mas-caja"><button type="button" class="btn primario chico" id="nota-mas" aria-haspopup="menu" aria-expanded="false">＋ Nota</button>
+      <div class="nota-menu" id="nota-menu" role="menu" hidden><button type="button" role="menuitem" id="nota-nueva"><b>📝 Nota rápida</b><small>Solo para ti</small></button><button type="button" role="menuitem" class="no-invitado" id="nota-visita"><b>📋 Nota de visita</b><small>Se guarda como tarea para el equipo</small></button></div></div></div>
   <div class="nd-buscar"><input type="search" id="notas-buscar" placeholder="Buscar en mis notas…" aria-label="Buscar en mis notas" /></div>
   <div class="nd-tablero" id="notas-tablero"></div>
   <p class="ayuda nd-ayuda">📌 = nota flotante: queda sobre la pantalla, la mueves arrastrando su borde de arriba y se vuelve transparente cuando no la usas. Solo tú ves tus notas.</p>
@@ -5158,6 +5159,10 @@ $("#btn-notas").addEventListener("click", abrirNotas);
 $("#nota-visita").addEventListener("click", () => { notasDlg.close(); modalNotaVisita(); });
 notasDlg.addEventListener("click", (e) => { if (e.target === notasDlg || e.target.closest("[data-nd-cerrar]")) notasDlg.close(); });
 $("#notas-buscar").addEventListener("input", pintarNotas);
+// v3.80: «＋ Nota» abre un menú con las dos plantillas
+$("#nota-mas").addEventListener("click", (e) => { e.stopPropagation(); const m = $("#nota-menu"); m.hidden = !m.hidden; e.currentTarget.setAttribute("aria-expanded", !m.hidden); });
+notasDlg.addEventListener("click", (e) => { if (!e.target.closest(".nota-mas-caja")) { $("#nota-menu").hidden = true; $("#nota-mas").setAttribute("aria-expanded", "false"); } });
+$("#nota-menu").addEventListener("click", () => { setTimeout(() => { $("#nota-menu").hidden = true; $("#nota-mas").setAttribute("aria-expanded", "false"); }, 0); });
 $("#nota-nueva").addEventListener("click", async () => {
   if (E.notas.length >= 100) return aviso("Llegaste al máximo de 100 notas. Borra alguna para crear otra.", true);
   const colores = Object.keys(COLORES_NOTA), color = colores[E.notas.length % colores.length];
@@ -5388,12 +5393,12 @@ function pintarFranjaPendientes() {
   if (!m && !n && !p) { f.dataset.antes = ""; return; }
   const firma = `${m}|${chats}|${sa.map((t) => t.id).join(",")}|${p}`; if (f.dataset.antes === firma) return; f.dataset.antes = firma;
   // v3.37: un solo aviso arriba con todo lo pendiente (mensajes, tareas sin abrir y posibles de Freedcamp)
-  f.innerHTML = `<button type="button" class="fp-linea" data-fp-abrir aria-expanded="${f.classList.contains("abierta")}"><span class="fp-ico" aria-hidden="true">🔔</span><span class="fp-txt">${[
+  f.innerHTML = `<button type="button" class="fp-linea" data-fp-abrir aria-expanded="${f.classList.contains("abierta")}"><span class="fp-ico" aria-hidden="true">🔔</span><span class="fp-txt"><span class="fp-tit">Nuevo para ti:</span> ${[
+      n && `<b>${n}</b> ${n === 1 ? "tarea" : "tareas"}`,
       m && `<b>${m}</b> ${m === 1 ? "mensaje" : "mensajes"}`,
-      n && `<b>${n}</b> ${n === 1 ? "tarea sin abrir" : "tareas sin abrir"}`,
       p && `<b>${p}</b> de Freedcamp`].filter(Boolean).join(" · ")}</span><span class="flecha-pl" aria-hidden="true"></span></button>
     <div class="fp-botones">
-      ${n ? `<div class="fp-lista"><small class="fp-sub">Tareas sin abrir</small>${sa.slice(0, 5).map((t) => `<button type="button" class="fp-item" data-fp-tarea="${t.id}"><span class="fp-item-tit">${esc(t.titulo)}</span><small>${[t.fecha_limite && formatoFecha(t.fecha_limite), proyecto(t.proyecto_id)?.nombre && esc(proyecto(t.proyecto_id).nombre), estadoLectura(t, E.yo.id, E.lecturas).clase === "cambio" && "con cambios"].filter(Boolean).join(" · ")}</small><span class="fp-ir" aria-hidden="true">›</span></button>`).join("")}${n > 5 ? `<small class="fp-mas">y ${n - 5} más</small>` : ""}</div>` : ""}
+      ${n ? `<div class="fp-lista"><small class="fp-sub">Tareas nuevas o con cambios</small>${sa.slice(0, 5).map((t) => `<button type="button" class="fp-item" data-fp-tarea="${t.id}"><span class="fp-item-tit">${esc(t.titulo)}</span><small>${[t.fecha_limite && formatoFecha(t.fecha_limite), proyecto(t.proyecto_id)?.nombre && esc(proyecto(t.proyecto_id).nombre), estadoLectura(t, E.yo.id, E.lecturas).clase === "cambio" && "con cambios"].filter(Boolean).join(" · ")}</small><span class="fp-ir" aria-hidden="true">›</span></button>`).join("")}${n > 5 ? `<small class="fp-mas">y ${n - 5} más</small>` : ""}</div>` : ""}
       <div class="fp-acciones">${m ? `<button type="button" class="btn chico" data-fp="chats">💬 Leer ${m === 1 ? "el mensaje" : `los ${m} mensajes`}</button>` : ""}${p ? `<button type="button" class="btn chico" data-fp="posibles">📥 Revisar externas</button>` : ""}</div></div>`;
 }
 document.addEventListener("click", (e) => { const b = e.target.closest("[data-mas-persona]"); if (!b) return; e.preventDefault(); e.stopImmediatePropagation(); b.closest(".persona").classList.toggle("abierta"); }, true);
@@ -6004,7 +6009,7 @@ function modalNuevaClave() {
 // =====================================================================
 //  ARRANQUE
 // =====================================================================
-const VERSION_APP = "3.79";
+const VERSION_APP = "3.80";
 // Versión nueva instalada: se borran los datos guardados de la anterior.
 // La sesión, el tema y los cambios sin enviar se conservan (nadie tiene que volver a entrar).
 try {
