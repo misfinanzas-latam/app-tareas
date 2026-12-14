@@ -1340,7 +1340,7 @@ const EXTRAS = { vencidas: "⚠️ Vencidas", alta: "🚩 Urgentes y altas", sin
 E.extras = (() => { try { return new Set(JSON.parse(localStorage.getItem("filtros-extra") || "[]").filter((k) => EXTRAS[k])); } catch { return new Set(); } })();
 function guardarExtras() { try { localStorage.setItem("filtros-extra", JSON.stringify([...E.extras])); } catch {} }
 // v3.74 · Orden de la lista: por fecha de entrega (la más próxima primero) o por orden de llegada (de la primera a la última agregada)
-const ORDENES = { entrega: ["📅", "Fecha de entrega", "La más próxima primero"], llegada: ["🕓", "Orden de llegada", "De la primera a la última agregada"] };
+const ORDENES = { entrega: ["📅", "Por vencimiento", "Las que vencen primero"], llegada: ["➕", "Por creación", "De la más antigua a la más nueva"] };
 E.ordenLista = (() => { try { const v = localStorage.getItem("orden-lista"); return ORDENES[v] ? v : "entrega"; } catch { return "entrega"; } })();
 function ponerOrdenLista(v) { E.ordenLista = ORDENES[v] ? v : "entrega"; try { localStorage.setItem("orden-lista", E.ordenLista); } catch {} document.body.classList.toggle("orden-llegada", E.ordenLista === "llegada"); }
 ponerOrdenLista(E.ordenLista);
@@ -1362,7 +1362,7 @@ function barraFiltros(modo, n, nVenc) {
   const llegada = E.ordenLista === "llegada";
   const activos = E.extras.size + (otraPersona ? 1 : 0) + (llegada ? 1 : 0);
   const chips = [
-    llegada ? `<button type="button" class="chip-filtro orden" data-quitar-filtro="orden">🕓 Orden de llegada <span aria-hidden="true">✕</span></button>` : "",
+    llegada ? `<button type="button" class="chip-filtro orden" data-quitar-filtro="orden">➕ Por creación <span aria-hidden="true">✕</span></button>` : "",
     otraPersona ? `<button type="button" class="chip-filtro" data-quitar-filtro="persona">${E.persona === "todos" ? "👥 Todo el equipo" : `${avatar(perfil(E.persona))} ${esc(perfil(E.persona)?.nombre.split(" ")[0] || "")}`} <span aria-hidden="true">✕</span></button>` : "",
     ...[...E.extras].map((k) => `<button type="button" class="chip-filtro" data-quitar-filtro="${k}">${EXTRAS[k]} <span aria-hidden="true">✕</span></button>`),
   ].join("");
@@ -1390,7 +1390,8 @@ function pintarMenuFiltros() {
   const m = $("#menu-filtros"); if (!m) return;
   const quien = E.persona === "todos" ? "Todo el equipo" : E.persona && E.persona !== "yo" ? esc(perfil(E.persona)?.nombre.split(" ")[0] || "") : "Mías";
   const algo = E.extras.size || E.ordenLista !== "entrega" || (esAdmin() && E.persona && E.persona !== "yo");
-  m.innerHTML = `<div class="mf-seg" style="--i:${E.ordenLista === "llegada" ? 1 : 0}"><button type="button" data-orden-lista="entrega" class="${E.ordenLista === "entrega" ? "activo" : ""}">📅 Por entrega</button><button type="button" data-orden-lista="llegada" class="${E.ordenLista === "llegada" ? "activo" : ""}">🕓 Por llegada</button></div>
+  m.innerHTML = `<div class="mf-seg" style="--i:${E.ordenLista === "llegada" ? 1 : 0}"><button type="button" data-orden-lista="entrega" class="${E.ordenLista === "entrega" ? "activo" : ""}">📅 Por vencimiento</button><button type="button" data-orden-lista="llegada" class="${E.ordenLista === "llegada" ? "activo" : ""}">➕ Por creación</button></div>
+    <p class="mf-ayuda">${E.ordenLista === "llegada" ? "Las creadas hace más tiempo van arriba" : "Las que vencen más pronto van arriba"}</p>
     <div class="mf-chips">${Object.entries(EXTRAS_CORTO).map(([k, v]) => `<button type="button" data-extra="${k}" class="${E.extras.has(k) ? "activo" : ""}" aria-pressed="${E.extras.has(k)}">${v}</button>`).join("")}</div>
     ${esAdmin() ? `<button type="button" class="mf-fila" data-mf-personas>👤 Ver tareas de <b>${quien}</b><svg class="mf-flecha" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></button>
       <div class="mf-personas" hidden>
@@ -1462,7 +1463,7 @@ function vistaInicio() {
     }
     cuerpo ||= vacio("🗓️", "Nada para los próximos 7 días.");
   } else if (modo === "todas" && llegada) {
-    cuerpo = grupo("🕓 De la primera a la última agregada", activas) + grupo("⏳ Empiezan más adelante", pend.filter((t) => !yaInicio(t)))
+    cuerpo = grupo("➕ Por creación · de la más antigua a la más nueva", activas) + grupo("⏳ Empiezan más adelante", pend.filter((t) => !yaInicio(t)))
       || vacio("✨", "No hay tareas pendientes.");
   } else if (modo === "todas") {
     const fut = activas.filter((t) => t.fecha_limite && t.fecha_limite > lim);
@@ -5989,7 +5990,7 @@ function modalNuevaClave() {
 // =====================================================================
 //  ARRANQUE
 // =====================================================================
-const VERSION_APP = "3.75";
+const VERSION_APP = "3.76";
 // Versión nueva instalada: se borran los datos guardados de la anterior.
 // La sesión, el tema y los cambios sin enviar se conservan (nadie tiene que volver a entrar).
 try {
