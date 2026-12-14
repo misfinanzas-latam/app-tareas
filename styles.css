@@ -2727,3 +2727,15 @@ body.orden-llegada .tarea.fila-std > .asa { visibility: hidden; }
 :root[data-modo="oscuro"][data-fondo="aurora"] .grupo,
 :root[data-modo="oscuro"][data-fondo="aurora"] .cal2-cab { background: color-mix(in srgb, var(--superficie) 88%, transparent); -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px); }
 @media (prefers-reduced-motion: reduce) { .fondo-deco i, .luz-tacto { transition: none !important; animation: none !important; } }
+/* v3.87 · Secciones plegables, agrupar por carpeta y filtro «Sin leer» */
+.grupo.plegable > h3 { cursor: pointer; user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent; }
+.grupo.plegable > h3 .pl-flecha { width: 15px; height: 15px; flex: none; fill: none; stroke: currentColor; stroke-width: 2.6; stroke-linecap: round; stroke-linejoin: round; transform: rotate(90deg); transition: transform .22s ease; opacity: .7; margin-right: -.15rem; }
+.grupo.plegado > h3 .pl-flecha { transform: rotate(0); }
+.grupo.plegado > h3 { border-bottom-color: transparent; padding-bottom: .2rem; margin-bottom: 0; }
+.grupo.plegado { padding-bottom: .55rem; }
+.grupo.plegable > h3:active { opacity: .7; }
+.grupo > h3.carpeta { text-transform: none; letter-spacing: 0; font-size: .92rem; color: var(--texto); }
+.punto-carpeta { width: 10px; height: 10px; border-radius: 3px; flex: none; display: inline-block; }
+.mf-agrupar { display: flex; align-items: center; gap: .5rem; margin-bottom: .55rem; padding-bottom: .55rem; border-bottom: 1px solid var(--borde); }
+.mf-agrupar > span { font-size: .78rem; font-weight: 700; color: var(--texto-2); white-space: nowrap; }
+.mf-agrupar .mf-seg { flex: 1; }
