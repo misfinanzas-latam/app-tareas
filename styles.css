@@ -2743,3 +2743,17 @@ body.orden-llegada .tarea.fila-std > .asa { visibility: hidden; }
 .punto-nuevo { width: 7px; height: 7px; border-radius: 50%; background: #ef4444; display: inline-block; flex: none; box-shadow: 0 0 0 2px color-mix(in srgb, #ef4444 22%, transparent); }
 .filtros.v374 .punto-nuevo { width: 6px; height: 6px; margin: 0 0 .5rem -.2rem; vertical-align: top; }
 .grupo > h3 .punto-nuevo { margin-left: -.15rem; }
+/* v3.90 · Google Calendar */
+.gcal-invita { padding: .85rem .9rem !important; }
+.gcal-invita .gi-fila { display: flex; gap: .7rem; align-items: center; }
+.gcal-invita .gi-fila b { display: block; font-size: .98rem; }
+.gcal-invita .gi-fila small { color: var(--texto-2); font-size: .82rem; }
+.gcal-invita .gi-botones { display: flex; justify-content: flex-end; gap: .5rem; margin-top: .55rem; }
+.btn-gcal { display: inline-flex; align-items: center; gap: .5rem; }
+.ico-gcal { flex: none; }
+.gcal-ok { display: flex; gap: .65rem; align-items: center; padding: .6rem .75rem; border-radius: 12px; background: color-mix(in srgb, #22c55e 12%, transparent); margin-bottom: .4rem; }
+.gcal-ok .gcal-ico { width: 26px; height: 26px; border-radius: 50%; background: #22c55e; color: #fff; display: grid; place-items: center; font-weight: 800; }
+.gcal-ok small { display: block; color: var(--texto-2); }
+.gcal-otra { margin-top: .9rem; }
+.gcal-otra summary { cursor: pointer; font-size: .85rem; color: var(--texto-2); font-weight: 600; }
+.aviso-linea { background: color-mix(in srgb, #f59e0b 14%, transparent); border-radius: 10px; padding: .45rem .6rem; font-size: .85rem; }
