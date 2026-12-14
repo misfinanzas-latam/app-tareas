@@ -1364,7 +1364,7 @@ function barraFiltros(modo, n, nVenc) {
   const previo = orden.indexOf(E.segPrevio ?? modo); E.segPrevio = modo;
   const seg = (k, txt, c) => `<button type="button" class="${modo === k ? "activo" : ""}" data-lista="${k}" aria-pressed="${modo === k}">${txt}${c ? `<b>${c}</b>` : ""}</button>`;
   const otraPersona = esAdmin() && E.persona && E.persona !== "yo";
-  const llegada = E.ordenLista === "llegada" && modo === "todas";
+  const llegada = E.ordenLista === "llegada";
   const lejanas = !llegada && E.lejanasPrimero;
   const activos = E.extras.size + (otraPersona ? 1 : 0) + (llegada ? 1 : 0) + (lejanas ? 1 : 0);
   const chips = [
@@ -1397,7 +1397,7 @@ function pintarMenuFiltros() {
   const m = $("#menu-filtros"); if (!m) return;
   const quien = E.persona === "todos" ? "Todo el equipo" : E.persona && E.persona !== "yo" ? esc(perfil(E.persona)?.nombre.split(" ")[0] || "") : "Mías";
   const algo = E.extras.size || E.ordenLista !== "entrega" || E.lejanasPrimero || (esAdmin() && E.persona && E.persona !== "yo");
-  const enTodo = (E.lista || "hoy") === "todas", porCreacion = enTodo && E.ordenLista === "llegada";
+  const enTodo = true, porCreacion = E.ordenLista === "llegada";   // v3.82: fecha de creación en todas las listas
   const inv = porCreacion ? E.nuevasPrimero : E.lejanasPrimero;
   const frase = porCreacion ? (inv ? "Lo más nuevo va arriba" : "Lo más viejo va arriba") : (inv ? "Lo que vence después va arriba" : "Lo que vence antes va arriba");
   m.innerHTML = `<div class="mf-orden-fila">${enTodo ? `<div class="mf-seg" style="--i:${porCreacion ? 1 : 0}"><button type="button" data-orden-lista="entrega" class="${porCreacion ? "" : "activo"}">Fecha límite</button><button type="button" data-orden-lista="llegada" class="${porCreacion ? "activo" : ""}">Fecha de creación</button></div>` : `<div class="mf-solo">Ordenado por <b>fecha límite</b></div>`}
@@ -1413,7 +1413,7 @@ function pintarMenuFiltros() {
   m.onclick = (e) => {
     const o = e.target.closest("[data-orden-lista]");
     if (o) { ponerOrdenLista(o.dataset.ordenLista); render(); return pintarMenuFiltros(); }
-    if (e.target.closest("[data-invertir]")) { E.ordenLista === "llegada" && (E.lista || "hoy") === "todas" ? ponerNuevasPrimero(!E.nuevasPrimero) : ponerLejanasPrimero(!E.lejanasPrimero); navigator.vibrate?.(6); render(); return pintarMenuFiltros(); }
+    if (e.target.closest("[data-invertir]")) { E.ordenLista === "llegada" ? ponerNuevasPrimero(!E.nuevasPrimero) : ponerLejanasPrimero(!E.lejanasPrimero); navigator.vibrate?.(6); render(); return pintarMenuFiltros(); }
     const c = e.target.closest("[data-extra]");
     if (c) { const k = c.dataset.extra; E.extras.has(k) ? E.extras.delete(k) : E.extras.add(k); guardarExtras(); render(); return pintarMenuFiltros(); }
     if (e.target.closest("[data-mf-personas]")) { const l = $(".mf-personas", m), f = e.target.closest("[data-mf-personas]"); l.hidden = !l.hidden; f.classList.toggle("abierta", !l.hidden); return; }
@@ -1444,7 +1444,7 @@ function vistaInicio() {
   const modo = E.lista || "hoy";
   const quien = esAdmin() && E.persona !== "yo" ? (E.persona === "todos" ? "Todo el equipo" : esc(perfil(E.persona)?.nombre || "")) : "";
   titulo(`<span class="saludo">${quien || `Hola, ${esc(E.yo.nombre.split(" ")[0])}`}</span> <span class="subt fecha-hoy">${new Date().toLocaleDateString("es", { weekday: innerWidth < 430 ? "short" : "long", day: "numeric", month: "short" }).replace(/\./g, "")}</span>`);
-  const llegada = E.ordenLista === "llegada" && (E.lista || "hoy") === "todas";   // v3.80: por creación solo en «Todo»
+  const llegada = E.ordenLista === "llegada";   // v3.82: por creación en Hoy, Semana y Todo
   const inv = !llegada && E.lejanasPrimero;   // v3.78: «Por vencimiento» al revés (las más lejanas primero)
   E.sinOrdenManual = llegada || inv; queueMicrotask(() => (E.sinOrdenManual = false));   // con un orden elegido no se usa tu orden arrastrado
   const pendTodas = (llegada ? porLlegada : inv ? (l) => ordenar(l).reverse() : ordenar)(tareasDelFiltro().filter((t) => !hecha(t) && pasaExtras(t, h)));
@@ -6086,7 +6086,7 @@ function modalNuevaClave() {
 // =====================================================================
 //  ARRANQUE
 // =====================================================================
-const VERSION_APP = "3.81";
+const VERSION_APP = "3.82";
 // Versión nueva instalada: se borran los datos guardados de la anterior.
 // La sesión, el tema y los cambios sin enviar se conservan (nadie tiene que volver a entrar).
 try {
