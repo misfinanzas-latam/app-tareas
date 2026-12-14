@@ -2689,3 +2689,41 @@ body.orden-llegada .tarea.fila-std > .asa { visibility: hidden; }
 .cm-dia.sel .cm-puntos i { background: #fff; }
 .cm-leyenda { display: flex; justify-content: center; gap: .9rem; margin-top: .45rem; font-size: .7rem; color: var(--texto-2); }
 .cm-leyenda i { margin-right: .3rem; width: 7px; height: 7px; vertical-align: 1px; }
+/* v3.83 · Fondo «Aurora»: gris azulado con manchas de color que reaccionan al toque (claro) y luz al tocar (oscuro) */
+:root { --tx: 50vw; --ty: 50vh; --dx: 0; --dy: 0; }
+.luz-tacto { display: none; }
+:root[data-fondo="aurora"]:not([data-modo="oscuro"]) { --fondo: #d8dde6; }
+:root[data-fondo="aurora"] .fondo-deco { background: linear-gradient(160deg, #e4e8ef, #c9d0dc); }
+:root[data-fondo="aurora"] .fondo-deco i { position: absolute; border-radius: 50%; filter: blur(70px); opacity: .7;
+  transform: translate(calc(var(--dx) * -60px), calc(var(--dy) * -60px)) scale(1);
+  transition: transform 1.4s cubic-bezier(.2, .9, .25, 1), opacity 1s; }
+:root[data-fondo="aurora"] .fondo-deco i:nth-child(1) { width: 380px; height: 380px; top: -140px; right: -120px; background: #818cf8; }
+:root[data-fondo="aurora"] .fondo-deco i:nth-child(2) { width: 340px; height: 340px; bottom: -120px; left: -120px; background: #fbbf24; opacity: .5; }
+:root[data-fondo="aurora"] .fondo-deco i:nth-child(3) { width: 260px; height: 260px; top: 45%; left: 40%; background: #5eead4; opacity: .42; }
+/* Presión: al tocar, las manchas se apartan del dedo; al soltar regresan con rebote */
+:root.toca[data-fondo="aurora"] .fondo-deco i { transition-duration: .35s; transform: translate(calc(var(--dx) * -150px), calc(var(--dy) * -150px)) scale(.88); }
+:root.toca[data-fondo="aurora"] .fondo-deco i:nth-child(3) { transform: translate(calc(var(--dx) * 170px), calc(var(--dy) * 170px)) scale(1.18); }
+/* Capa de luz por encima de todo (no bloquea toques) */
+:root[data-fondo="aurora"] .luz-tacto { display: block; position: fixed; left: var(--tx); top: var(--ty); z-index: 60; pointer-events: none; border-radius: 50%; opacity: 0; }
+/* Claro: una onda suave sale del punto que presionaste */
+:root[data-fondo="aurora"]:not([data-modo="oscuro"]) .luz-tacto { width: 440px; height: 440px; margin: -220px 0 0 -220px; transform: scale(.1);
+  background: radial-gradient(circle, rgb(99 102 241 / .10) 0%, transparent 34%, rgb(99 102 241 / .30) 48%, rgb(255 255 255 / .75) 55%, rgb(129 140 248 / .25) 60%, transparent 68%); }
+:root[data-fondo="aurora"]:not([data-modo="oscuro"]) .luz-tacto.onda { animation: aurora-onda 1.2s cubic-bezier(.2, .7, .3, 1) forwards; }
+@keyframes aurora-onda { 0% { opacity: 1; transform: scale(.08); } 45% { opacity: .85; } 100% { opacity: 0; transform: scale(1); } }
+/* Tarjetas tipo vidrio para que se vea el fondo */
+:root[data-fondo="aurora"]:not([data-modo="oscuro"]) .grupo,
+:root[data-fondo="aurora"]:not([data-modo="oscuro"]) .cal2-cab { background: color-mix(in srgb, var(--superficie) 80%, transparent); -webkit-backdrop-filter: blur(18px) saturate(1.3); backdrop-filter: blur(18px) saturate(1.3);
+  border: 1px solid rgb(255 255 255 / .6); box-shadow: 0 10px 30px -14px rgb(30 40 70 / .35); }
+
+/* Oscuro (e intermedio): manchas muy tenues; al tocar se enciende una luz que ilumina lo que está bajo el dedo y te sigue */
+:root[data-modo="oscuro"][data-fondo="aurora"] .fondo-deco { background: radial-gradient(120% 80% at 50% -20%, rgb(255 255 255 / .04), transparent 60%); }
+:root[data-modo="oscuro"][data-fondo="aurora"] .fondo-deco i { opacity: .13; }
+:root[data-modo="oscuro"][data-fondo="aurora"] .fondo-deco i:nth-child(2) { opacity: .08; }
+:root.toca[data-modo="oscuro"][data-fondo="aurora"] .fondo-deco i { opacity: .24; }
+:root[data-modo="oscuro"][data-fondo="aurora"] .luz-tacto { width: 340px; height: 340px; margin: -170px 0 0 -170px; transform: scale(.5); mix-blend-mode: screen;
+  background: radial-gradient(circle, rgb(255 255 255 / .2) 0%, color-mix(in srgb, var(--acento-o) 26%, transparent) 25%, color-mix(in srgb, var(--acento-o) 8%, transparent) 50%, transparent 70%);
+  transition: opacity .9s ease-out, transform .9s ease-out; }
+:root.toca[data-modo="oscuro"][data-fondo="aurora"] .luz-tacto { opacity: 1; transform: scale(1); transition: opacity .15s, transform .3s cubic-bezier(.2, .9, .25, 1); }
+:root[data-modo="oscuro"][data-fondo="aurora"] .grupo,
+:root[data-modo="oscuro"][data-fondo="aurora"] .cal2-cab { background: color-mix(in srgb, var(--superficie) 88%, transparent); -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px); }
+@media (prefers-reduced-motion: reduce) { .fondo-deco i, .luz-tacto { transition: none !important; animation: none !important; } }
