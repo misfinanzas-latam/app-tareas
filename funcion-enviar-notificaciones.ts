@@ -673,8 +673,18 @@ async function gcalInicio(estado: string, url?: URL) {
   if (!GCID || !GCSECRET) return pagina("Aún no está listo", "El administrador todavía no termina de configurar la conexión con Google Calendar.");
   const { data } = await sb.from("gcal_estados").select("usuario_id").eq("token", estado).gt("expira", new Date().toISOString()).maybeSingle();
   if (!data) return pagina("El enlace venció", "Vuelve a la app y toca otra vez «Conectar Google Calendar».");
-  const extra = { drive: url?.searchParams.get("drive") === "1", vuelta: url?.searchParams.get("vuelta") === "prueba" ? "prueba" : "" };
-  if (extra.drive || extra.vuelta) await sb.from("gcal_estados").update({ extra }).eq("token", estado);
+  // v4.1: con &elegir=<tarea> abre el selector de Google Drive en página completa (no depende de las cookies del navegador)
+  const elegir = /^[0-9a-f-]{36}$/i.test(url?.searchParams.get("elegir") ?? "") ? String(url?.searchParams.get("elegir")) : "";
+  const extra = { drive: url?.searchParams.get("drive") === "1", vuelta: url?.searchParams.get("vuelta") === "prueba" ? "prueba" : "", ...(elegir ? { elegir } : {}) };
+  if (extra.drive || extra.vuelta || elegir) await sb.from("gcal_estados").update({ extra }).eq("token", estado);
+  if (elegir) {
+    const { data: g } = await sb.from("google_cal").select("email").eq("usuario_id", data.usuario_id).maybeSingle();
+    // Solo el permiso de Drive por archivo; sin «offline»: la conexión guardada de la persona no cambia
+    const qe = new URLSearchParams({ client_id: GCID, redirect_uri: REDIR, response_type: "code", scope: ALCANCE_DRIVE,
+      access_type: "online", prompt: "consent", trigger_onepick: "true", allow_multiple: "true", state: estado });
+    if (g?.email) qe.set("login_hint", String(g.email));
+    return Response.redirect(`https://accounts.google.com/o/oauth2/v2/auth?${qe}`, 302);
+  }
   const q = new URLSearchParams({ client_id: GCID, redirect_uri: REDIR, response_type: "code", scope: extra.drive ? `${ALCANCE} ${ALCANCE_DRIVE}` : ALCANCE,
     access_type: "offline", prompt: "consent", include_granted_scopes: "true", state: estado });
   return Response.redirect(`https://accounts.google.com/o/oauth2/v2/auth?${q}`, 302);
@@ -684,6 +694,8 @@ async function gcalCallback(url: URL) {
   const estado = url.searchParams.get("state") ?? "", codigo = url.searchParams.get("code") ?? "";
   const { data: st } = await sb.from("gcal_estados").select("usuario_id,extra").eq("token", estado).gt("expira", new Date().toISOString()).maybeSingle();
   const base = baseVuelta(st?.extra as Record<string, unknown> | null);
+  const elegir = String((st?.extra as Record<string, unknown> | null)?.elegir ?? "");
+  if (st && elegir) return await driveElegido(url, st.usuario_id as string, elegir, base, estado, codigo);
   if (url.searchParams.get("error")) return Response.redirect(`${base}#gcal-cancelado`, 302);
   if (!st || !codigo) return pagina("El enlace venció", "Vuelve a la app y toca otra vez «Conectar Google Calendar».", base);
   await sb.from("gcal_estados").delete().eq("token", estado);
@@ -1078,6 +1090,26 @@ async function driveSincronizar(tid: string) {
   }
   salida.compartido = [...new Set(salida.compartido)];
   return salida;
+}
+
+// v4.1 · Vuelta del selector de Google Drive en página completa. Google devuelve los archivos elegidos en «picked_file_ids».
+// Aquí solo se comprueba y se regresa a la app, que los agrega al chat (igual que con el selector dentro de la app).
+async function driveElegido(url: URL, uid: string, tid: string, base: string, estado: string, codigo: string) {
+  await sb.from("gcal_estados").delete().eq("token", estado);
+  const vuelta = (ids: string, error = "") => Response.redirect(`${base}#drive-elegido/${tid}/${ids}${error ? `/${encodeURIComponent(error)}` : ""}`, 302);
+  if (url.searchParams.get("error") || !codigo) return vuelta("");
+  const ids = (url.searchParams.get("picked_file_ids") ?? "").split(",").map((x) => x.trim()).filter((x) => /^[\w-]{10,}$/.test(x)).slice(0, 20);
+  // El código se canjea para cerrar el permiso en Google; ese pase no se guarda
+  try { const r = await fetch("https://oauth2.googleapis.com/token", { method: "POST",
+    body: new URLSearchParams({ code: codigo, client_id: GCID, client_secret: GCSECRET, redirect_uri: REDIR, grant_type: "authorization_code" }) }); await r.text(); } catch { /* no impide seguir */ }
+  if (!ids.length) return vuelta("");
+  const c = await cuentaDrive(uid);
+  if (!c) return vuelta("", "Conecta tu Google Drive en Mi perfil");
+  const ruta = `/files/${encodeURIComponent(ids[0])}?fields=id&supportsAllDrives=true`;
+  let m = await dapi(c, "GET", ruta);
+  if (!m.ok) { await new Promise((r) => setTimeout(r, 1500)); m = await dapi(c, "GET", ruta); }
+  if (!m.ok) return vuelta("", `Ese archivo está en otra cuenta de Google. Elige con ${c.email || "la cuenta que conectaste"}`);
+  return vuelta(ids.join(","));
 }
 
 // Copia de un archivo ajeno (compartido solo para ver) dentro de la carpeta de la tarea de quien lo eligió
