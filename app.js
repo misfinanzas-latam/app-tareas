@@ -12,6 +12,15 @@ const norm = (s) => String(s ?? "").toLowerCase().normalize("NFD").replace(/[̀-
 const pad = (n) => String(n).padStart(2, "0");
 const configurado = /^https?:\/\//.test(CONFIG.SUPABASE_URL) && !CONFIG.SUPABASE_ANON_KEY.startsWith("PEGA");
 const sb = configurado ? createClient(CONFIG.SUPABASE_URL, CONFIG.SUPABASE_ANON_KEY) : null;
+// v3.99 · Copia de PRUEBA (/prueba/): usa la función «tareas-prueba» y trae Google Drive. La app real no cambia.
+const PRUEBA = /\/prueba\//.test(location.pathname);
+if (PRUEBA) CONFIG.FUNCION_SERVIDOR = "tareas-prueba";
+const DRIVE_ON = true;   // v4.0: Google Drive para todos
+// v4 (en prueba): panel de actividad, barras integradas con efecto vidrio y registro de ingresos
+const V4 = true;   // v4.0: para todos
+if (V4) document.documentElement.classList.add("v4");
+if (PRUEBA) document.addEventListener("DOMContentLoaded", () => document.body.insertAdjacentHTML("beforeend", `<div class="marca-prueba" aria-hidden="true">🧪 Copia de prueba · Google Drive</div>`));
+if (PRUEBA && document.readyState !== "loading") document.body.insertAdjacentHTML("beforeend", `<div class="marca-prueba" aria-hidden="true">🧪 Copia de prueba · Google Drive</div>`);
 
 const PRIORIDADES = { 1: "P1 · Urgente", 2: "P2 · Alta", 3: "P3 · Media", 4: "P4 · Normal" };
 const ESTADOS = { pendiente: "Pendiente", en_progreso: "En progreso", completada: "Completada" };
@@ -367,7 +376,9 @@ async function iniciar() {
 async function entrar(sesion) {
   if (E.iniciado) return;
   E.iniciado = true;
-  setTimeout(() => cargarGcal(), 2500);   // v3.90: estado de Google Calendar (para la invitación y Mi perfil)
+  setTimeout(() => cargarGcal(), 2500);
+  if (DRIVE_ON) setTimeout(() => cargarDrive(), 2600);
+  if (V4) setTimeout(() => mostrarNovedades(), 3600);   // ventana de novedades: una sola vez por versión   // v3.90: estado de Google Calendar (para la invitación y Mi perfil)
   let { data: yo, error } = await sb.from("perfiles").select("*").eq("id", sesion.user.id).single();
   if (error && esErrorRed(error)) { const c = leerCacheDatos(); if (c?.yo?.id === sesion.user.id) { yo = c.yo; error = null; } }
   if (error || !yo) {
@@ -400,6 +411,7 @@ async function registrarUso() {
   if (!E.yo || Date.now() - usoRegistrado < 110000) return;  // como mucho cada ~2 minutos
   usoRegistrado = Date.now();
   try { await sb.rpc("registrar_uso", { version_: VERSION_APP, dispositivo_: dispositivoCorto() }); } catch { /* base sin v3.11 */ }
+  if (V4) try { await sb.rpc("registrar_ingreso", { dispositivo_: dispositivoCorto() }); } catch { /* base sin v4 */ }
 }
 
 // =====================================================================
@@ -662,7 +674,10 @@ function leerRuta() {
   else if (h.startsWith("gcal-error/")) { history.replaceState(null, "", "#inicio"); E.vista = "inicio";
     const msg = h.slice(11) || "No se pudo conectar Google Calendar";   // el hash ya viene decodificado
     setTimeout(() => { aviso("📆 " + msg, true); cargarGcal(); }, 600); }
+  else if (h === "drive-falta") { history.replaceState(null, "", "#inicio"); E.vista = "inicio";
+    setTimeout(() => { aviso("📁 Google se conectó, pero sin Google Drive: vuelve a tocar «Conectar Google Drive» y marca la casilla de Drive.", true); cargarGcal(); cargarDrive(); }, 600); }
   else if (h === "gcal-ok" || h === "gcal-cancelado") { history.replaceState(null, "", "#inicio"); E.vista = "inicio";
+    if (DRIVE_ON) setTimeout(() => cargarDrive(), 700);
     setTimeout(() => { aviso(h === "gcal-ok" ? "✅ Google Calendar conectado: tus tareas aparecen en el calendario «Tareas» en 1–2 minutos" : "No se conectó Google Calendar", h !== "gcal-ok"); cargarGcal(); }, 600); }
   else if (VISTAS.includes(h)) E.vista = h;
   else if (ALIAS[h] || h.startsWith("f/")) { E.vista = "inicio"; E.lista = ALIAS[h] || "hoy"; }
@@ -1590,7 +1605,7 @@ function vistaInicio() {
   // v3.80: ya no hay sección aparte; las nuevas quedan en su lugar con la etiqueta «Nueva» y se avisan arriba en «Nuevo para ti»
   const proys = modo === "hoy" ? E.proyectos.filter((p) => !p.archivado && p.estado === "activo" && puedeVerProyecto(p.id)) : [];
   const nPosibles = posiblesNuevas().length;
-  contenido(`${tarjetaGcal()}${tarjetaRiesgo()}
+  contenido(`${tarjetaGcal()}${tarjetaRiesgo()}${V4 && esAdmin() ? `<section class="grupo tarjeta-inter" id="tarjeta-interaccion">${htmlTarjetaInteraccion()}</section>` : ""}
     ${barraFiltros(modo, n, venc.length)}
     ${cuerpo}
     
@@ -2825,6 +2840,7 @@ function menuAdjuntar(btn) {
     <button type="button" data-adj="archivo">📎 Archivo o foto de la galería</button>
     <button type="button" data-adj="pegar">📋 Pegar imagen copiada</button>
     <button type="button" data-adj="escanear">📄 Escanear documento (PDF)</button>
+    ${DRIVE_ON ? (E.drive?.drive ? (IOS_DRIVE ? `<button type="button" data-adj="drive">🗂️ Elegir de mi Google Drive<small>Toca «Elegir archivo» → «Examinar» → Drive</small></button>` : `<button type="button" data-adj="drive">🗂️ Elegir de mi Google Drive</button>`) : `<button type="button" data-adj="drive-conectar">🔗 Conectar mi Google Drive</button>`) : ""}
     <button type="button" data-adj="enlace">🔗 Enlace de Google Drive, Docs u OneDrive</button>
     <button type="button" data-adj="gdoc">📝 Nuevo documento de Google</button>
     <button type="button" data-adj="gsheet">📊 Nueva hoja de Google</button></div>`);
@@ -2838,6 +2854,10 @@ function menuAdjuntar(btn) {
     if (a === "archivo") chatForm.archivo.click();
     else if (a === "pegar") pegarImagenBoton();
     else if (a === "escanear") abrirEscaner();
+    // v4: en iPhone/iPad el selector de Google pide iniciar sesión y se queda pegado (Safari bloquea su sesión dentro de
+    // otras páginas). Ahí se usa el selector del iPhone, que trae Google Drive en «Examinar»: el archivo se sube como copia.
+    else if (a === "drive") { if (IOS_DRIVE) { aviso("🗂️ Toca «Elegir archivo» → «Examinar» → Drive"); chatForm.archivo.click(); } else elegirDeDrive(chatRef); }
+    else if (a === "drive-conectar") conectarDrive();
     else if (a === "enlace") {
       const u = prompt("Pega el enlace del documento (Google Drive, Docs u OneDrive).\nEl archivo se queda en tu nube; aquí solo se guarda el enlace.");
       if (!u) return;
@@ -3231,7 +3251,9 @@ async function vistaEquipo() {
   contenido(`${tabsEquipo("equipo")}
     <section class="grupo equipo-info" id="equipo-info"></section>
     <div id="resumen-equipo"></div>
+    ${V4 && adm ? `<section class="grupo panel-act" id="panel-actividad">${htmlPanelActividad()}</section>` : ""}
     <section class="grupo" id="lista-equipo"></section>
+    ${adm && DRIVE_ON ? `<section class="grupo drive-equipo" id="drive-equipo"></section>` : ""}
     ${adm ? "" : `<button type="button" class="btn actividad-link" id="btn-feriados">📅 Feriados y días no laborables ›</button>`}`);
   pintar(); pintarResumen(); pintarEquipoInfo();
   $("#btn-feriados")?.addEventListener("click", modalFeriados);
@@ -3242,6 +3264,7 @@ async function vistaEquipo() {
     if (E.vista === "equipo" && $("#lista-equipo")) { pintar(); pintarResumen(); }
   });
   if (!adm) return;
+  if (DRIVE_ON) pintarDriveEquipo();
   llamarUsuarios("listar").then((r) => { r.usuarios.forEach((u) => (cuentas[u.id] = u)); if (E.vista === "equipo" && $("#lista-equipo")) pintar(); E.cuentas = cuentas; })
     .catch((e) => aviso("No se pudo leer el estado de las cuentas: " + errorTexto(e), true));
 }
@@ -3622,8 +3645,10 @@ function modalGestionar(id) {
     catch (err) { aviso(errorTexto(err), true); }
   });
   $("#g-eliminar")?.addEventListener("click", async () => {
-    if (!confirm(`¿Eliminar la cuenta de ${p.nombre} (${p.email})? No se puede deshacer.`)) return;
-    try { await llamarUsuarios("eliminar", { id }); aviso("Usuario eliminado"); cerrarModal(); recargar(); }
+    if (!confirm(`¿Eliminar la cuenta de ${p.nombre} (${p.email})? No se puede deshacer.${DRIVE_ON ? "\n\nSi subió archivos a Google Drive desde la app, primero se copian a tu Drive (carpeta «Tareas / Respaldo de " + p.nombre + "»)." : ""}`)) return;
+    try { const j = await llamarUsuarios("eliminar", { id });
+      aviso(j.respaldo?.copiados ? `Usuario eliminado · ${j.respaldo.copiados} ${j.respaldo.copiados === 1 ? "archivo copiado" : "archivos copiados"} a tu Google Drive («Tareas / Respaldo de ${p.nombre}»)` : "Usuario eliminado");
+      cerrarModal(); recargar(); }
     catch (err) { aviso(errorTexto(err), true); }
   });
 }
@@ -4742,6 +4767,10 @@ async function subirArchivo(bucket, ruta, blob, nombre, alProgreso) {
   if (error) throw new Error(esErrorRed(error) ? "No se pudo subir el archivo: se cortó la conexión. Revisa tu señal e intenta de nuevo." : errorTexto(error));
 }
 async function guardarComentario(ref, texto, archivo, alProgreso, extra = {}) {
+  if (DRIVE_ON && archivo && ref.tarea_id && E.drive?.drive) {
+    try { return await guardarEnDrive(ref, texto, archivo, alProgreso, extra); }
+    catch (e) { reportarError("drive_subir", `${e?.message || e} · ${archivo.type || "?"} · ${Math.round((archivo.size || 0) / 1024)} KB`); throw e; }
+  }
   if (archivo && archivo.size > 25 * 1048576) throw new Error("El archivo pesa más de 25 MB. Compártelo como enlace de Google Drive u OneDrive (clip ＋ → Enlace).");
   const fila = { ...(ref.tarea_id ? { tarea_id: ref.tarea_id } : { proyecto_id: ref.proyecto_id, seccion_id: ref.seccion_id || null }), autor_id: E.yo.id, texto, ...extra };
   const carpeta = ref.tarea_id || ref.proyecto_id;
@@ -4903,6 +4932,7 @@ function htmlMensaje(c, ant, urls) {
       ${foto ? `<img src="${u}" alt="Foto" ${c._local ? "" : `loading="lazy"`} data-ver="${u}" />` : ""}
       ${u && !esImg ? ((c.archivo_tipo || "").startsWith("audio/") ? `<audio class="nota-voz" controls preload="metadata" src="${u}"></audio>` : htmlArchivo(u, c.archivo_nombre, c.archivo_tamano)) : ""}
       ${c._archivo ? htmlArchivo("", c._archivo, 0, "Subiendo…") : ""}
+      ${c.drive_id ? htmlDriveMsg(c, foto) : ""}
       ${c.foto_path && !u ? `<span class="suave">📎 Archivo no disponible</span>` : ""}
       ${c.texto ? `<p>${conEnlaces(c.texto)}</p>` : ""}
       <span class="hora">${c._estado === "enviando" && (c._local || c._archivo) ? `<b class="avance">0%</b>` : ""}${fc}${horaMsg(c.creado)}${marca}</span>
@@ -6253,6 +6283,352 @@ function modalEtiqueta(x = null) {
 
 // ---------- v3.90 · Google Calendar en ambos sentidos ----------
 E.gcal = null;   // { listo, conectado, email, error }
+// =====================================================================
+//  v3.99 · GOOGLE DRIVE (por ahora solo en la copia de prueba)
+//  · Lo que se adjunta en el chat se sube al Drive de quien lo manda: «Tareas / <proyecto>».
+//  · La app solo ve lo que ella sube o lo que la persona elige (permiso drive.file).
+//  · El servidor lo comparte (solo lectura) con quien creó la tarea, sus asignados y los miembros del proyecto.
+//  · En la app queda una miniatura liviana de las fotos; el original se abre en Drive.
+// =====================================================================
+// Si algo de Drive falla en el teléfono de alguien, queda anotado para poder revisarlo
+const reportarError = (origen, e) => { try { sb.rpc("registrar_error", { origen_: origen, detalle_: `${String(e?.message || e).slice(0, 400)} · ${dispositivoCorto()} · v${VERSION_APP}` }).then(() => {}, () => {}); } catch {} };
+async function llamarDrive(accion, cuerpo = {}) {
+  const { data: { session } } = await sb.auth.getSession();
+  const r = await fetch(`${CONFIG.SUPABASE_URL}/functions/v1/${CONFIG.FUNCION_SERVIDOR}?accion=${accion}`, { method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${session?.access_token}`, apikey: CONFIG.SUPABASE_ANON_KEY }, body: JSON.stringify(cuerpo) });
+  const j = await r.json().catch(() => ({ error: "Respuesta inválida del servidor" }));
+  if (!r.ok || j.error) throw new Error(j.error || `Error ${r.status}`);
+  return j;
+}
+async function cargarDrive() {
+  if (!DRIVE_ON || !E.yo) return;
+  try { const { data } = await sb.rpc("drive_estado"); const x = (data || [])[0] || {};
+    E.drive = { conectado: !!x.conectado, drive: !!x.drive, email: x.email || "", error: x.error || "" }; }
+  catch { E.drive = { conectado: false, drive: false }; }
+  const c = $("#drive-caja"); if (c) c.innerHTML = htmlDrive();
+}
+function htmlDrive() {
+  const d = E.drive;
+  if (!d) return `<p class="ayuda">Revisando…</p>`;
+  if (d.drive) return `<div class="gcal-ok"><span class="gcal-ico">✓</span><div><b>Conectado</b>${d.email ? `<small>${esc(d.email)}</small>` : ""}</div></div>
+    <p class="ayuda">Lo que adjuntas en el chat se guarda en <b>tu</b> Google Drive, en la carpeta <b>«Tareas»</b> (una carpeta por proyecto), y se comparte solo con las personas de esa tarea.</p>`;
+  return `${d.error ? `<p class="aviso-linea">⚠️ ${esc(d.error)}</p>` : ""}
+    <p class="ayuda">Guarda los archivos del chat en tu Google Drive y compártelos solo con las personas de cada tarea. La app solo ve los archivos que ella sube o los que tú eliges.</p>
+    <button type="button" class="btn primario" data-drive="conectar">📁 Conectar Google Drive</button>
+    <small class="ayuda">Google te pedirá permiso: marca <b>todas las casillas</b> (incluida la de Drive). Si dice «Google no verificó esta app», toca <b>Configuración avanzada</b> → <b>Ir a Tareas</b>.</small>`;
+}
+document.addEventListener("click", (e) => { if (e.target.closest('[data-drive="conectar"]')) conectarDrive(); });
+async function conectarDrive() {
+  const { data, error } = await sb.rpc("gcal_iniciar");
+  if (error || !data) return aviso(errorTexto(error || { message: "No se pudo iniciar" }), true);
+  location.href = `${CONFIG.SUPABASE_URL}/functions/v1/${CONFIG.FUNCION_SERVIDOR}?accion=gcal_inicio&s=${encodeURIComponent(data)}&drive=1${PRUEBA ? "&vuelta=prueba" : ""}`;
+}
+// Pase corto (lo da el servidor) para subir directo a tu Drive, dentro de la carpeta del proyecto
+const pasesDrive = new Map();
+async function paseDrive(tid) {
+  const p = pasesDrive.get(tid); if (p && p.vence > Date.now()) return p;
+  const j = await llamarDrive("drive_token", { tarea_id: tid });
+  if (!j.conectado) { E.drive = { ...(E.drive || {}), drive: false, error: j.error || "" }; throw new Error(j.error || "Conecta tu Google Drive en Mi perfil"); }
+  const x = { ...j, vence: Date.now() + 40 * 60000 }; pasesDrive.set(tid, x); return x;
+}
+function subirADrive(pase, archivo, alProgreso) {
+  return new Promise((ok, mal) => {
+    const lim = "tareas" + Math.random().toString(36).slice(2);
+    const meta = JSON.stringify({ name: archivo.name || "archivo", parents: [pase.carpeta] });
+    const cuerpo = new Blob([`--${lim}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${meta}\r\n--${lim}\r\nContent-Type: ${archivo.type || "application/octet-stream"}\r\n\r\n`, archivo, `\r\n--${lim}--`]);
+    const x = new XMLHttpRequest();
+    x.open("POST", "https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name,mimeType,size,webViewLink");
+    x.setRequestHeader("Authorization", `Bearer ${pase.token}`);
+    x.setRequestHeader("Content-Type", `multipart/related; boundary=${lim}`);
+    x.upload.onprogress = (ev) => { if (ev.lengthComputable && alProgreso) alProgreso(Math.min(99, Math.round(ev.loaded / ev.total * 100))); };
+    x.onload = () => { let j = {}; try { j = JSON.parse(x.responseText); } catch {}
+      if (x.status >= 200 && x.status < 300 && j.id) ok(j);
+      else { if (x.status === 401) pasesDrive.clear(); mal(new Error(j.error?.message ? `Google Drive: ${j.error.message}` : "Google Drive no aceptó el archivo")); } };
+    x.onerror = () => mal(new Error("No se pudo subir a Google Drive: revisa tu señal"));
+    x.send(cuerpo);
+  });
+}
+async function miniatura(file, max = 480) {
+  const bmp = await createImageBitmap(file); const k = Math.min(1, max / Math.max(bmp.width, bmp.height));
+  const c = document.createElement("canvas"); c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
+  c.getContext("2d").drawImage(bmp, 0, 0, c.width, c.height);
+  return await new Promise((r) => c.toBlob(r, "image/jpeg", 0.72));
+}
+async function registrarDrive(id, origen) {
+  try { const r = await llamarDrive("drive_registrar", { comentario_id: id, origen });
+    if (r.errores?.length) aviso(`⚠️ Google Drive no pudo compartirlo con: ${r.errores.join(", ")}`, true);
+    return r; }
+  catch (e) { reportarError("drive_compartir", e); aviso("📁 " + errorTexto(e), true); return null; }
+}
+async function guardarEnDrive(ref, texto, archivo, alProgreso, extra = {}) {
+  const pase = await paseDrive(ref.tarea_id);
+  const f = await subirADrive(pase, archivo, alProgreso);
+  const fila = { tarea_id: ref.tarea_id, autor_id: E.yo.id, texto, ...extra, drive_id: f.id, drive_enlace: f.webViewLink || null,
+    archivo_nombre: archivo.name || f.name, archivo_tipo: archivo.type || f.mimeType || "application/octet-stream", archivo_tamano: archivo.size };
+  // Fotos: en la app queda solo una miniatura liviana; el original vive en Drive
+  if (/^image\//.test(archivo.type)) {
+    try { const mini = await miniatura(archivo);
+      if (mini) { fila.foto_path = `${ref.tarea_id}/${Date.now()}-${Math.random().toString(36).slice(2, 7)}-mini.jpg`; await subirArchivo("fotos", fila.foto_path, mini, "mini.jpg"); fila.archivo_nombre = null; fila.archivo_tipo = "image/jpeg"; } }
+    catch { delete fila.foto_path; }
+  }
+  const { data, error } = await sb.from("comentarios").insert(fila).select().single();
+  if (error) throw error;
+  registrarDrive(data.id, "subido");
+  return data;
+}
+// Tarjeta del archivo en el chat (si es foto, solo el botón para ver el original)
+function htmlDriveMsg(c, conFoto) {
+  const url = c.drive_enlace || `https://drive.google.com/file/d/${encodeURIComponent(c.drive_id)}/view`;
+  if (conFoto) return `<a class="drive-original" href="${esc(url)}" target="_blank" rel="noopener">📁 Ver original en Drive ↗</a>`;
+  const tam = c.archivo_tamano ? ` · ${c.archivo_tamano > 1048576 ? (c.archivo_tamano / 1048576).toFixed(1) + " MB" : Math.max(1, Math.round(c.archivo_tamano / 1024)) + " KB"}` : "";
+  return `<a class="drive-archivo" href="${esc(url)}" target="_blank" rel="noopener"><span class="da-ico" aria-hidden="true">📁</span><span class="da-txt"><b>${esc(c.archivo_nombre || "Archivo")}</b><small>Google Drive${tam} · Abrir ↗</small></span></a>`;
+}
+// Selector de Google (Picker): elegir algo que ya está en tu Drive
+let pickerListo = null;
+const cargarPicker = () => (pickerListo ||= new Promise((ok, mal) => {
+  const s = document.createElement("script"); s.src = "https://apis.google.com/js/api.js";
+  s.onload = () => window.gapi.load("picker", { callback: ok, onerror: () => mal(new Error("No se pudo abrir el selector de Google")) });
+  s.onerror = () => { pickerListo = null; mal(new Error("No se pudo cargar Google: revisa tu señal")); };
+  document.head.append(s);
+}));
+const IOS_DRIVE = /iPhone|iPad/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+async function elegirDeDrive(ref) {
+  if (!ref?.tarea_id) return;
+  if (!E.drive?.drive) return conectarDrive();
+  aviso("📁 Abriendo tu Google Drive…");
+  try {
+    const [pase] = await Promise.all([paseDrive(ref.tarea_id), cargarPicker()]);
+    if (!pase.picker_key) return aviso("Falta la clave del selector de Google en el servidor", true);
+    const G = window.google.picker, t = tarea(ref.tarea_id);
+    // v4: las ventanas de la app (tarea, lista de chats, chat) quedan «encima de todo» y tapaban el selector de Google.
+    // Se cierran mientras eliges y se vuelven a abrir igual al terminar. El selector no se mueve: trae una ventana
+    // interna de Google que se reinicia (queda en blanco) si se cambia de lugar.
+    const tareaAbierta = modal.open ? modalTareaId : null, bandejaAbierta = bandejaDlg.open, chatAbierto = chatDlg.open;
+    if (chatAbierto) chatDlg.close(); if (bandejaAbierta) bandejaDlg.close(); if (modal.open) modal.close();
+    document.querySelectorAll("dialog[open]").forEach((d) => d.close());
+    let yaVolvio = false;
+    const volver = () => { if (yaVolvio) return; yaVolvio = true;
+      if (tareaAbierta && tarea(tareaAbierta)) modalTarea(tarea(tareaAbierta));
+      if (bandejaAbierta) abrirBandeja();
+      if (chatAbierto && t) abrirChat(t); };
+    const ancho = Math.min(1051, innerWidth - 16), alto = Math.min(650, innerHeight - 16);
+    let listo = false;
+    const picker = new G.PickerBuilder()
+      .addView(new G.DocsView().setIncludeFolders(true).setSelectFolderEnabled(false).setMode(innerWidth < 600 ? G.DocsViewMode.LIST : G.DocsViewMode.GRID))
+      .addView(new G.DocsUploadView().setParent(pase.carpeta))
+      .enableFeature(G.Feature.MULTISELECT_ENABLED)
+      .setOAuthToken(pase.token).setDeveloperKey(pase.picker_key).setAppId(pase.app_id)
+      .setLocale("es").setTitle("Elige archivos de tu Google Drive").setSize(ancho, alto)
+      .setCallback(async (d) => {
+        const accion = d[G.Response.ACTION];
+        if (accion === G.Action.LOADED) { listo = true; return; }
+        if (accion === G.Action.CANCEL) return volver();
+        if (accion !== G.Action.PICKED) return;
+        const docs = d[G.Response.DOCUMENTS] || [];
+        volver();
+        for (const doc of docs) {
+          try {
+            const { data, error } = await sb.from("comentarios").insert({ tarea_id: ref.tarea_id, autor_id: E.yo.id, texto: "",
+              drive_id: doc[G.Document.ID], drive_enlace: doc[G.Document.URL] || null, archivo_nombre: doc[G.Document.NAME] || "Archivo",
+              archivo_tipo: doc[G.Document.MIME_TYPE] || null, archivo_tamano: doc.sizeBytes ? Number(doc.sizeBytes) : null }).select().single();
+            if (error) throw error;
+            if (chatRef?.tarea_id === ref.tarea_id) await chatAgregar(data);
+            await registrarDrive(data.id, "elegido");
+          } catch (e) { reportarError("drive_elegir", e); aviso(errorTexto(e), true); }
+        }
+        aviso(`📁 ${docs.length === 1 ? "Archivo agregado" : `${docs.length} archivos agregados`} al chat`);
+        marcarChatVisto(ref.tarea_id); pintarLanzadorChat(ref.tarea_id);
+      }).build();
+    picker.setVisible(true);
+    // Si en 12 s no apareció, se avisa y queda anotado para revisarlo
+    setTimeout(() => { if (!listo && !document.querySelector(".picker-dialog")) { reportarError("drive_elegir", "el selector no apareció"); aviso("No se pudo abrir tu Google Drive. Intenta otra vez.", true); volver(); } }, 12000);
+  } catch (e) { reportarError("drive_elegir", e); aviso("📁 " + errorTexto(e), true); }
+}
+// Administrador: quién tiene Google Drive conectado y quién perdió la conexión
+async function pintarDriveEquipo() {
+  const caja = $("#drive-equipo"); if (!caja) return;
+  const { data, error } = await sb.rpc("drive_estado_equipo");
+  if (error || !$("#drive-equipo")) return;
+  const filas = (data || []).map((x) => ({ ...x, p: perfil(x.usuario_id) })).filter((x) => x.p).sort((a, b) => Number(!!b.error) - Number(!!a.error) || a.p.nombre.localeCompare(b.p.nombre));
+  const perdidos = filas.filter((x) => x.error && !x.drive);
+  caja.innerHTML = `<h3 class="de-tit">📁 Google Drive del equipo</h3>
+    ${perdidos.length ? `<p class="aviso-linea">⚠️ ${perdidos.length === 1 ? `${esc(perdidos[0].p.nombre)} perdió` : `${perdidos.length} personas perdieron`} la conexión con Google: sus archivos no se pueden compartir ni respaldar hasta que vuelvan a conectar.</p>` : ""}
+    ${filas.map((x) => `<div class="de-fila">${avatar(x.p)}<span class="de-nombre">${esc(x.p.nombre)}</span>
+      <span class="de-estado ${x.drive ? "ok" : x.error ? "mal" : ""}">${x.drive ? "✓ Conectado" : x.error ? "⚠️ Perdió la conexión" : "Sin conectar"}</span>
+      <small class="de-n">${x.archivos ? `${x.archivos} ${x.archivos === 1 ? "archivo" : "archivos"}` : ""}</small></div>`).join("")}`;
+}
+// =====================================================================
+//  v4 · NOVEDADES DE LA VERSIÓN: ventana que sale una sola vez por versión (al iniciar sesión o al
+//  abrir la app ya actualizada). También es el log de cambios: solo muestra la última versión.
+// =====================================================================
+function htmlNovedades() {
+  const conDrive = !!E.drive?.drive;
+  const cambios = [["📁", "Google Drive en el chat", "lo que adjuntes en una tarea se guarda en tu propio Google Drive."],
+    ["🗂️", "Elegir de mi Drive", "en 📎 puedes mandar un archivo que ya tengas en tu Drive."],
+    ["✨", "Diseño nuevo", "la barra de arriba y la lateral ahora son una sola pieza, con efecto de vidrio."],
+    ["🔍", "Búsqueda más visible", "se ilumina cuando la señalas."],
+    ...(esAdmin() ? [["📊", "Panel de actividad del equipo", "en Equipo e Inicio (solo administradores)."]] : [])];
+  return cabezaModal(`🎉 Novedades de la versión ${VERSION_APP}`, "Puedes volver a verlas en el menú → Novedades de la versión") + `<div class="modal-cuerpo novedades">
+    <section><h4>Lo nuevo de esta versión</h4><ol class="nv-lista">${cambios.map(([i, t, d]) => `<li><span aria-hidden="true">${i}</span><div><b>${t}:</b> ${d}</div></li>`).join("")}</ol></section>
+    <section><h4>Ventajas de usar Google Drive</h4><ul>
+      <li>Puedes subir <b>archivos más grandes</b>, sin el límite de antes.</li>
+      <li>Tus archivos quedan <b>ordenados por proyecto</b> en la carpeta «Tareas».</li>
+      <li>Los encuentras <b>desde cualquier lugar</b>: en la app, en Drive del celular o en la computadora.</li>
+      <li><b>Respaldados por Google</b>, sin depender del espacio de la app.</li>
+      <li>La app queda <b>más rápida</b>: solo guarda una vista previa liviana de las fotos.</li>
+      <li><b>Comparte solo</b>: cada archivo le llega a quien debe, sin que tengas que hacer nada.</li></ul></section>
+    <section><h4>Cómo conectarlo (una sola vez, 2 minutos)</h4><ol>
+      <li>Toca tu foto → <b>Mi perfil</b> → <b>Google Drive</b> → <b>Conectar Google Drive</b>.</li>
+      <li>Elige tu cuenta de Google (de preferencia la del trabajo).</li>
+      <li>Va a salir <b>«Google no verificó esta app»</b>. Es normal, porque es la app interna de la empresa: toca el enlace <b>«Configuración avanzada»</b> (abajo a la izquierda) y luego el enlace que aparece abajo, <b>«Ir a Tareas (no seguro)»</b>.</li>
+      <li><b>Marca todas las casillas</b> y toca <b>Continuar</b>.</li></ol></section>
+    <section><h4>Privacidad</h4><ul>
+      <li>La app <b>solo ve los archivos que subes desde la app</b> o que eliges tú. No ve el resto de tu Drive.</li>
+      <li>Cada archivo se comparte <b>solo para ver</b> con las personas de esa tarea: quien la creó, los asignados y los miembros del proyecto. Nadie más.</li>
+      <li>Si cambian las personas de la tarea, el acceso se ajusta solo.</li></ul></section>
+    <section><h4>Descargas</h4><ul>
+      <li>Las personas de la tarea <b>pueden abrir, descargar e imprimir</b> documentos y fotos, pero <b>no pueden editarlos ni borrarlos</b>.</li>
+      <li>Las fotos se ven en miniatura en el chat. Con <b>«Ver original en Drive»</b> se abren y se descargan en calidad completa.</li>
+      <li>Para abrirlos hay que entrar con la cuenta de Google con la que se te compartió.</li></ul></section>
+    <div class="nv-botones">${DRIVE_ON && !conDrive ? `<button type="button" class="btn primario" data-nov-drive>📁 Conectar Google Drive ahora</button>` : ""}<button type="button" class="btn" data-nov-ok>Entendido</button></div>
+  </div>`;
+}
+function mostrarNovedades(forzar = false) {
+  if (!E.yo) return;
+  const clave = `novedades-vistas:${E.yo.id}`;
+  if (!forzar) {
+    try { if (localStorage.getItem(clave) === VERSION_APP) return; } catch { return; }
+    if (modal.open || document.querySelector("dialog[open]")) return setTimeout(() => mostrarNovedades(), 5000);   // no interrumpe lo que esté haciendo
+  }
+  try { localStorage.setItem(clave, VERSION_APP); } catch {}
+  abrirModal(htmlNovedades());
+}
+document.addEventListener("click", (e) => {
+  if (e.target.closest("[data-nov-ok]")) cerrarModal();
+  else if (e.target.closest("[data-nov-drive]")) { cerrarModal(); conectarDrive(); }
+  else if (e.target.closest("[data-ver-novedades]")) { e.preventDefault(); $("#lateral")?.classList.remove("abierto"); $("#velo")?.classList.remove("visible"); mostrarNovedades(true); }
+});
+if (V4) $("#btn-actualizar")?.insertAdjacentHTML("beforebegin", `<button type="button" class="btn texto" data-ver-novedades>📝 Novedades de la versión</button>`);
+
+// =====================================================================
+//  v4 · ACTIVIDAD DEL EQUIPO (solo administradores; por ahora en la copia de prueba)
+//  · Panel compacto en Equipo: totales siempre a la vista; gráficas y detalle en un desplegable.
+//  · Tarjeta delgada en Inicio: reparto de la interacción; las barras por persona, al desplegar.
+//  · Interacción = mensajes + acciones (sin contar el mensaje dos veces) + tareas abiertas.
+// =====================================================================
+const COLORES_ACT = ["#2563eb", "#0f766e", "#b45309", "#7c3aed", "#be185d", "#4d7c0f", "#475569", "#0e7490", "#a16207", "#9333ea"];
+const ACT = { vista: localStorage.getItem("act-vista") || "equipo", periodo: localStorage.getItem("act-periodo") || "hoy",
+  abierto: localStorage.getItem("act-abierto") === "1", iniAbierto: localStorage.getItem("act-ini-abierto") === "1",
+  iniDia: localStorage.getItem("act-ini-dia") || "hoy", datos: {}, cargando: {} };
+const PERIODOS_ACT = { hoy: "Hoy", ayer: "Ayer", "7": "7 días", "30": "30 días" };
+// Botón llamativo para abrir/cerrar las gráficas: ícono de barras + texto + flecha
+const ICO_BARRAS = `<svg class="pd-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>`;
+const ICO_FLECHA = (abierto) => `<svg class="pd-flecha ${abierto ? "arriba" : ""}" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>`;
+const botonGraficas = (attr, abierto, txtAbrir, txtCerrar) => `<button type="button" class="pa-desplegar ${abierto ? "abierto" : ""}" ${attr} aria-expanded="${abierto}">${ICO_BARRAS}<span>${abierto ? txtCerrar : txtAbrir}</span>${ICO_FLECHA(abierto)}</button>`;
+function rangoAct(p) {
+  const d0 = new Date(); d0.setHours(0, 0, 0, 0); const dia = 864e5;
+  if (p === "ayer") return [new Date(+d0 - dia), d0];
+  if (p === "7") return [new Date(+d0 - 6 * dia), new Date(+d0 + dia)];
+  if (p === "30") return [new Date(+d0 - 29 * dia), new Date(+d0 + dia)];
+  return [d0, new Date(+d0 + dia)];
+}
+async function cargarActividad(p) {
+  const c = ACT.datos[p]; if (c && Date.now() - c.cuando < 60000) return c.d;
+  if (ACT.cargando[p]) return ACT.cargando[p];
+  ACT.cargando[p] = (async () => {
+    const [desde, hasta] = rangoAct(p);
+    const { data, error } = await sb.rpc("actividad_equipo", { desde: desde.toISOString(), hasta: hasta.toISOString() });
+    if (error) throw error;
+    ACT.datos[p] = { d: data, cuando: Date.now() }; return data;
+  })().finally(() => { delete ACT.cargando[p]; });
+  return ACT.cargando[p];
+}
+// Personas con color fijo, su % de interacción y orden de mayor a menor
+function personasAct(d) {
+  const ps = (d?.personas || []).map((x, i) => ({ ...x, color: COLORES_ACT[i % COLORES_ACT.length], corto: String(perfil(x.id)?.nombre || x.nombre || "").split(" ")[0] }));
+  const total = ps.reduce((a, x) => a + (x.movimiento || 0), 0);
+  ps.forEach((x) => (x.pct = total ? Math.round((x.movimiento || 0) / total * 100) : 0));
+  return ps.sort((a, b) => b.movimiento - a.movimiento || a.nombre.localeCompare(b.nombre));
+}
+function pintarActividad(p, idCaja, fn) {
+  const c = ACT.datos[p];
+  if (c && Date.now() - c.cuando < 60000) return fn(c.d);
+  cargarActividad(p).then(() => { const caja = document.getElementById(idCaja); if (caja) caja.innerHTML = idCaja === "panel-actividad" ? htmlPanelActividad() : htmlTarjetaInteraccion(); })
+    .catch((e) => { const caja = document.getElementById(idCaja); if (caja) caja.innerHTML = `<p class="ayuda">No se pudo leer la actividad: ${esc(errorTexto(e))}</p>`; });
+  return c ? fn(c.d) : `<p class="ayuda act-cargando">Cargando actividad…</p>`;
+}
+const cuandoAct = (iso) => { if (!iso) return "—"; const d = new Date(iso), h = horaMsg(iso);
+  return isoLocal(d) === hoy() ? `Hoy ${h}` : isoLocal(d) === sumarDias(hoy(), -1) ? `Ayer ${h}` : `${fechaCorta(isoLocal(d))} ${h}`; };
+function htmlPanelActividad() {
+  return pintarActividad(ACT.periodo, "panel-actividad", (d) => {
+    const ps = personasAct(d), yo = ACT.vista === "yo", mio = ps.find((x) => x.id === E.yo.id);
+    const base = yo ? (mio ? [mio] : []) : ps, suma = (k) => base.reduce((a, x) => a + (x[k] || 0), 0), sumaT = (k) => ps.reduce((a, x) => a + (x[k] || 0), 0);
+    const pctDe = (k) => { const t = sumaT(k); return t ? Math.round(suma(k) / t * 100) : 0; };
+    const activos = ps.filter((x) => x.ingresos || x.movimiento).length;
+    const horas = Array.from({ length: 18 }, (_, i) => i + 6).map((h) => ({ h, n: (d?.horas || []).filter((x) => x.h === h && (!yo || x.u === E.yo.id)).reduce((a, x) => a + x.n, 0) }));
+    const max = Math.max(1, ...horas.map((x) => x.n)), pico = horas.find((x) => x.n === max && x.n > 0);
+    const kpis = [["Ingresos", suma("ingresos"), yo ? `${pctDe("ingresos")}% del equipo` : `${activos} de ${ps.length} activos`, "#2563eb"],
+      ["Mensajes", suma("mensajes"), yo ? `${pctDe("mensajes")}% del equipo` : "en chats", "#1d7a43"],
+      ["Acciones", suma("acciones"), `${suma("completadas")} completadas`, "#d97706"],
+      ["Tareas abiertas", suma("abiertas"), yo ? `${pctDe("abiertas")}% del equipo` : "veces", "#7c3aed"]];
+    const disp = d?.dispositivos || {}, tel = disp.telefono || 0, pc = disp.computadora || 0, td = tel + pc;
+    // Media luna: la parte azul es teléfono
+    const ang = td ? Math.PI * (tel / td) : Math.PI / 2, x = 75 - 63 * Math.cos(ang), y = 72 - 63 * Math.sin(ang);
+    const media = td ? `<svg width="150" height="80" viewBox="0 0 150 80" role="img" aria-label="${tel} ingresos desde teléfono y ${pc} desde computadora">
+        <path d="M 12 72 A 63 63 0 0 1 138 72" fill="none" stroke="#f59e0b" stroke-width="12" stroke-linecap="round"/>
+        ${tel ? `<path d="M 12 72 A 63 63 0 0 1 ${x.toFixed(1)} ${y.toFixed(1)}" fill="none" stroke="#2563eb" stroke-width="12" stroke-linecap="round"/>` : ""}
+        <text x="75" y="60" text-anchor="middle" font-size="20" font-weight="800" fill="currentColor">${td}</text><text x="75" y="74" text-anchor="middle" font-size="9" fill="currentColor" opacity=".6">ingresos</text></svg>
+      <div class="pa-leyenda"><span><i style="background:#2563eb"></i><b>${tel}</b> teléfono</span><span><i style="background:#f59e0b"></i><b>${pc}</b> computadora</span></div>`
+      : `<p class="ayuda" style="text-align:center">Se empieza a medir desde hoy: cada ingreso queda anotado con su dispositivo.</p>`;
+    const vMax = Math.max(0, ...ps.map((x) => parseFloat(x.version) || 0));   // la versión más nueva que usa el equipo
+    const alerta = (x) => !x.avisos ? "Sin avisos" : x.version && parseFloat(x.version) < vMax - 0.02 ? "Versión vieja" : "";
+    return `<div class="pa-cab">
+        <svg class="pa-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3v18h18M7 15l4-4 3 3 5-6"/></svg>
+        <h3>Actividad</h3><span class="pa-sub">${PERIODOS_ACT[ACT.periodo]} · ${activos} de ${ps.length} activos${pico ? ` · pico ${pico.h}:00–${pico.h + 1}:00` : ""}</span>
+        <div class="pa-controles">
+          <div class="pa-seg"><button type="button" data-act-vista="equipo" class="${yo ? "" : "on oscuro"}">Equipo</button><button type="button" data-act-vista="yo" class="${yo ? "on oscuro" : ""}">Yo</button></div>
+          <div class="pa-seg">${[["hoy", "Hoy"], ["ayer", "Ayer"], ["7", "7 días"], ["30", "30 días"]].map(([k, t]) => `<button type="button" data-act-periodo="${k}" class="${ACT.periodo === k ? "on" : ""}">${t}</button>`).join("")}</div>
+          ${botonGraficas("data-act-abrir", ACT.abierto, "Ver gráficas", "Ocultar gráficas")}
+        </div></div>
+      <div class="pa-kpis">${kpis.map(([t, v, n, c]) => `<div class="pa-kpi"><span class="pa-linea" style="background:${c}"></span><div><small>${t}</small><b>${v}</b> <em>${esc(n)}</em></div></div>`).join("")}</div>
+      ${ACT.abierto ? `<div class="pa-graficas">
+        <div class="pa-horas"><small>Movimiento por hora</small>
+          <div class="pa-barras">${horas.map((x) => `<div><span>${x.n || ""}</span><i style="height:${Math.max(x.n ? 2 : 0, Math.round(x.n / max * 46))}px;${pico && x.h === pico.h ? "background:#2563eb" : ""}"></i></div>`).join("")}</div>
+          <div class="pa-ejes">${horas.map((x) => `<span>${x.h}</span>`).join("")}</div></div>
+        <div class="pa-disp"><small>Ingresos por dispositivo</small>${media}</div>
+      </div>
+      <div class="pa-tabla-caja"><table class="pa-tabla"><thead><tr><th>Persona</th><th>Interacción</th><th class="num">Ingresos</th><th class="num">Mensajes</th><th class="num">Acciones</th><th class="num">Tareas</th><th>Último</th><th>Alerta</th></tr></thead>
+        <tbody>${ps.map((x) => `<tr class="${yo && x.id !== E.yo.id ? "tenue" : ""}"><th scope="row">${esc(perfil(x.id)?.nombre || x.nombre)}</th>
+          <td><div class="pa-bar"><span><i style="width:${ps[0]?.pct ? Math.round(x.pct / ps[0].pct * 100) : 0}%;background:${x.color}"></i></span><b>${x.pct}%</b></div></td>
+          <td class="num">${x.ingresos}</td><td class="num">${x.mensajes}</td><td class="num">${x.acciones}</td><td class="num">${x.abiertas}</td>
+          <td>${cuandoAct(x.ultimo)}</td><td class="pa-alerta">${alerta(x)}</td></tr>`).join("")}</tbody></table></div>
+      ${d?.fuente_ingresos === "sesiones" ? `<p class="ayuda">«Ingresos» de este periodo se calculó con las sesiones; desde hoy se anota cada ingreso exacto.</p>` : ""}` : ""}`;
+  });
+}
+function htmlTarjetaInteraccion() {
+  return pintarActividad(ACT.iniDia, "tarjeta-interaccion", (d) => {
+    const ps = personasAct(d), activos = ps.filter((x) => x.ingresos || x.movimiento).length, hay = ps.some((x) => x.movimiento);
+    return `<div class="ti-fila">
+        <b class="ti-tit">Interacción del equipo</b><span class="ti-sub">${activos} de ${ps.length} activos</span>
+        <div class="ti-barra" role="img" aria-label="Reparto de la interacción por persona">${hay ? ps.filter((x) => x.pct).map((x) => `<i style="flex:${x.pct};background:${x.color}" title="${esc(x.corto)} ${x.pct}%"></i>`).join("") : `<i style="flex:1;background:var(--borde)"></i>`}</div>
+        <div class="pa-seg chico"><button type="button" data-ini-dia="hoy" class="${ACT.iniDia === "hoy" ? "on" : ""}">Hoy</button><button type="button" data-ini-dia="ayer" class="${ACT.iniDia === "ayer" ? "on" : ""}">Ayer</button></div>
+        ${botonGraficas("data-ini-abrir", ACT.iniAbierto, "Ver barras", "Ocultar")}
+      </div>
+      ${ACT.iniAbierto ? `<div class="ti-lista">${ps.map((x) => `<div class="ti-p"><span class="ti-n">${esc(x.corto)}</span><span class="pa-bar"><span><i style="width:${ps[0]?.pct ? Math.round(x.pct / ps[0].pct * 100) : 0}%;background:${x.color}"></i></span><b>${x.pct}%</b></span></div>`).join("")}</div>
+        <a class="ti-ir" href="#equipo">Ver detalle en Equipo ›</a>` : ""}`;
+  });
+}
+document.addEventListener("click", (e) => {
+  const b = e.target.closest("[data-act-vista],[data-act-periodo],[data-act-abrir],[data-ini-dia],[data-ini-abrir]"); if (!b) return;
+  const g = (k, v) => { ACT[k] = v; try { localStorage.setItem({ vista: "act-vista", periodo: "act-periodo", abierto: "act-abierto", iniAbierto: "act-ini-abierto", iniDia: "act-ini-dia" }[k], v === true ? "1" : v === false ? "0" : v); } catch {} };
+  if (b.dataset.actVista) g("vista", b.dataset.actVista);
+  else if (b.dataset.actPeriodo) g("periodo", b.dataset.actPeriodo);
+  else if (b.hasAttribute("data-act-abrir")) g("abierto", !ACT.abierto);
+  else if (b.dataset.iniDia) g("iniDia", b.dataset.iniDia);
+  else if (b.hasAttribute("data-ini-abrir")) g("iniAbierto", !ACT.iniAbierto);
+  const pa = $("#panel-actividad"); if (pa) pa.innerHTML = htmlPanelActividad();
+  const ti = $("#tarjeta-interaccion"); if (ti) ti.innerHTML = htmlTarjetaInteraccion();
+});
 async function cargarGcal() {
   try {
     const [l, e] = await Promise.all([
@@ -6327,6 +6703,7 @@ function modalMiPerfil() {
       <div style="margin-top:.8rem"><label style="margin-bottom:.35rem">💬 Estilo del chat</label><div class="segmentado" style="margin:0">${Object.entries(ESTILOS_CHAT).map(([k, v]) => `<button type="button" data-chat-estilo="${k}" class="${a.chat === k ? "activo" : ""}">${v}</button>`).join("")}</div></div>
       <div style="margin-top:.8rem"><label style="margin-bottom:.35rem">🔠 Letra de los títulos de las tareas</label><label class="tam-letra"><span class="tl-a chica">A</span><input type="range" id="tam-titulo-2" min="0.7" max="1" step="0.05" value="${a.titulo || 1}" aria-label="Tamaño de la letra de las tareas" /><span class="tl-a">A</span></label></div>
       <p class="ayuda">Los cambios de apariencia se aplican al instante en este dispositivo.</p>`, { resumen: resAp() })}
+      ${DRIVE_ON ? seccionD("drive", "📁 Google Drive", `<div id="drive-caja">${htmlDrive()}</div>`, { resumen: E.drive?.drive ? "Conectado" : "Sin conectar" }) : ""}
       ${seccionD("calendario", "📆 Google Calendar", `<div id="gcal-caja">${htmlGcal()}</div>
         <details class="gcal-otra"><summary>Otra opción: solo ver (Outlook o Google sin conectar)</summary>
           <p class="ayuda">Un enlace que Google u Outlook leen cada varias horas. Solo muestra; los cambios no regresan a la app.</p>
@@ -6384,7 +6761,7 @@ function modalNuevaClave() {
 // =====================================================================
 //  ARRANQUE
 // =====================================================================
-const VERSION_APP = "3.98";
+const VERSION_APP = "4.0";
 // Versión nueva instalada: se borran los datos guardados de la anterior.
 // La sesión, el tema y los cambios sin enviar se conservan (nadie tiene que volver a entrar).
 try {
@@ -6405,7 +6782,7 @@ async function actualizarApp(version) {
 }
 $("#btn-actualizar").onclick = () => actualizarApp();
 $("#version-app").textContent = "v" + VERSION_APP;
-if ("serviceWorker" in navigator) {
+if ("serviceWorker" in navigator && !PRUEBA) {
   navigator.serviceWorker.register("sw.js", { updateViaCache: "none" }).then((r) => r.update()).catch(() => {});
   // Busca versión nueva al abrir, al volver a la app y cada 10 min; si la hay, se actualiza sola
   const revisarVersion = async () => {
