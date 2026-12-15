@@ -674,6 +674,8 @@ function leerRuta() {
   else if (h.startsWith("gcal-error/")) { history.replaceState(null, "", "#inicio"); E.vista = "inicio";
     const msg = h.slice(11) || "No se pudo conectar Google Calendar";   // el hash ya viene decodificado
     setTimeout(() => { aviso("📆 " + msg, true); cargarGcal(); }, 600); }
+  else if (h.startsWith("drive-elegido/")) { const [, tid, ids = "", ...err] = h.split("/"); history.replaceState(null, "", "#inicio"); E.vista = "inicio";
+    setTimeout(() => driveElegido(tid, ids.split(",").filter(Boolean), err.join("/")), 500); }
   else if (h === "drive-falta") { history.replaceState(null, "", "#inicio"); E.vista = "inicio";
     setTimeout(() => { aviso("📁 Google se conectó, pero sin Google Drive: vuelve a tocar «Conectar Google Drive» y marca la casilla de Drive.", true); cargarGcal(); cargarDrive(); }, 600); }
   else if (h === "gcal-ok" || h === "gcal-cancelado") { history.replaceState(null, "", "#inicio"); E.vista = "inicio";
@@ -2840,7 +2842,7 @@ function menuAdjuntar(btn) {
     <button type="button" data-adj="archivo">📎 Archivo o foto de la galería</button>
     <button type="button" data-adj="pegar">📋 Pegar imagen copiada</button>
     <button type="button" data-adj="escanear">📄 Escanear documento (PDF)</button>
-    ${DRIVE_ON ? (E.drive?.drive ? (IOS_DRIVE ? `<button type="button" data-adj="drive">🗂️ Elegir de mi Google Drive<small>Toca «Elegir archivo» → «Examinar» → Drive</small></button>` : `<button type="button" data-adj="drive">🗂️ Elegir de mi Google Drive</button>`) : `<button type="button" data-adj="drive-conectar">🔗 Conectar mi Google Drive</button>`) : ""}
+    ${DRIVE_ON ? (E.drive?.drive ? `<button type="button" data-adj="drive">🗂️ Elegir de mi Google Drive</button>` : `<button type="button" data-adj="drive-conectar">🔗 Conectar mi Google Drive</button>`) : ""}
     <button type="button" data-adj="enlace">🔗 Enlace de Google Drive, Docs u OneDrive</button>
     <button type="button" data-adj="gdoc">📝 Nuevo documento de Google</button>
     <button type="button" data-adj="gsheet">📊 Nueva hoja de Google</button></div>`);
@@ -2854,9 +2856,7 @@ function menuAdjuntar(btn) {
     if (a === "archivo") chatForm.archivo.click();
     else if (a === "pegar") pegarImagenBoton();
     else if (a === "escanear") abrirEscaner();
-    // v4: en iPhone/iPad el selector de Google pide iniciar sesión y se queda pegado (Safari bloquea su sesión dentro de
-    // otras páginas). Ahí se usa el selector del iPhone, que trae Google Drive en «Examinar»: el archivo se sube como copia.
-    else if (a === "drive") { if (IOS_DRIVE) { aviso("🗂️ Toca «Elegir archivo» → «Examinar» → Drive"); chatForm.archivo.click(); } else elegirDeDrive(chatRef); }
+    else if (a === "drive") elegirDeDrive(chatRef);
     else if (a === "drive-conectar") conectarDrive();
     else if (a === "enlace") {
       const u = prompt("Pega el enlace del documento (Google Drive, Docs u OneDrive).\nEl archivo se queda en tu nube; aquí solo se guarda el enlace.");
@@ -6391,10 +6391,54 @@ const cargarPicker = () => (pickerListo ||= new Promise((ok, mal) => {
   s.onerror = () => { pickerListo = null; mal(new Error("No se pudo cargar Google: revisa tu señal")); };
   document.head.append(s);
 }));
-const IOS_DRIVE = /iPhone|iPad/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+// v4.1 · Dos formas de elegir, según el navegador:
+//  · Dentro de la app (ventana de Google): solo en Chrome, que le deja usar tu sesión de Google.
+//  · En página completa de Google: iPhone/iPad, Edge, Safari, Firefox, Samsung… Ahí la ventana de dentro pedía
+//    «Iniciar sesión» y se quedaba pegada, porque esos navegadores no le pasan tu sesión de Google a una página metida en otra.
+const UA_DRIVE = navigator.userAgent;
+const IOS_DRIVE = /iPhone|iPad|iPod/.test(UA_DRIVE) || (/Macintosh/.test(UA_DRIVE) && navigator.maxTouchPoints > 1);
+const CHROME_PURO = /Chrome\/\d/.test(UA_DRIVE) && !/Edg|OPR\/|SamsungBrowser|YaBrowser|Vivaldi|DuckDuckGo|Firefox|; wv\)/.test(UA_DRIVE) && !navigator.brave;
+const DRIVE_EN_PAGINA = IOS_DRIVE || !CHROME_PURO;
+async function elegirDeDrivePagina(ref) {
+  if (!ref?.tarea_id) return;
+  aviso("📁 Abriendo tu Google Drive…");
+  const { data, error } = await sb.rpc("gcal_iniciar");
+  if (error || !data) return aviso(errorTexto(error || { message: "No se pudo abrir tu Google Drive" }), true);
+  location.href = `${CONFIG.SUPABASE_URL}/functions/v1/${CONFIG.FUNCION_SERVIDOR}?accion=gcal_inicio&s=${encodeURIComponent(data)}&elegir=${encodeURIComponent(ref.tarea_id)}${PRUEBA ? "&vuelta=prueba" : ""}`;
+}
+// Al volver de la página de Google: agrega al chat los archivos elegidos
+async function driveElegido(tid, ids, error) {
+  for (let i = 0; i < 40 && (!E.yo || !tarea(tid)); i++) await new Promise((r) => setTimeout(r, 250));   // espera a que carguen los datos
+  if (!E.yo) return;
+  const t = tarea(tid);
+  if (t) abrirChat(t);
+  if (error) return aviso("📁 " + error, true);
+  if (!ids.length) return aviso("No elegiste ningún archivo");
+  if (!t) return aviso("No se encontró la tarea", true);
+  aviso(`📁 Agregando ${ids.length === 1 ? "el archivo" : `${ids.length} archivos`} al chat…`);
+  let n = 0;
+  try {
+    const pase = await paseDrive(tid);
+    for (const id of ids) {
+      try {
+        const r = await fetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(id)}?fields=id,name,mimeType,size,webViewLink&supportsAllDrives=true`, { headers: { Authorization: `Bearer ${pase.token}` } });
+        if (!r.ok) throw new Error(r.status === 404 ? "Ese archivo está en otra cuenta de Google" : `Google Drive respondió ${r.status}`);
+        const f = await r.json();
+        const { data, error: e2 } = await sb.from("comentarios").insert({ tarea_id: tid, autor_id: E.yo.id, texto: "",
+          drive_id: f.id, drive_enlace: f.webViewLink || null, archivo_nombre: f.name || "Archivo",
+          archivo_tipo: f.mimeType || null, archivo_tamano: f.size ? Number(f.size) : null }).select().single();
+        if (e2) throw e2;
+        if (chatRef?.tarea_id === tid) await chatAgregar(data);
+        await registrarDrive(data.id, "elegido"); n++;
+      } catch (e) { reportarError("drive_elegir", e); aviso("📁 " + errorTexto(e), true); }
+    }
+  } catch (e) { reportarError("drive_elegir", e); return aviso("📁 " + errorTexto(e), true); }
+  if (n) { aviso(`📁 ${n === 1 ? "Archivo agregado" : `${n} archivos agregados`} al chat`); marcarChatVisto(tid); pintarLanzadorChat(tid); }
+}
 async function elegirDeDrive(ref) {
   if (!ref?.tarea_id) return;
   if (!E.drive?.drive) return conectarDrive();
+  if (DRIVE_EN_PAGINA) return elegirDeDrivePagina(ref);
   aviso("📁 Abriendo tu Google Drive…");
   try {
     const [pase] = await Promise.all([paseDrive(ref.tarea_id), cargarPicker()]);
@@ -6406,12 +6450,12 @@ async function elegirDeDrive(ref) {
     const tareaAbierta = modal.open ? modalTareaId : null, bandejaAbierta = bandejaDlg.open, chatAbierto = chatDlg.open;
     if (chatAbierto) chatDlg.close(); if (bandejaAbierta) bandejaDlg.close(); if (modal.open) modal.close();
     document.querySelectorAll("dialog[open]").forEach((d) => d.close());
-    let yaVolvio = false;
-    const volver = () => { if (yaVolvio) return; yaVolvio = true;
+    let yaVolvio = false, alterno = null;
+    const volver = () => { if (yaVolvio) return; yaVolvio = true; alterno?.remove();
       if (tareaAbierta && tarea(tareaAbierta)) modalTarea(tarea(tareaAbierta));
       if (bandejaAbierta) abrirBandeja();
       if (chatAbierto && t) abrirChat(t); };
-    const ancho = Math.min(1051, innerWidth - 16), alto = Math.min(650, innerHeight - 16);
+    const ancho = Math.min(1051, innerWidth - 16), alto = Math.min(650, innerHeight - 84);
     let listo = false;
     const picker = new G.PickerBuilder()
       .addView(new G.DocsView().setIncludeFolders(true).setSelectFolderEnabled(false).setMode(innerWidth < 600 ? G.DocsViewMode.LIST : G.DocsViewMode.GRID))
@@ -6440,6 +6484,11 @@ async function elegirDeDrive(ref) {
         marcarChatVisto(ref.tarea_id); pintarLanzadorChat(ref.tarea_id);
       }).build();
     picker.setVisible(true);
+    // Si este Chrome también bloquea la sesión de Google (modo incógnito, cookies bloqueadas), queda una salida a la página completa
+    alterno = document.createElement("button"); alterno.type = "button"; alterno.className = "drive-alterno";
+    alterno.textContent = "¿No carga o pide iniciar sesión? Toca aquí";
+    alterno.onclick = () => { try { picker.setVisible(false); picker.dispose?.(); } catch { /* ya cerrado */ } yaVolvio = true; alterno.remove(); elegirDeDrivePagina(ref); };
+    document.body.appendChild(alterno);
     // Si en 12 s no apareció, se avisa y queda anotado para revisarlo
     setTimeout(() => { if (!listo && !document.querySelector(".picker-dialog")) { reportarError("drive_elegir", "el selector no apareció"); aviso("No se pudo abrir tu Google Drive. Intenta otra vez.", true); volver(); } }, 12000);
   } catch (e) { reportarError("drive_elegir", e); aviso("📁 " + errorTexto(e), true); }
@@ -6493,14 +6542,15 @@ function htmlNovedades() {
     <div class="nv-botones">${DRIVE_ON && !conDrive ? `<button type="button" class="btn primario" data-nov-drive>📁 Conectar Google Drive ahora</button>` : ""}<button type="button" class="btn" data-nov-ok>Entendido</button></div>
   </div>`;
 }
+const NOVEDADES_DE = "4.0";   // versión cuyas novedades se muestran una sola vez (no se repiten con arreglos menores)
 function mostrarNovedades(forzar = false) {
   if (!E.yo) return;
   const clave = `novedades-vistas:${E.yo.id}`;
   if (!forzar) {
-    try { if (localStorage.getItem(clave) === VERSION_APP) return; } catch { return; }
+    try { if (localStorage.getItem(clave) === NOVEDADES_DE) return; } catch { return; }
     if (modal.open || document.querySelector("dialog[open]")) return setTimeout(() => mostrarNovedades(), 5000);   // no interrumpe lo que esté haciendo
   }
-  try { localStorage.setItem(clave, VERSION_APP); } catch {}
+  try { localStorage.setItem(clave, NOVEDADES_DE); } catch {}
   abrirModal(htmlNovedades());
 }
 document.addEventListener("click", (e) => {
@@ -6761,7 +6811,7 @@ function modalNuevaClave() {
 // =====================================================================
 //  ARRANQUE
 // =====================================================================
-const VERSION_APP = "4.0";
+const VERSION_APP = "4.1";
 // Versión nueva instalada: se borran los datos guardados de la anterior.
 // La sesión, el tema y los cambios sin enviar se conservan (nadie tiene que volver a entrar).
 try {
