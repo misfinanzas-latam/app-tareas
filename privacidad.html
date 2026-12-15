@@ -15,7 +15,7 @@
 </head>
 <body>
 <h1>Política de privacidad de «Tareas»</h1>
-<p class="fecha">Última actualización: 14 de diciembre de 2026</p>
+<p class="fecha">Última actualización: 15 de diciembre de 2026</p>
 
 <p>«Tareas» es una aplicación interna para que un equipo de trabajo asigne, organice y dé seguimiento a sus tareas. Esta página explica qué datos usa, para qué y cómo se pueden borrar.</p>
 
@@ -24,16 +24,27 @@
   <li>Nombre, correo y foto de perfil de cada persona del equipo.</li>
   <li>Las tareas, proyectos, notas, mensajes del chat y archivos que el equipo crea dentro de la app.</li>
   <li>Datos técnicos para enviar avisos al teléfono y saber qué tarea ya se abrió.</li>
+  <li>Cuándo y desde qué tipo de dispositivo (teléfono o computadora) entra cada persona, para el panel de actividad que ve el administrador de su equipo.</li>
 </ul>
 
-<h2>2. Conexión con Google Calendar (opcional)</h2>
-<p>Solo si la persona toca «Conectar Google Calendar» y da su permiso en Google:</p>
+<h2>2. Conexión con Google (opcional)</h2>
+<p>Solo si la persona toca «Conectar» en la app y da su permiso en Google:</p>
+<p><b>Google Calendar</b></p>
 <ul>
-  <li>La app crea en su Google Calendar un calendario aparte llamado <b>«Tareas»</b> y pone ahí sus tareas con fecha.</li>
-  <li>La app <b>solo puede ver y cambiar ese calendario «Tareas»</b> (permiso <code>calendar.app.created</code>). No ve ni cambia sus otros calendarios, reuniones ni eventos.</li>
+  <li>La app crea en su Google Calendar un calendario aparte llamado <b>«Tareas»</b> y pone ahí sus tareas con fecha. Solo puede cambiar ese calendario (permiso <code>calendar.app.created</code>).</li>
   <li>Lee los cambios que la persona haga en ese calendario (mover, renombrar o borrar un evento) para actualizar la tarea en la app.</li>
-  <li>Guarda su correo de Google para mostrar con qué cuenta se conectó, y un permiso de acceso que Google entrega para poder sincronizar.</li>
+  <li>Puede <b>ver</b> (sin cambiar) los eventos de sus calendarios para mostrarle sus reuniones dentro de la app (permiso <code>calendar.events.readonly</code>). Esos eventos no se guardan en la app.</li>
 </ul>
+<p><b>Google Drive</b></p>
+<ul>
+  <li>Los archivos que la persona adjunta en el chat de una tarea se guardan en <b>su propio Google Drive</b>, en una carpeta «Tareas» con una carpeta por proyecto.</li>
+  <li>La app <b>solo puede ver los archivos que ella misma sube o los que la persona elige</b> (permiso <code>drive.file</code>). No ve el resto de su Drive.</li>
+  <li>Si la persona elige un archivo que no es suyo (alguien se lo compartió solo para ver), la app guarda una copia en su carpeta «Tareas» y comparte esa copia; el original no se toca.</li>
+  <li>Cada archivo se comparte <b>solo para ver</b> con las personas de esa tarea: quien la creó, los asignados y los miembros del proyecto. Si cambian esas personas, el acceso se ajusta solo. Esas personas pueden abrir, descargar e imprimir el archivo, pero no editarlo ni borrarlo.</li>
+  <li>En la app se guarda el nombre, el tipo, el tamaño y el enlace del archivo, y una vista previa pequeña de las fotos.</li>
+  <li>Si el administrador quita a una persona del equipo, los archivos que esa persona subió desde la app se copian al Drive del administrador, para que el trabajo del equipo no se pierda.</li>
+</ul>
+<p>La app guarda el correo de Google de la persona, para saber con qué cuenta se conectó y a qué cuenta compartir los archivos, y un permiso de acceso que Google entrega. Ese permiso solo lo usa el servidor de la app.</p>
 <p>El uso de la información recibida de las API de Google cumple la <a href="https://developers.google.com/terms/api-services-user-data-policy" target="_blank" rel="noopener">Política de datos del usuario de los servicios de API de Google</a>, incluidos los requisitos de uso limitado.</p>
 
 <h2>3. Para qué se usan los datos</h2>
@@ -48,7 +59,7 @@
 
 <h2>5. Cómo desconectar o borrar</h2>
 <ul>
-  <li><b>Desconectar Google Calendar:</b> en la app, Mi perfil → Google Calendar → Desconectar. También se puede quitar el permiso en <a href="https://myaccount.google.com/permissions" target="_blank" rel="noopener">myaccount.google.com/permissions</a>. El calendario «Tareas» queda en Google y la persona lo puede borrar cuando quiera.</li>
+  <li><b>Desconectar Google:</b> en la app, Mi perfil → Google Calendar → Desconectar (desconecta Calendar y Drive). También se puede quitar el permiso en <a href="https://myaccount.google.com/permissions" target="_blank" rel="noopener">myaccount.google.com/permissions</a>. El calendario «Tareas» y la carpeta «Tareas» de Drive quedan en la cuenta de Google de la persona y los puede borrar cuando quiera.</li>
   <li><b>Borrar la cuenta y sus datos:</b> pedirlo al administrador del equipo, que la elimina desde la app.</li>
 </ul>
 
