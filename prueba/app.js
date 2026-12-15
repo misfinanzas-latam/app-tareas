@@ -377,7 +377,8 @@ async function entrar(sesion) {
   if (E.iniciado) return;
   E.iniciado = true;
   setTimeout(() => cargarGcal(), 2500);
-  if (DRIVE_ON) setTimeout(() => cargarDrive(), 2600);   // v3.90: estado de Google Calendar (para la invitación y Mi perfil)
+  if (DRIVE_ON) setTimeout(() => cargarDrive(), 2600);
+  if (V4) setTimeout(() => mostrarNovedades(), 3600);   // ventana de novedades: una sola vez por versión   // v3.90: estado de Google Calendar (para la invitación y Mi perfil)
   let { data: yo, error } = await sb.from("perfiles").select("*").eq("id", sesion.user.id).single();
   if (error && esErrorRed(error)) { const c = leerCacheDatos(); if (c?.yo?.id === sesion.user.id) { yo = c.yo; error = null; } }
   if (error || !yo) {
@@ -4764,7 +4765,10 @@ async function subirArchivo(bucket, ruta, blob, nombre, alProgreso) {
   if (error) throw new Error(esErrorRed(error) ? "No se pudo subir el archivo: se cortó la conexión. Revisa tu señal e intenta de nuevo." : errorTexto(error));
 }
 async function guardarComentario(ref, texto, archivo, alProgreso, extra = {}) {
-  if (DRIVE_ON && archivo && ref.tarea_id && E.drive?.drive) return await guardarEnDrive(ref, texto, archivo, alProgreso, extra);
+  if (DRIVE_ON && archivo && ref.tarea_id && E.drive?.drive) {
+    try { return await guardarEnDrive(ref, texto, archivo, alProgreso, extra); }
+    catch (e) { reportarError("drive_subir", `${e?.message || e} · ${archivo.type || "?"} · ${Math.round((archivo.size || 0) / 1024)} KB`); throw e; }
+  }
   if (archivo && archivo.size > 25 * 1048576) throw new Error("El archivo pesa más de 25 MB. Compártelo como enlace de Google Drive u OneDrive (clip ＋ → Enlace).");
   const fila = { ...(ref.tarea_id ? { tarea_id: ref.tarea_id } : { proyecto_id: ref.proyecto_id, seccion_id: ref.seccion_id || null }), autor_id: E.yo.id, texto, ...extra };
   const carpeta = ref.tarea_id || ref.proyecto_id;
@@ -6284,6 +6288,8 @@ E.gcal = null;   // { listo, conectado, email, error }
 //  · El servidor lo comparte (solo lectura) con quien creó la tarea, sus asignados y los miembros del proyecto.
 //  · En la app queda una miniatura liviana de las fotos; el original se abre en Drive.
 // =====================================================================
+// Si algo de Drive falla en el teléfono de alguien, queda anotado para poder revisarlo
+const reportarError = (origen, e) => { try { sb.rpc("registrar_error", { origen_: origen, detalle_: `${String(e?.message || e).slice(0, 400)} · ${dispositivoCorto()} · v${VERSION_APP}` }).then(() => {}, () => {}); } catch {} };
 async function llamarDrive(accion, cuerpo = {}) {
   const { data: { session } } = await sb.auth.getSession();
   const r = await fetch(`${CONFIG.SUPABASE_URL}/functions/v1/${CONFIG.FUNCION_SERVIDOR}?accion=${accion}`, { method: "POST",
@@ -6350,7 +6356,7 @@ async function registrarDrive(id, origen) {
   try { const r = await llamarDrive("drive_registrar", { comentario_id: id, origen });
     if (r.errores?.length) aviso(`⚠️ Google Drive no pudo compartirlo con: ${r.errores.join(", ")}`, true);
     return r; }
-  catch (e) { aviso("📁 " + errorTexto(e), true); return null; }
+  catch (e) { reportarError("drive_compartir", e); aviso("📁 " + errorTexto(e), true); return null; }
 }
 async function guardarEnDrive(ref, texto, archivo, alProgreso, extra = {}) {
   const pase = await paseDrive(ref.tarea_id);
@@ -6415,7 +6421,7 @@ async function elegirDeDrive(ref) {
     const meter = () => { const dlg = [...document.querySelectorAll("dialog[open]")].pop(); if (!dlg) return;
       document.querySelectorAll(".picker-dialog-bg, .picker-dialog").forEach((el) => { if (el.parentElement !== dlg) dlg.append(el); }); };
     [50, 200, 600, 1200].forEach((ms) => setTimeout(meter, ms));
-  } catch (e) { aviso("📁 " + errorTexto(e), true); }
+  } catch (e) { reportarError("drive_elegir", e); aviso("📁 " + errorTexto(e), true); }
 }
 // Administrador: quién tiene Google Drive conectado y quién perdió la conexión
 async function pintarDriveEquipo() {
@@ -6430,6 +6436,59 @@ async function pintarDriveEquipo() {
       <span class="de-estado ${x.drive ? "ok" : x.error ? "mal" : ""}">${x.drive ? "✓ Conectado" : x.error ? "⚠️ Perdió la conexión" : "Sin conectar"}</span>
       <small class="de-n">${x.archivos ? `${x.archivos} ${x.archivos === 1 ? "archivo" : "archivos"}` : ""}</small></div>`).join("")}`;
 }
+// =====================================================================
+//  v4 · NOVEDADES DE LA VERSIÓN: ventana que sale una sola vez por versión (al iniciar sesión o al
+//  abrir la app ya actualizada). También es el log de cambios: solo muestra la última versión.
+// =====================================================================
+function htmlNovedades() {
+  const conDrive = !!E.drive?.drive;
+  const cambios = [["📁", "Google Drive en el chat", "lo que adjuntes en una tarea se guarda en tu propio Google Drive."],
+    ["🗂️", "Elegir de mi Drive", "en 📎 puedes mandar un archivo que ya tengas en tu Drive."],
+    ["✨", "Diseño nuevo", "la barra de arriba y la lateral ahora son una sola pieza, con efecto de vidrio."],
+    ["🔍", "Búsqueda más visible", "se ilumina cuando la señalas."],
+    ...(esAdmin() ? [["📊", "Panel de actividad del equipo", "en Equipo e Inicio (solo administradores)."]] : [])];
+  return cabezaModal(`🎉 Novedades de la versión ${VERSION_APP}`, "Puedes volver a verlas en el menú → Novedades de la versión") + `<div class="modal-cuerpo novedades">
+    <section><h4>Lo nuevo de esta versión</h4><ol class="nv-lista">${cambios.map(([i, t, d]) => `<li><span aria-hidden="true">${i}</span><div><b>${t}:</b> ${d}</div></li>`).join("")}</ol></section>
+    <section><h4>Ventajas de usar Google Drive</h4><ul>
+      <li>Puedes subir <b>archivos más grandes</b>, sin el límite de antes.</li>
+      <li>Tus archivos quedan <b>ordenados por proyecto</b> en la carpeta «Tareas».</li>
+      <li>Los encuentras <b>desde cualquier lugar</b>: en la app, en Drive del celular o en la computadora.</li>
+      <li><b>Respaldados por Google</b>, sin depender del espacio de la app.</li>
+      <li>La app queda <b>más rápida</b>: solo guarda una vista previa liviana de las fotos.</li>
+      <li><b>Comparte solo</b>: cada archivo le llega a quien debe, sin que tengas que hacer nada.</li></ul></section>
+    <section><h4>Cómo conectarlo (una sola vez, 2 minutos)</h4><ol>
+      <li>Toca tu foto → <b>Mi perfil</b> → <b>Google Drive</b> → <b>Conectar Google Drive</b>.</li>
+      <li>Elige tu cuenta de Google (de preferencia la del trabajo).</li>
+      <li>Va a salir <b>«Google no verificó esta app»</b>. Es normal, porque es la app interna de la empresa: toca el enlace <b>«Configuración avanzada»</b> (abajo a la izquierda) y luego el enlace que aparece abajo, <b>«Ir a Tareas (no seguro)»</b>.</li>
+      <li><b>Marca todas las casillas</b> y toca <b>Continuar</b>.</li></ol></section>
+    <section><h4>Privacidad</h4><ul>
+      <li>La app <b>solo ve los archivos que subes desde la app</b> o que eliges tú. No ve el resto de tu Drive.</li>
+      <li>Cada archivo se comparte <b>solo para ver</b> con las personas de esa tarea: quien la creó, los asignados y los miembros del proyecto. Nadie más.</li>
+      <li>Si cambian las personas de la tarea, el acceso se ajusta solo.</li></ul></section>
+    <section><h4>Descargas</h4><ul>
+      <li>Las personas de la tarea <b>pueden abrir, descargar e imprimir</b> documentos y fotos, pero <b>no pueden editarlos ni borrarlos</b>.</li>
+      <li>Las fotos se ven en miniatura en el chat. Con <b>«Ver original en Drive»</b> se abren y se descargan en calidad completa.</li>
+      <li>Para abrirlos hay que entrar con la cuenta de Google con la que se te compartió.</li></ul></section>
+    <div class="nv-botones">${DRIVE_ON && !conDrive ? `<button type="button" class="btn primario" data-nov-drive>📁 Conectar Google Drive ahora</button>` : ""}<button type="button" class="btn" data-nov-ok>Entendido</button></div>
+  </div>`;
+}
+function mostrarNovedades(forzar = false) {
+  if (!E.yo) return;
+  const clave = `novedades-vistas:${E.yo.id}`;
+  if (!forzar) {
+    try { if (localStorage.getItem(clave) === VERSION_APP) return; } catch { return; }
+    if (modal.open || document.querySelector("dialog[open]")) return setTimeout(() => mostrarNovedades(), 5000);   // no interrumpe lo que esté haciendo
+  }
+  try { localStorage.setItem(clave, VERSION_APP); } catch {}
+  abrirModal(htmlNovedades());
+}
+document.addEventListener("click", (e) => {
+  if (e.target.closest("[data-nov-ok]")) cerrarModal();
+  else if (e.target.closest("[data-nov-drive]")) { cerrarModal(); conectarDrive(); }
+  else if (e.target.closest("[data-ver-novedades]")) { e.preventDefault(); $("#lateral")?.classList.remove("abierto"); $("#velo")?.classList.remove("visible"); mostrarNovedades(true); }
+});
+if (V4) $("#btn-actualizar")?.insertAdjacentHTML("beforebegin", `<button type="button" class="btn texto" data-ver-novedades>📝 Novedades de la versión</button>`);
+
 // =====================================================================
 //  v4 · ACTIVIDAD DEL EQUIPO (solo administradores; por ahora en la copia de prueba)
 //  · Panel compacto en Equipo: totales siempre a la vista; gráficas y detalle en un desplegable.
