@@ -42,7 +42,10 @@ Deno.serve(async (req) => {
   try {
     if (accion === "ics") return await calendario(url.searchParams.get("t") ?? "");
     if (url.pathname.endsWith("/gcal-callback")) return await gcalCallback(url);
-    if (accion === "gcal_inicio") return await gcalInicio(url.searchParams.get("s") ?? "");
+    if (accion === "gcal_inicio") return await gcalInicio(url.searchParams.get("s") ?? "", url);
+    if (accion === "drive_token") return await driveToken(req);
+    if (accion === "drive_registrar") return await driveRegistrar(req);
+    if (accion === "drive_procesar") { if (!(await usuarioDe(req))) return resp({ error: "Sesión no válida" }, 401); await driveAlMinuto(); return resp({ ok: true }); }
     if (accion === "gcal_listo") return resp({ listo: !!(GCID && GCSECRET) });
     if (accion === "gcal_agenda") return await gcalAgenda(req, url);
     if (accion === "usuarios") return await usuarios(req);
@@ -56,6 +59,7 @@ Deno.serve(async (req) => {
     const r = await enviarAvisos();
     await freedcampAlMinuto();   // reintentos de envíos a Freedcamp que quedaron pendientes
     try { await gcalAlMinuto(); } catch (e) { console.error("Google Calendar:", e); }
+    try { await driveAlMinuto(); } catch (e) { console.error("Google Drive:", e); }
     return r;
   } catch (e) {
     return Response.json({ error: String((e as Error).message ?? e) }, { status: 500 });
@@ -255,8 +259,17 @@ async function usuarios(req: Request) {
       const { count } = await sb.from("perfiles").select("id", { count: "exact", head: true }).eq("rol", "admin").eq("equipo_id", yo.equipo_id);
       if ((count ?? 0) <= 1) return resp({ error: "No puedes eliminar al único administrador" }, 400);
     }
+    // v3.99: antes de quitarla, sus archivos de Google Drive se copian al Drive del administrador
+    let respaldo: { copiados: number; fallidos: string[] } | null = null;
+    const { count: nArch } = await sb.from("drive_archivos").select("id", { count: "exact", head: true }).eq("duenio_id", id);
+    if (nArch) {
+      try { respaldo = await driveRespaldar(id, quien.user.id); }
+      catch (e) { if (!b.sin_respaldo) return resp({ error: String((e as Error).message ?? e), respaldo_pendiente: nArch }, 409); }
+      if (respaldo?.fallidos.length && !b.sin_respaldo)
+        return resp({ error: `No se pudieron respaldar ${respaldo.fallidos.length} de ${nArch} archivos (${respaldo.fallidos.slice(0, 3).join(", ")}). La persona sigue en el equipo.`, respaldo }, 409);
+    }
     const { error } = await sb.auth.admin.deleteUser(id);
-    return error ? resp({ error: error.message }, 400) : resp({ ok: true });
+    return error ? resp({ error: error.message }, 400) : resp({ ok: true, respaldo });
   }
   if (op === "clave") {
     if (String(b.clave ?? "").length < 6) return resp({ error: "La contraseña debe tener al menos 6 caracteres" }, 400);
@@ -649,36 +662,43 @@ const REDIR = `${Deno.env.get("SUPABASE_URL")}/functions/v1/rapid-function/gcal-
 const ALCANCE = "openid email https://www.googleapis.com/auth/calendar.app.created https://www.googleapis.com/auth/calendar.events.readonly";
 
 // Supabase muestra como texto las páginas HTML de las funciones: los mensajes se devuelven a la app, que los muestra
-const pagina = (titulo: string, texto: string) =>
-  Response.redirect(`${APP_URL}#gcal-error/${encodeURIComponent(`${titulo}. ${texto}`.replace(/<[^>]+>/g, ""))}`, 302);
+const pagina = (titulo: string, texto: string, base = APP_URL) =>
+  Response.redirect(`${base}#gcal-error/${encodeURIComponent(`${titulo}. ${texto}`.replace(/<[^>]+>/g, ""))}`, 302);
 
-async function gcalInicio(estado: string) {
+// v3.99: con &drive=1 también pide Google Drive (solo los archivos que la app crea o que la persona elige);
+//        con &vuelta=prueba regresa a la copia de prueba de la app
+const ALCANCE_DRIVE = "https://www.googleapis.com/auth/drive.file";
+const baseVuelta = (extra: Record<string, unknown> | null | undefined) => (extra?.vuelta === "prueba" ? `${APP_URL}prueba/` : APP_URL);
+async function gcalInicio(estado: string, url?: URL) {
   if (!GCID || !GCSECRET) return pagina("Aún no está listo", "El administrador todavía no termina de configurar la conexión con Google Calendar.");
   const { data } = await sb.from("gcal_estados").select("usuario_id").eq("token", estado).gt("expira", new Date().toISOString()).maybeSingle();
   if (!data) return pagina("El enlace venció", "Vuelve a la app y toca otra vez «Conectar Google Calendar».");
-  const q = new URLSearchParams({ client_id: GCID, redirect_uri: REDIR, response_type: "code", scope: ALCANCE,
+  const extra = { drive: url?.searchParams.get("drive") === "1", vuelta: url?.searchParams.get("vuelta") === "prueba" ? "prueba" : "" };
+  if (extra.drive || extra.vuelta) await sb.from("gcal_estados").update({ extra }).eq("token", estado);
+  const q = new URLSearchParams({ client_id: GCID, redirect_uri: REDIR, response_type: "code", scope: extra.drive ? `${ALCANCE} ${ALCANCE_DRIVE}` : ALCANCE,
     access_type: "offline", prompt: "consent", include_granted_scopes: "true", state: estado });
   return Response.redirect(`https://accounts.google.com/o/oauth2/v2/auth?${q}`, 302);
 }
 
 async function gcalCallback(url: URL) {
   const estado = url.searchParams.get("state") ?? "", codigo = url.searchParams.get("code") ?? "";
-  if (url.searchParams.get("error")) return Response.redirect(`${APP_URL}#gcal-cancelado`, 302);
-  const { data: st } = await sb.from("gcal_estados").select("usuario_id").eq("token", estado).gt("expira", new Date().toISOString()).maybeSingle();
-  if (!st || !codigo) return pagina("El enlace venció", "Vuelve a la app y toca otra vez «Conectar Google Calendar».");
+  const { data: st } = await sb.from("gcal_estados").select("usuario_id,extra").eq("token", estado).gt("expira", new Date().toISOString()).maybeSingle();
+  const base = baseVuelta(st?.extra as Record<string, unknown> | null);
+  if (url.searchParams.get("error")) return Response.redirect(`${base}#gcal-cancelado`, 302);
+  if (!st || !codigo) return pagina("El enlace venció", "Vuelve a la app y toca otra vez «Conectar Google Calendar».", base);
   await sb.from("gcal_estados").delete().eq("token", estado);
   const r = await fetch("https://oauth2.googleapis.com/token", { method: "POST",
     body: new URLSearchParams({ code: codigo, client_id: GCID, client_secret: GCSECRET, redirect_uri: REDIR, grant_type: "authorization_code" }) });
   const tok = await r.json();
-  if (!r.ok || !tok.access_token) return pagina("No se pudo conectar", `Google respondió: ${escaparHtml(String(tok.error_description ?? tok.error ?? r.status))}`);
-  if (!String(tok.scope ?? "").includes("calendar.app.created")) return pagina("Falta un permiso", "Para sincronizar hay que marcar la casilla del calendario en la pantalla de Google. Vuelve a la app e inténtalo otra vez.");
+  if (!r.ok || !tok.access_token) return pagina("No se pudo conectar", `Google respondió: ${escaparHtml(String(tok.error_description ?? tok.error ?? r.status))}`, base);
+  if (!String(tok.scope ?? "").includes("calendar.app.created")) return pagina("Falta un permiso", "Para sincronizar hay que marcar la casilla del calendario en la pantalla de Google. Vuelve a la app e inténtalo otra vez.", base);
   let email = "";
   try { email = JSON.parse(atob(String(tok.id_token).split(".")[1].replace(/-/g, "+").replace(/_/g, "/"))).email ?? ""; } catch { /* sin correo */ }
   const uid = st.usuario_id as string;
   const { data: previo } = await sb.from("google_cal").select("refresh_token,calendario_id").eq("usuario_id", uid).maybeSingle();
   const fila = { usuario_id: uid, email, access_token: tok.access_token, expira: new Date(Date.now() + (tok.expires_in - 60) * 1000).toISOString(),
     refresh_token: tok.refresh_token ?? previo?.refresh_token ?? null, conectado: new Date().toISOString(), error: null, sync_token: null, alcance: String(tok.scope ?? "") };
-  if (!fila.refresh_token) return pagina("No se pudo conectar", "Google no entregó el permiso permanente. Vuelve a intentarlo desde la app.");
+  if (!fila.refresh_token) return pagina("No se pudo conectar", "Google no entregó el permiso permanente. Vuelve a intentarlo desde la app.", base);
   await sb.from("google_cal").upsert(fila);
   // Calendario «Tareas»: se reutiliza si ya existía y sigue ahí
   let cal = previo?.calendario_id ?? null;
@@ -687,7 +707,7 @@ async function gcalCallback(url: URL) {
     const c = await fetch(`${GCAL}/calendars`, { method: "POST", headers: { Authorization: `Bearer ${tok.access_token}`, "Content-Type": "application/json" },
       body: JSON.stringify({ summary: "Tareas", description: "Tareas de la app (se sincroniza sola en ambos sentidos)", timeZone: ZONA }) });
     const cj = await c.json();
-    if (!c.ok) return pagina("No se pudo crear el calendario", escaparHtml(String(cj.error?.message ?? c.status)));
+    if (!c.ok) return pagina("No se pudo crear el calendario", escaparHtml(String(cj.error?.message ?? c.status)), base);
     cal = cj.id;
   }
   await sb.from("google_cal").update({ calendario_id: cal }).eq("usuario_id", uid);
@@ -699,7 +719,8 @@ async function gcalCallback(url: URL) {
   const ids = [...new Set([...(ts ?? []).map((x) => x.id), ...(co ?? []).map((x) => x.tarea_id)])];
   for (let i = 0; i < ids.length; i += 500) await sb.from("gcal_cola").upsert(ids.slice(i, i + 500).map((id) => ({ tarea_id: id })), { ignoreDuplicates: true });
   try { await gcalAlMinuto(); } catch { /* lo termina el siguiente minuto */ }
-  return Response.redirect(`${APP_URL}#gcal-ok`, 302);
+  const faltaDrive = (st.extra as Record<string, unknown> | null)?.drive && !String(tok.scope ?? "").includes(ALCANCE_DRIVE);
+  return Response.redirect(`${base}#${faltaDrive ? "drive-falta" : "gcal-ok"}`, 302);
 }
 
 type CuentaG = { usuario_id: string; email: string | null; refresh_token: string | null; access_token: string | null; expira: string | null; calendario_id: string | null; sync_token: string | null };
@@ -901,4 +922,229 @@ async function gcalAgenda(req: Request, url: URL) {
     }
   }
   return resp({ conectado: true, permiso: true, eventos });
+}
+
+// ---------------------------------------------------------------------
+// 8) v3.99 · Google Drive: los archivos del chat se guardan en el Drive de quien los sube
+//    · Permiso drive.file: la app solo ve lo que ella crea o lo que la persona elige (no el resto de su Drive).
+//    · Carpetas: «Tareas» → una por proyecto (o «Bandeja»).
+//    · Se comparten (solo lectura) con quien creó la tarea, sus asignados y los miembros del proyecto;
+//      si cambian las personas, el acceso se ajusta solo (cola drive_cola, cada minuto).
+//    · Al quitar a alguien del equipo, sus archivos se copian al Drive del administrador.
+// ---------------------------------------------------------------------
+const DRIVE = "https://www.googleapis.com/drive/v3";
+const DRIVE_UP = "https://www.googleapis.com/upload/drive/v3";
+const PICKER_KEY = Deno.env.get("GOOGLE_PICKER_KEY") ?? "";
+const PROYECTO_GOOGLE = "572475543533";
+type CuentaD = CuentaG & { alcance?: string | null };
+
+async function usuarioDe(req: Request) {
+  const jwt = (req.headers.get("authorization") ?? "").replace(/^Bearer\s+/i, "");
+  const { data } = await sb.auth.getUser(jwt);
+  return data?.user?.id ?? null;
+}
+async function cuentaDrive(uid: string): Promise<CuentaD | null> {
+  const { data: c } = await sb.from("google_cal").select("*").eq("usuario_id", uid).maybeSingle();
+  if (!c?.refresh_token || !String(c.alcance ?? "").includes(ALCANCE_DRIVE)) return null;
+  return c as CuentaD;
+}
+async function dapi(c: CuentaD, metodo: string, ruta: string, cuerpo?: unknown) {
+  const tk = await tokenDe(c); if (!tk) return { ok: false, status: 401, j: {} as Record<string, any> };
+  const r = await fetch(`${DRIVE}${ruta}`, { method: metodo, headers: { Authorization: `Bearer ${tk}`, "Content-Type": "application/json" },
+    body: cuerpo === undefined ? undefined : JSON.stringify(cuerpo) });
+  const j = r.status === 204 ? {} : await r.json().catch(() => ({}));
+  return { ok: r.ok, status: r.status, j: j as Record<string, any> };
+}
+type TareaD = { id: string; equipo_id: string; proyecto_id: string | null; asignado_a: string | null; creado_por: string | null; titulo: string };
+// Misma regla que puede_ver_tarea() de la base
+async function tareaVisible(uid: string, tid: string): Promise<TareaD | null> {
+  const { data: t } = await sb.from("tareas").select("id,equipo_id,proyecto_id,asignado_a,creado_por,titulo").eq("id", tid).maybeSingle();
+  const { data: p } = await sb.from("perfiles").select("rol,equipo_id").eq("id", uid).maybeSingle();
+  if (!t || !p || t.equipo_id !== p.equipo_id) return null;
+  if (p.rol === "admin" || t.asignado_a === uid || t.creado_por === uid) return t as TareaD;
+  const { count: a } = await sb.from("tarea_asignados").select("tarea_id", { count: "exact", head: true }).eq("tarea_id", tid).eq("usuario_id", uid);
+  if (a) return t as TareaD;
+  if (t.proyecto_id) { const { count: m } = await sb.from("proyecto_miembros").select("usuario_id", { count: "exact", head: true }).eq("proyecto_id", t.proyecto_id).eq("usuario_id", uid); if (m) return t as TareaD; }
+  return null;
+}
+// Personas involucradas: quien la creó, asignados y miembros (y encargado) del proyecto
+async function involucrados(t: TareaD) {
+  const ids = new Set<string>([t.creado_por, t.asignado_a].filter(Boolean) as string[]);
+  const { data: as } = await sb.from("tarea_asignados").select("usuario_id").eq("tarea_id", t.id);
+  (as ?? []).forEach((x) => ids.add(x.usuario_id));
+  if (t.proyecto_id) {
+    const { data: ms } = await sb.from("proyecto_miembros").select("usuario_id").eq("proyecto_id", t.proyecto_id);
+    (ms ?? []).forEach((x) => ids.add(x.usuario_id));
+    const { data: pr } = await sb.from("proyectos").select("responsable_id").eq("id", t.proyecto_id).maybeSingle();
+    if (pr?.responsable_id) ids.add(pr.responsable_id);
+  }
+  const lista = [...ids];
+  const { data: ps } = await sb.from("perfiles").select("id,email,equipo_id").in("id", lista);
+  const { data: gs } = await sb.from("google_cal").select("usuario_id,email").in("usuario_id", lista);
+  const gmail = new Map((gs ?? []).map((g) => [g.usuario_id, g.email]));
+  // El correo de su Google conectado manda; si no se ha conectado, el de su cuenta en la app
+  return (ps ?? []).filter((p) => p.equipo_id === t.equipo_id).map((p) => ({ id: p.id as string, email: String(gmail.get(p.id) || p.email || "").toLowerCase() })).filter((p) => p.email);
+}
+async function carpetaDe(c: CuentaD, clave: string, nombre: string, padre?: string): Promise<string> {
+  const { data } = await sb.from("drive_carpetas").select("drive_id").eq("usuario_id", c.usuario_id).eq("clave", clave).maybeSingle();
+  if (data?.drive_id) { const g = await dapi(c, "GET", `/files/${data.drive_id}?fields=id,trashed`); if (g.ok && !g.j.trashed) return data.drive_id; }
+  const r = await dapi(c, "POST", "/files?fields=id", { name: nombre, mimeType: "application/vnd.google-apps.folder", ...(padre ? { parents: [padre] } : {}) });
+  if (!r.ok) throw new Error(`No se pudo crear la carpeta «${nombre}» en Google Drive`);
+  await sb.from("drive_carpetas").upsert({ usuario_id: c.usuario_id, clave, drive_id: r.j.id });
+  return r.j.id;
+}
+async function carpetaTarea(c: CuentaD, t: TareaD) {
+  const raiz = await carpetaDe(c, "raiz", "Tareas");
+  if (!t.proyecto_id) return await carpetaDe(c, "bandeja", "Bandeja", raiz);
+  const { data: pr } = await sb.from("proyectos").select("nombre").eq("id", t.proyecto_id).maybeSingle();
+  return await carpetaDe(c, `p:${t.proyecto_id}`, String(pr?.nombre ?? "Proyecto").slice(0, 120), raiz);
+}
+
+// La app pide un pase corto (1 h) para subir directo a SU Drive y para el selector de archivos
+async function driveToken(req: Request) {
+  const uid = await usuarioDe(req); if (!uid) return resp({ error: "Sesión no válida" }, 401);
+  const b = await req.json().catch(() => ({}));
+  const c = await cuentaDrive(uid);
+  if (!c) return resp({ conectado: false, picker: !!PICKER_KEY });
+  const token = await tokenDe(c);
+  if (!token) return resp({ conectado: false, error: "Google cerró la conexión: vuelve a conectar", picker: !!PICKER_KEY });
+  let carpeta: string | null = null;
+  if (b.tarea_id) {
+    const t = await tareaVisible(uid, String(b.tarea_id)); if (!t) return resp({ error: "No tienes acceso a esa tarea" }, 403);
+    carpeta = await carpetaTarea(c, t);
+  }
+  return resp({ conectado: true, token, expira: c.expira, carpeta, picker: !!PICKER_KEY, picker_key: PICKER_KEY, app_id: PROYECTO_GOOGLE });
+}
+
+// Después de subir (o elegir) un archivo y guardar su mensaje en el chat: se registra y se comparte
+async function driveRegistrar(req: Request) {
+  const uid = await usuarioDe(req); if (!uid) return resp({ error: "Sesión no válida" }, 401);
+  const b = await req.json().catch(() => ({}));
+  const { data: com } = await sb.from("comentarios").select("id,tarea_id,autor_id,drive_id").eq("id", String(b.comentario_id ?? "")).maybeSingle();
+  if (!com?.tarea_id || com.autor_id !== uid || !com.drive_id) return resp({ error: "Mensaje no válido" }, 400);
+  const t = await tareaVisible(uid, com.tarea_id); if (!t) return resp({ error: "No tienes acceso a esa tarea" }, 403);
+  const c = await cuentaDrive(uid); if (!c) return resp({ error: "Conecta tu Google Drive" }, 400);
+  const m = await dapi(c, "GET", `/files/${encodeURIComponent(com.drive_id)}?fields=id,name,mimeType,size,webViewLink,ownedByMe&supportsAllDrives=true`);
+  if (!m.ok) return resp({ error: "Google Drive no encontró el archivo" }, 400);
+  await sb.from("comentarios").update({ drive_enlace: m.j.webViewLink ?? null }).eq("id", com.id);
+  const { error } = await sb.from("drive_archivos").upsert({ comentario_id: com.id, equipo_id: t.equipo_id, tarea_id: t.id, subido_por: uid, duenio_id: uid,
+    drive_id: com.drive_id, nombre: m.j.name, mime: m.j.mimeType, tamano: m.j.size ? Number(m.j.size) : null, enlace: m.j.webViewLink ?? null,
+    origen: b.origen === "elegido" ? "elegido" : "subido" }, { onConflict: "comentario_id" });
+  if (error) return resp({ error: error.message }, 400);
+  const r = await driveSincronizar(t.id);
+  return resp({ ok: true, enlace: m.j.webViewLink ?? null, ...r });
+}
+
+// Deja el acceso de cada archivo de la tarea igual a las personas involucradas (solo quita lo que la app agregó)
+async function driveSincronizar(tid: string) {
+  const { data: t } = await sb.from("tareas").select("id,equipo_id,proyecto_id,asignado_a,creado_por,titulo").eq("id", tid).maybeSingle();
+  const { data: archivos } = await sb.from("drive_archivos").select("*").eq("tarea_id", tid);
+  const salida = { compartido: [] as string[], errores: [] as string[] };
+  if (!t || !archivos?.length) return salida;
+  const gente = await involucrados(t as TareaD);
+  for (const a of archivos) {
+    if (!a.duenio_id) continue;
+    const c = await cuentaDrive(a.duenio_id);
+    if (!c) { await sb.from("drive_archivos").update({ error: "Quien lo subió ya no está conectado a Google Drive" }).eq("id", a.id); continue; }
+    const dueno = String(c.email ?? "").toLowerCase();
+    const quiero = new Set(gente.filter((p) => p.id !== a.duenio_id && p.email !== dueno).map((p) => p.email));
+    const tenia = new Set<string>((a.compartido ?? []).map((x: string) => x.toLowerCase()));
+    let l = await dapi(c, "GET", `/files/${encodeURIComponent(a.drive_id)}/permissions?fields=permissions(id,emailAddress,role,type)&supportsAllDrives=true`);
+    // v4: archivo elegido que no es suyo (solo lo puede ver): se hace una copia en SU carpeta de la tarea y se comparte la copia
+    if (l.status === 403 && a.origen === "elegido" && !a.respaldo_de) {
+      const copia = await copiarParaCompartir(c, a, t as TareaD);
+      if (!copia) { await sb.from("drive_archivos").update({ error: "No es tuyo y su dueño no permite copiarlo: solo lo abre quien ya tenga acceso" }).eq("id", a.id); continue; }
+      a.drive_id = copia; a.compartido = [];
+      l = await dapi(c, "GET", `/files/${encodeURIComponent(a.drive_id)}/permissions?fields=permissions(id,emailAddress,role,type)&supportsAllDrives=true`);
+    }
+    if (!l.ok) { await sb.from("drive_archivos").update({ error: l.status === 404 ? "El archivo ya no está en Google Drive" : `Google Drive respondió ${l.status}` }).eq("id", a.id); continue; }
+    const actuales = new Map<string, Record<string, string>>();
+    for (const p of (l.j.permissions ?? []) as Record<string, string>[]) if (p.type === "user" && p.emailAddress) actuales.set(p.emailAddress.toLowerCase(), p);
+    const nuevo = new Set<string>(), errores: string[] = [];
+    for (const e of quiero) {
+      if (actuales.has(e)) { if (tenia.has(e)) nuevo.add(e); continue; }   // ya tenía acceso
+      let r = await dapi(c, "POST", `/files/${encodeURIComponent(a.drive_id)}/permissions?sendNotificationEmail=false&supportsAllDrives=true`, { type: "user", role: "reader", emailAddress: e });
+      // Correos sin cuenta de Google: Google exige mandarles la invitación por correo
+      if (!r.ok && r.status === 400) r = await dapi(c, "POST", `/files/${encodeURIComponent(a.drive_id)}/permissions?sendNotificationEmail=true&supportsAllDrives=true`, { type: "user", role: "reader", emailAddress: e });
+      if (r.ok) nuevo.add(e); else errores.push(e);
+    }
+    for (const e of tenia) {
+      if (quiero.has(e)) continue;
+      const p = actuales.get(e);
+      if (p?.role === "reader") await dapi(c, "DELETE", `/files/${encodeURIComponent(a.drive_id)}/permissions/${p.id}?supportsAllDrives=true`);
+    }
+    await sb.from("drive_archivos").update({ compartido: [...nuevo], error: errores.length ? `No se pudo compartir con ${errores.join(", ")}` : null }).eq("id", a.id);
+    salida.compartido.push(...nuevo); salida.errores.push(...errores);
+  }
+  salida.compartido = [...new Set(salida.compartido)];
+  return salida;
+}
+
+// Copia de un archivo ajeno (compartido solo para ver) dentro de la carpeta de la tarea de quien lo eligió
+async function copiarParaCompartir(c: CuentaD, a: Record<string, any>, t: TareaD): Promise<string | null> {
+  const carpeta = await carpetaTarea(c, t).catch(() => null);
+  const r = await dapi(c, "POST", `/files/${encodeURIComponent(a.drive_id)}/copy?fields=id,name,mimeType,size,webViewLink&supportsAllDrives=true`,
+    { name: a.nombre ?? undefined, ...(carpeta ? { parents: [carpeta] } : {}) });
+  if (!r.ok || !r.j.id) return null;
+  await sb.from("drive_archivos").update({ drive_id: r.j.id, respaldo_de: a.drive_id, enlace: r.j.webViewLink ?? null, compartido: [], error: null,
+    tamano: r.j.size ? Number(r.j.size) : a.tamano ?? null }).eq("id", a.id);
+  if (a.comentario_id) await sb.from("comentarios").update({ drive_id: r.j.id, drive_enlace: r.j.webViewLink ?? null }).eq("id", a.comentario_id);
+  return r.j.id;
+}
+
+// Cada minuto: tareas cuyas personas cambiaron (la base las pone en drive_cola)
+async function driveAlMinuto() {
+  const { data: cola } = await sb.from("drive_cola").select("tarea_id").order("creado").limit(15);
+  for (const x of cola ?? []) {
+    await sb.from("drive_cola").delete().eq("tarea_id", x.tarea_id);
+    try { await driveSincronizar(x.tarea_id); } catch (e) { console.error("Drive:", e); }
+  }
+}
+
+async function subirMultipart(c: CuentaD, nombre: string, mime: string, datos: Uint8Array, padre: string) {
+  const tk = await tokenDe(c); if (!tk) throw new Error("Google cerró la conexión del administrador");
+  const lim = "tareas" + crypto.randomUUID().replace(/-/g, "");
+  const cuerpo = new Blob([`--${lim}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify({ name: nombre, parents: [padre] })}\r\n--${lim}\r\nContent-Type: ${mime}\r\n\r\n`, datos, `\r\n--${lim}--`]);
+  const r = await fetch(`${DRIVE_UP}/files?uploadType=multipart&fields=id,name,webViewLink`, { method: "POST", headers: { Authorization: `Bearer ${tk}`, "Content-Type": `multipart/related; boundary=${lim}` }, body: cuerpo });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(`Drive no aceptó «${nombre}»`);
+  return j as { id: string; name: string; webViewLink: string };
+}
+const EXPORTAR: Record<string, [string, string]> = {
+  "application/vnd.google-apps.document": ["application/vnd.openxmlformats-officedocument.wordprocessingml.document", ".docx"],
+  "application/vnd.google-apps.spreadsheet": ["application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", ".xlsx"],
+  "application/vnd.google-apps.presentation": ["application/vnd.openxmlformats-officedocument.presentationml.presentation", ".pptx"],
+};
+// Al quitar a una persona: copia sus archivos (los que subió o eligió en la app) al Drive del administrador
+async function driveRespaldar(uid: string, adminId: string) {
+  const { data: archivos } = await sb.from("drive_archivos").select("*").eq("duenio_id", uid);
+  const salida = { copiados: 0, fallidos: [] as string[] };
+  if (!archivos?.length) return salida;
+  const adm = await cuentaDrive(adminId);
+  if (!adm) throw new Error("Para respaldar sus archivos antes de quitarla, primero conecta tu Google Drive en la app (Mi perfil → Google).");
+  const c = await cuentaDrive(uid);
+  const { data: p } = await sb.from("perfiles").select("nombre").eq("id", uid).maybeSingle();
+  const nombre = String(p?.nombre ?? "persona");
+  const raiz = await carpetaDe(adm, "raiz", "Tareas");
+  const carpeta = await carpetaDe(adm, `respaldo:${uid}`, `Respaldo de ${nombre}`, raiz);
+  const tareas = new Set<string>();
+  for (const a of archivos) {
+    try {
+      if (!c) throw new Error("sin conexión");
+      const tk = await tokenDe(c); if (!tk) throw new Error("sin conexión");
+      const m = await dapi(c, "GET", `/files/${encodeURIComponent(a.drive_id)}?fields=name,mimeType&supportsAllDrives=true`);
+      if (!m.ok) throw new Error("no encontrado");
+      const ex = EXPORTAR[m.j.mimeType];
+      const ruta = ex ? `/files/${encodeURIComponent(a.drive_id)}/export?mimeType=${encodeURIComponent(ex[0])}` : `/files/${encodeURIComponent(a.drive_id)}?alt=media&supportsAllDrives=true`;
+      const d = await fetch(`${DRIVE}${ruta}`, { headers: { Authorization: `Bearer ${tk}` } });
+      if (!d.ok) throw new Error("no se pudo descargar");
+      const datos = new Uint8Array(await d.arrayBuffer());
+      const nuevo = await subirMultipart(adm, ex ? `${m.j.name}${ex[1]}` : m.j.name, ex ? ex[0] : m.j.mimeType, datos, carpeta);
+      await sb.from("drive_archivos").update({ duenio_id: adminId, drive_id: nuevo.id, enlace: nuevo.webViewLink, nombre: nuevo.name, respaldo_de: nombre, compartido: [], error: null }).eq("id", a.id);
+      if (a.comentario_id) await sb.from("comentarios").update({ drive_id: nuevo.id, drive_enlace: nuevo.webViewLink }).eq("id", a.comentario_id);
+      tareas.add(a.tarea_id); salida.copiados++;
+    } catch { salida.fallidos.push(String(a.nombre ?? "archivo")); }
+  }
+  for (const tid of tareas) { try { await driveSincronizar(tid); } catch { /* lo retoma la cola */ } }
+  return salida;
 }
