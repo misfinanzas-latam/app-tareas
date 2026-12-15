@@ -1963,6 +1963,7 @@ body { -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; 
   background: var(--superficie); border: 1px solid var(--borde); box-shadow: 0 12px 30px rgb(15 23 42 / .2); }
 .menu-adjuntar button { padding: .7rem .8rem; border: 0; border-radius: 10px; background: none; text-align: left; font: inherit; font-size: .92rem; color: var(--texto); cursor: pointer; }
 .menu-adjuntar button:active, .menu-adjuntar button:hover { background: var(--superficie-2); }
+.menu-adjuntar button small { display: block; margin-top: .15rem; font-size: .75rem; color: var(--texto-2, #6b7280); }
 /* Sugerencias de # */
 .sug-mencion { position: absolute; left: .5rem; right: .5rem; bottom: 100%; z-index: 5; display: flex; flex-direction: column; margin-bottom: .4rem; padding: .35rem; max-height: 46vh; overflow: auto;
   border-radius: 14px; background: var(--superficie); border: 1px solid var(--borde); box-shadow: 0 12px 30px rgb(15 23 42 / .2); }
