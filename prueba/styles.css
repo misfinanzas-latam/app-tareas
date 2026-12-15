@@ -2950,3 +2950,14 @@ body.orden-llegada .tarea.fila-std > .asa { visibility: hidden; }
 .ti-p .pa-bar { flex: 1; min-width: 0; }
 .ti-ir { display: inline-block; margin-top: .35rem; font-size: .74rem; font-weight: 600; }
 .act-cargando { margin: .2rem 0; }
+/* v4 · Botón de gráficas: se nota como botón (azul, con ícono y relieve) */
+.pa-desplegar { display: inline-flex !important; align-items: center; gap: .35rem; height: 32px !important; padding: 0 .75rem 0 .6rem !important; border-radius: 10px !important;
+  background: linear-gradient(180deg, #3b82f6, #2563eb) !important; color: #fff !important; font-weight: 700 !important; font-size: .76rem !important;
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / .35), 0 2px 0 #1d4ed8, 0 8px 16px -8px rgb(37 99 235 / .8) !important; transition: transform .15s, box-shadow .15s, filter .15s; }
+.pa-desplegar:hover { filter: brightness(1.06); transform: translateY(-1px); }
+.pa-desplegar:active { transform: translateY(1px); box-shadow: inset 0 1px 0 rgb(255 255 255 / .25), 0 1px 0 #1d4ed8 !important; }
+.pa-desplegar.abierto { background: linear-gradient(180deg, #eef4ff, #dce8ff) !important; color: #1d4ed8 !important; box-shadow: inset 0 1px 0 #fff, 0 2px 0 #b8cdf8 !important; }
+.pa-desplegar .pd-ico, .pa-desplegar .pd-flecha { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+.pa-desplegar .pd-flecha { width: 13px; height: 13px; transition: transform .2s; }
+.pa-desplegar .pd-flecha.arriba { transform: rotate(180deg); }
+:root[data-modo="oscuro"] .pa-desplegar.abierto { background: linear-gradient(180deg, #24365e, #1c2b4d) !important; color: #9cc1ff !important; box-shadow: 0 2px 0 #13203a !important; }
