@@ -1963,7 +1963,6 @@ body { -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; 
   background: var(--superficie); border: 1px solid var(--borde); box-shadow: 0 12px 30px rgb(15 23 42 / .2); }
 .menu-adjuntar button { padding: .7rem .8rem; border: 0; border-radius: 10px; background: none; text-align: left; font: inherit; font-size: .92rem; color: var(--texto); cursor: pointer; }
 .menu-adjuntar button:active, .menu-adjuntar button:hover { background: var(--superficie-2); }
-.menu-adjuntar button small { display: block; margin-top: .15rem; font-size: .75rem; color: var(--texto-2, #6b7280); }
 /* Sugerencias de # */
 .sug-mencion { position: absolute; left: .5rem; right: .5rem; bottom: 100%; z-index: 5; display: flex; flex-direction: column; margin-bottom: .4rem; padding: .35rem; max-height: 46vh; overflow: auto;
   border-radius: 14px; background: var(--superficie); border: 1px solid var(--borde); box-shadow: 0 12px 30px rgb(15 23 42 / .2); }
@@ -2972,3 +2971,6 @@ body.orden-llegada .tarea.fila-std > .asa { visibility: hidden; }
 .novedades .nv-botones { display: flex; gap: .5rem; justify-content: flex-end; flex-wrap: wrap; padding-top: .3rem; position: sticky; bottom: 0; background: var(--superficie); padding-bottom: .2rem; }
 /* v4 · Selector de Google Drive: encima de todo (las ventanas de la app se cierran mientras se elige) */
 .picker-dialog-bg { z-index: 2000 !important; } .picker-dialog { z-index: 2001 !important; max-width: calc(100vw - 16px); }
+/* v4.1 · Salida a la página completa de Google si la ventana de dentro no carga */
+.drive-alterno { position: fixed; left: 50%; bottom: calc(6px + env(safe-area-inset-bottom, 0px)); transform: translateX(-50%); z-index: 2002; max-width: calc(100vw - 16px);
+  padding: .4rem .9rem; border: 0; border-radius: 999px; background: #1f2937; color: #fff; font: inherit; font-size: .8rem; white-space: nowrap; cursor: pointer; box-shadow: 0 4px 14px rgba(0,0,0,.35); }
