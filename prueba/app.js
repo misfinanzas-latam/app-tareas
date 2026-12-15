@@ -2840,7 +2840,7 @@ function menuAdjuntar(btn) {
     <button type="button" data-adj="archivo">📎 Archivo o foto de la galería</button>
     <button type="button" data-adj="pegar">📋 Pegar imagen copiada</button>
     <button type="button" data-adj="escanear">📄 Escanear documento (PDF)</button>
-    ${DRIVE_ON ? (E.drive?.drive ? `<button type="button" data-adj="drive">🗂️ Elegir de mi Google Drive</button>` : `<button type="button" data-adj="drive-conectar">🔗 Conectar mi Google Drive</button>`) : ""}
+    ${DRIVE_ON ? (E.drive?.drive ? (IOS_DRIVE ? `<button type="button" data-adj="drive">🗂️ Elegir de mi Google Drive<small>Toca «Elegir archivo» → «Examinar» → Drive</small></button>` : `<button type="button" data-adj="drive">🗂️ Elegir de mi Google Drive</button>`) : `<button type="button" data-adj="drive-conectar">🔗 Conectar mi Google Drive</button>`) : ""}
     <button type="button" data-adj="enlace">🔗 Enlace de Google Drive, Docs u OneDrive</button>
     <button type="button" data-adj="gdoc">📝 Nuevo documento de Google</button>
     <button type="button" data-adj="gsheet">📊 Nueva hoja de Google</button></div>`);
@@ -2854,7 +2854,9 @@ function menuAdjuntar(btn) {
     if (a === "archivo") chatForm.archivo.click();
     else if (a === "pegar") pegarImagenBoton();
     else if (a === "escanear") abrirEscaner();
-    else if (a === "drive") elegirDeDrive(chatRef);
+    // v4: en iPhone/iPad el selector de Google pide iniciar sesión y se queda pegado (Safari bloquea su sesión dentro de
+    // otras páginas). Ahí se usa el selector del iPhone, que trae Google Drive en «Examinar»: el archivo se sube como copia.
+    else if (a === "drive") { if (IOS_DRIVE) { aviso("🗂️ Toca «Elegir archivo» → «Examinar» → Drive"); chatForm.archivo.click(); } else elegirDeDrive(chatRef); }
     else if (a === "drive-conectar") conectarDrive();
     else if (a === "enlace") {
       const u = prompt("Pega el enlace del documento (Google Drive, Docs u OneDrive).\nEl archivo se queda en tu nube; aquí solo se guarda el enlace.");
@@ -6389,6 +6391,7 @@ const cargarPicker = () => (pickerListo ||= new Promise((ok, mal) => {
   s.onerror = () => { pickerListo = null; mal(new Error("No se pudo cargar Google: revisa tu señal")); };
   document.head.append(s);
 }));
+const IOS_DRIVE = /iPhone|iPad/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
 async function elegirDeDrive(ref) {
   if (!ref?.tarea_id) return;
   if (!E.drive?.drive) return conectarDrive();
