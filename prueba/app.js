@@ -6319,7 +6319,7 @@ document.addEventListener("click", (e) => { if (e.target.closest('[data-drive="c
 async function conectarDrive() {
   const { data, error } = await sb.rpc("gcal_iniciar");
   if (error || !data) return aviso(errorTexto(error || { message: "No se pudo iniciar" }), true);
-  location.href = `${CONFIG.SUPABASE_URL}/functions/v1/${CONFIG.FUNCION_SERVIDOR}?accion=gcal_inicio&s=${encodeURIComponent(data)}&drive=1&vuelta=prueba`;
+  location.href = `${CONFIG.SUPABASE_URL}/functions/v1/${CONFIG.FUNCION_SERVIDOR}?accion=gcal_inicio&s=${encodeURIComponent(data)}&drive=1${PRUEBA ? "&vuelta=prueba" : ""}`;
 }
 // Pase corto (lo da el servidor) para subir directo a tu Drive, dentro de la carpeta del proyecto
 const pasesDrive = new Map();
@@ -6392,19 +6392,30 @@ const cargarPicker = () => (pickerListo ||= new Promise((ok, mal) => {
 async function elegirDeDrive(ref) {
   if (!ref?.tarea_id) return;
   if (!E.drive?.drive) return conectarDrive();
+  aviso("📁 Abriendo tu Google Drive…");
   try {
     const [pase] = await Promise.all([paseDrive(ref.tarea_id), cargarPicker()]);
     if (!pase.picker_key) return aviso("Falta la clave del selector de Google en el servidor", true);
-    const G = window.google.picker;
+    const G = window.google.picker, t = tarea(ref.tarea_id);
+    // v4: el chat es una ventana «encima de todo» que tapaba el selector; se cierra mientras eliges y se vuelve a abrir al terminar
+    const chatAbierto = chatDlg.open; if (chatAbierto) chatDlg.close();
+    let volver = () => { if (chatAbierto && t) abrirChat(t); };
+    const ancho = Math.min(1051, innerWidth - 16), alto = Math.min(650, innerHeight - 16);
+    let listo = false;
     const picker = new G.PickerBuilder()
-      .addView(new G.DocsView().setIncludeFolders(true).setSelectFolderEnabled(false))
+      .addView(new G.DocsView().setIncludeFolders(true).setSelectFolderEnabled(false).setMode(innerWidth < 600 ? G.DocsViewMode.LIST : G.DocsViewMode.GRID))
       .addView(new G.DocsUploadView().setParent(pase.carpeta))
       .enableFeature(G.Feature.MULTISELECT_ENABLED)
       .setOAuthToken(pase.token).setDeveloperKey(pase.picker_key).setAppId(pase.app_id)
-      .setLocale("es").setTitle("Elige archivos de tu Google Drive")
+      .setLocale("es").setTitle("Elige archivos de tu Google Drive").setSize(ancho, alto)
       .setCallback(async (d) => {
-        if (d[G.Response.ACTION] !== G.Action.PICKED) return;
-        for (const doc of d[G.Response.DOCUMENTS] || []) {
+        const accion = d[G.Response.ACTION];
+        if (accion === G.Action.LOADED) { listo = true; return; }
+        if (accion === G.Action.CANCEL) return volver();
+        if (accion !== G.Action.PICKED) return;
+        const docs = d[G.Response.DOCUMENTS] || [];
+        volver();
+        for (const doc of docs) {
           try {
             const { data, error } = await sb.from("comentarios").insert({ tarea_id: ref.tarea_id, autor_id: E.yo.id, texto: "",
               drive_id: doc[G.Document.ID], drive_enlace: doc[G.Document.URL] || null, archivo_nombre: doc[G.Document.NAME] || "Archivo",
@@ -6412,15 +6423,23 @@ async function elegirDeDrive(ref) {
             if (error) throw error;
             if (chatRef?.tarea_id === ref.tarea_id) await chatAgregar(data);
             await registrarDrive(data.id, "elegido");
-          } catch (e) { aviso(errorTexto(e), true); }
+          } catch (e) { reportarError("drive_elegir", e); aviso(errorTexto(e), true); }
         }
+        aviso(`📁 ${docs.length === 1 ? "Archivo agregado" : `${docs.length} archivos agregados`} al chat`);
         marcarChatVisto(ref.tarea_id); pintarLanzadorChat(ref.tarea_id);
       }).build();
-    picker.setVisible(true);
-    // El chat es una ventana «encima de todo»: el selector se mete dentro para poder tocarlo
-    const meter = () => { const dlg = [...document.querySelectorAll("dialog[open]")].pop(); if (!dlg) return;
-      document.querySelectorAll(".picker-dialog-bg, .picker-dialog").forEach((el) => { if (el.parentElement !== dlg) dlg.append(el); }); };
-    [50, 200, 600, 1200].forEach((ms) => setTimeout(meter, ms));
+    // Una capa propia «encima de todo» para el selector (por si hay otra ventana abierta, como la de la tarea)
+    let capa = document.getElementById("capa-picker");
+    if (!capa) { document.body.insertAdjacentHTML("beforeend", `<dialog id="capa-picker" class="capa-picker" aria-label="Google Drive"></dialog>`); capa = document.getElementById("capa-picker"); }
+    if (!capa.open) capa.showModal();
+    const meter = () => document.querySelectorAll("body > .picker-dialog-bg, body > .picker-dialog").forEach((el) => capa.append(el));
+    const obs = new MutationObserver(meter); obs.observe(document.body, { childList: true });
+    const cerrarCapa = () => { obs.disconnect(); capa.querySelectorAll(".picker-dialog-bg, .picker-dialog").forEach((el) => document.body.append(el)); if (capa.open) capa.close(); };
+    const volverAntes = volver; volver = () => { cerrarCapa(); volverAntes(); };
+    capa.oncancel = (ev) => { ev.preventDefault(); picker.setVisible(false); volver(); };
+    picker.setVisible(true); meter();
+    // Si en 12 s no apareció, se avisa y queda anotado para revisarlo
+    setTimeout(() => { if (!listo && !document.querySelector(".picker-dialog")) { reportarError("drive_elegir", "el selector no apareció"); aviso("No se pudo abrir tu Google Drive. Intenta otra vez.", true); volver(); } }, 12000);
   } catch (e) { reportarError("drive_elegir", e); aviso("📁 " + errorTexto(e), true); }
 }
 // Administrador: quién tiene Google Drive conectado y quién perdió la conexión
