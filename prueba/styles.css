@@ -2961,3 +2961,11 @@ body.orden-llegada .tarea.fila-std > .asa { visibility: hidden; }
 .pa-desplegar .pd-flecha { width: 13px; height: 13px; transition: transform .2s; }
 .pa-desplegar .pd-flecha.arriba { transform: rotate(180deg); }
 :root[data-modo="oscuro"] .pa-desplegar.abierto { background: linear-gradient(180deg, #24365e, #1c2b4d) !important; color: #9cc1ff !important; box-shadow: 0 2px 0 #13203a !important; }
+/* v4 · Ventana de novedades de la versión */
+.novedades { display: flex; flex-direction: column; gap: .9rem; font-size: .92rem; line-height: 1.45; }
+.novedades h4 { margin: 0 0 .35rem; font-size: .95rem; font-weight: 800; }
+.novedades ul, .novedades ol { margin: 0; padding-left: 1.2rem; display: flex; flex-direction: column; gap: .3rem; }
+.novedades .nv-lista { list-style: none; padding: 0; }
+.novedades .nv-lista li { display: flex !important; gap: .55rem; align-items: flex-start; padding: .45rem .6rem; border-radius: 10px; background: var(--superficie-2); }
+.novedades .nv-lista li > span { font-size: 1.1rem; line-height: 1.3; flex: none; width: 1.5rem; text-align: center; }
+.novedades .nv-botones { display: flex; gap: .5rem; justify-content: flex-end; flex-wrap: wrap; padding-top: .3rem; position: sticky; bottom: 0; background: var(--superficie); padding-bottom: .2rem; }
