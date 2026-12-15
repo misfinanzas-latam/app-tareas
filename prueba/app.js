@@ -6441,6 +6441,10 @@ const ACT = { vista: localStorage.getItem("act-vista") || "equipo", periodo: loc
   abierto: localStorage.getItem("act-abierto") === "1", iniAbierto: localStorage.getItem("act-ini-abierto") === "1",
   iniDia: localStorage.getItem("act-ini-dia") || "hoy", datos: {}, cargando: {} };
 const PERIODOS_ACT = { hoy: "Hoy", ayer: "Ayer", "7": "7 días", "30": "30 días" };
+// Botón llamativo para abrir/cerrar las gráficas: ícono de barras + texto + flecha
+const ICO_BARRAS = `<svg class="pd-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>`;
+const ICO_FLECHA = (abierto) => `<svg class="pd-flecha ${abierto ? "arriba" : ""}" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>`;
+const botonGraficas = (attr, abierto, txtAbrir, txtCerrar) => `<button type="button" class="pa-desplegar ${abierto ? "abierto" : ""}" ${attr} aria-expanded="${abierto}">${ICO_BARRAS}<span>${abierto ? txtCerrar : txtAbrir}</span>${ICO_FLECHA(abierto)}</button>`;
 function rangoAct(p) {
   const d0 = new Date(); d0.setHours(0, 0, 0, 0); const dia = 864e5;
   if (p === "ayer") return [new Date(+d0 - dia), d0];
@@ -6504,7 +6508,7 @@ function htmlPanelActividad() {
         <div class="pa-controles">
           <div class="pa-seg"><button type="button" data-act-vista="equipo" class="${yo ? "" : "on oscuro"}">Equipo</button><button type="button" data-act-vista="yo" class="${yo ? "on oscuro" : ""}">Yo</button></div>
           <div class="pa-seg">${[["hoy", "Hoy"], ["ayer", "Ayer"], ["7", "7 días"], ["30", "30 días"]].map(([k, t]) => `<button type="button" data-act-periodo="${k}" class="${ACT.periodo === k ? "on" : ""}">${t}</button>`).join("")}</div>
-          <button type="button" class="pa-desplegar" data-act-abrir aria-expanded="${ACT.abierto}">${ACT.abierto ? "Ocultar gráficas ▴" : "Ver gráficas ▾"}</button>
+          ${botonGraficas("data-act-abrir", ACT.abierto, "Ver gráficas", "Ocultar gráficas")}
         </div></div>
       <div class="pa-kpis">${kpis.map(([t, v, n, c]) => `<div class="pa-kpi"><span class="pa-linea" style="background:${c}"></span><div><small>${t}</small><b>${v}</b> <em>${esc(n)}</em></div></div>`).join("")}</div>
       ${ACT.abierto ? `<div class="pa-graficas">
@@ -6528,7 +6532,7 @@ function htmlTarjetaInteraccion() {
         <b class="ti-tit">Interacción del equipo</b><span class="ti-sub">${activos} de ${ps.length} activos</span>
         <div class="ti-barra" role="img" aria-label="Reparto de la interacción por persona">${hay ? ps.filter((x) => x.pct).map((x) => `<i style="flex:${x.pct};background:${x.color}" title="${esc(x.corto)} ${x.pct}%"></i>`).join("") : `<i style="flex:1;background:var(--borde)"></i>`}</div>
         <div class="pa-seg chico"><button type="button" data-ini-dia="hoy" class="${ACT.iniDia === "hoy" ? "on" : ""}">Hoy</button><button type="button" data-ini-dia="ayer" class="${ACT.iniDia === "ayer" ? "on" : ""}">Ayer</button></div>
-        <button type="button" class="pa-desplegar" data-ini-abrir aria-expanded="${ACT.iniAbierto}">${ACT.iniAbierto ? "Ocultar ▴" : "Ver barras ▾"}</button>
+        ${botonGraficas("data-ini-abrir", ACT.iniAbierto, "Ver barras", "Ocultar")}
       </div>
       ${ACT.iniAbierto ? `<div class="ti-lista">${ps.map((x) => `<div class="ti-p"><span class="ti-n">${esc(x.corto)}</span><span class="pa-bar"><span><i style="width:${ps[0]?.pct ? Math.round(x.pct / ps[0].pct * 100) : 0}%;background:${x.color}"></i></span><b>${x.pct}%</b></span></div>`).join("")}</div>
         <a class="ti-ir" href="#equipo">Ver detalle en Equipo ›</a>` : ""}`;
