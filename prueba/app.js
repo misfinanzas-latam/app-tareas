@@ -16,6 +16,9 @@ const sb = configurado ? createClient(CONFIG.SUPABASE_URL, CONFIG.SUPABASE_ANON_
 const PRUEBA = /\/prueba\//.test(location.pathname);
 if (PRUEBA) CONFIG.FUNCION_SERVIDOR = "tareas-prueba";
 const DRIVE_ON = PRUEBA;   // al aprobarlo se cambia a true para todos
+// v4 (en prueba): panel de actividad, barras integradas con efecto vidrio y registro de ingresos
+const V4 = PRUEBA;
+if (V4) document.documentElement.classList.add("v4");
 if (PRUEBA) document.addEventListener("DOMContentLoaded", () => document.body.insertAdjacentHTML("beforeend", `<div class="marca-prueba" aria-hidden="true">🧪 Copia de prueba · Google Drive</div>`));
 if (PRUEBA && document.readyState !== "loading") document.body.insertAdjacentHTML("beforeend", `<div class="marca-prueba" aria-hidden="true">🧪 Copia de prueba · Google Drive</div>`);
 
@@ -407,6 +410,7 @@ async function registrarUso() {
   if (!E.yo || Date.now() - usoRegistrado < 110000) return;  // como mucho cada ~2 minutos
   usoRegistrado = Date.now();
   try { await sb.rpc("registrar_uso", { version_: VERSION_APP, dispositivo_: dispositivoCorto() }); } catch { /* base sin v3.11 */ }
+  if (V4) try { await sb.rpc("registrar_ingreso", { dispositivo_: dispositivoCorto() }); } catch { /* base sin v4 */ }
 }
 
 // =====================================================================
@@ -1600,7 +1604,7 @@ function vistaInicio() {
   // v3.80: ya no hay sección aparte; las nuevas quedan en su lugar con la etiqueta «Nueva» y se avisan arriba en «Nuevo para ti»
   const proys = modo === "hoy" ? E.proyectos.filter((p) => !p.archivado && p.estado === "activo" && puedeVerProyecto(p.id)) : [];
   const nPosibles = posiblesNuevas().length;
-  contenido(`${tarjetaGcal()}${tarjetaRiesgo()}
+  contenido(`${tarjetaGcal()}${tarjetaRiesgo()}${V4 && esAdmin() ? `<section class="grupo tarjeta-inter" id="tarjeta-interaccion">${htmlTarjetaInteraccion()}</section>` : ""}
     ${barraFiltros(modo, n, venc.length)}
     ${cuerpo}
     
@@ -3244,6 +3248,7 @@ async function vistaEquipo() {
   contenido(`${tabsEquipo("equipo")}
     <section class="grupo equipo-info" id="equipo-info"></section>
     <div id="resumen-equipo"></div>
+    ${V4 && adm ? `<section class="grupo panel-act" id="panel-actividad">${htmlPanelActividad()}</section>` : ""}
     <section class="grupo" id="lista-equipo"></section>
     ${adm && DRIVE_ON ? `<section class="grupo drive-equipo" id="drive-equipo"></section>` : ""}
     ${adm ? "" : `<button type="button" class="btn actividad-link" id="btn-feriados">📅 Feriados y días no laborables ›</button>`}`);
@@ -6425,6 +6430,121 @@ async function pintarDriveEquipo() {
       <span class="de-estado ${x.drive ? "ok" : x.error ? "mal" : ""}">${x.drive ? "✓ Conectado" : x.error ? "⚠️ Perdió la conexión" : "Sin conectar"}</span>
       <small class="de-n">${x.archivos ? `${x.archivos} ${x.archivos === 1 ? "archivo" : "archivos"}` : ""}</small></div>`).join("")}`;
 }
+// =====================================================================
+//  v4 · ACTIVIDAD DEL EQUIPO (solo administradores; por ahora en la copia de prueba)
+//  · Panel compacto en Equipo: totales siempre a la vista; gráficas y detalle en un desplegable.
+//  · Tarjeta delgada en Inicio: reparto de la interacción; las barras por persona, al desplegar.
+//  · Interacción = mensajes + acciones (sin contar el mensaje dos veces) + tareas abiertas.
+// =====================================================================
+const COLORES_ACT = ["#2563eb", "#0f766e", "#b45309", "#7c3aed", "#be185d", "#4d7c0f", "#475569", "#0e7490", "#a16207", "#9333ea"];
+const ACT = { vista: localStorage.getItem("act-vista") || "equipo", periodo: localStorage.getItem("act-periodo") || "hoy",
+  abierto: localStorage.getItem("act-abierto") === "1", iniAbierto: localStorage.getItem("act-ini-abierto") === "1",
+  iniDia: localStorage.getItem("act-ini-dia") || "hoy", datos: {}, cargando: {} };
+const PERIODOS_ACT = { hoy: "Hoy", ayer: "Ayer", "7": "7 días", "30": "30 días" };
+function rangoAct(p) {
+  const d0 = new Date(); d0.setHours(0, 0, 0, 0); const dia = 864e5;
+  if (p === "ayer") return [new Date(+d0 - dia), d0];
+  if (p === "7") return [new Date(+d0 - 6 * dia), new Date(+d0 + dia)];
+  if (p === "30") return [new Date(+d0 - 29 * dia), new Date(+d0 + dia)];
+  return [d0, new Date(+d0 + dia)];
+}
+async function cargarActividad(p) {
+  const c = ACT.datos[p]; if (c && Date.now() - c.cuando < 60000) return c.d;
+  if (ACT.cargando[p]) return ACT.cargando[p];
+  ACT.cargando[p] = (async () => {
+    const [desde, hasta] = rangoAct(p);
+    const { data, error } = await sb.rpc("actividad_equipo", { desde: desde.toISOString(), hasta: hasta.toISOString() });
+    if (error) throw error;
+    ACT.datos[p] = { d: data, cuando: Date.now() }; return data;
+  })().finally(() => { delete ACT.cargando[p]; });
+  return ACT.cargando[p];
+}
+// Personas con color fijo, su % de interacción y orden de mayor a menor
+function personasAct(d) {
+  const ps = (d?.personas || []).map((x, i) => ({ ...x, color: COLORES_ACT[i % COLORES_ACT.length], corto: String(perfil(x.id)?.nombre || x.nombre || "").split(" ")[0] }));
+  const total = ps.reduce((a, x) => a + (x.movimiento || 0), 0);
+  ps.forEach((x) => (x.pct = total ? Math.round((x.movimiento || 0) / total * 100) : 0));
+  return ps.sort((a, b) => b.movimiento - a.movimiento || a.nombre.localeCompare(b.nombre));
+}
+function pintarActividad(p, idCaja, fn) {
+  const c = ACT.datos[p];
+  if (c && Date.now() - c.cuando < 60000) return fn(c.d);
+  cargarActividad(p).then(() => { const caja = document.getElementById(idCaja); if (caja) caja.innerHTML = idCaja === "panel-actividad" ? htmlPanelActividad() : htmlTarjetaInteraccion(); })
+    .catch((e) => { const caja = document.getElementById(idCaja); if (caja) caja.innerHTML = `<p class="ayuda">No se pudo leer la actividad: ${esc(errorTexto(e))}</p>`; });
+  return c ? fn(c.d) : `<p class="ayuda act-cargando">Cargando actividad…</p>`;
+}
+const cuandoAct = (iso) => { if (!iso) return "—"; const d = new Date(iso), h = horaMsg(iso);
+  return isoLocal(d) === hoy() ? `Hoy ${h}` : isoLocal(d) === sumarDias(hoy(), -1) ? `Ayer ${h}` : `${fechaCorta(isoLocal(d))} ${h}`; };
+function htmlPanelActividad() {
+  return pintarActividad(ACT.periodo, "panel-actividad", (d) => {
+    const ps = personasAct(d), yo = ACT.vista === "yo", mio = ps.find((x) => x.id === E.yo.id);
+    const base = yo ? (mio ? [mio] : []) : ps, suma = (k) => base.reduce((a, x) => a + (x[k] || 0), 0), sumaT = (k) => ps.reduce((a, x) => a + (x[k] || 0), 0);
+    const pctDe = (k) => { const t = sumaT(k); return t ? Math.round(suma(k) / t * 100) : 0; };
+    const activos = ps.filter((x) => x.ingresos || x.movimiento).length;
+    const horas = Array.from({ length: 18 }, (_, i) => i + 6).map((h) => ({ h, n: (d?.horas || []).filter((x) => x.h === h && (!yo || x.u === E.yo.id)).reduce((a, x) => a + x.n, 0) }));
+    const max = Math.max(1, ...horas.map((x) => x.n)), pico = horas.find((x) => x.n === max && x.n > 0);
+    const kpis = [["Ingresos", suma("ingresos"), yo ? `${pctDe("ingresos")}% del equipo` : `${activos} de ${ps.length} activos`, "#2563eb"],
+      ["Mensajes", suma("mensajes"), yo ? `${pctDe("mensajes")}% del equipo` : "en chats", "#1d7a43"],
+      ["Acciones", suma("acciones"), `${suma("completadas")} completadas`, "#d97706"],
+      ["Tareas abiertas", suma("abiertas"), yo ? `${pctDe("abiertas")}% del equipo` : "veces", "#7c3aed"]];
+    const disp = d?.dispositivos || {}, tel = disp.telefono || 0, pc = disp.computadora || 0, td = tel + pc;
+    // Media luna: la parte azul es teléfono
+    const ang = td ? Math.PI * (tel / td) : Math.PI / 2, x = 75 - 63 * Math.cos(ang), y = 72 - 63 * Math.sin(ang);
+    const media = td ? `<svg width="150" height="80" viewBox="0 0 150 80" role="img" aria-label="${tel} ingresos desde teléfono y ${pc} desde computadora">
+        <path d="M 12 72 A 63 63 0 0 1 138 72" fill="none" stroke="#f59e0b" stroke-width="12" stroke-linecap="round"/>
+        ${tel ? `<path d="M 12 72 A 63 63 0 0 1 ${x.toFixed(1)} ${y.toFixed(1)}" fill="none" stroke="#2563eb" stroke-width="12" stroke-linecap="round"/>` : ""}
+        <text x="75" y="60" text-anchor="middle" font-size="20" font-weight="800" fill="currentColor">${td}</text><text x="75" y="74" text-anchor="middle" font-size="9" fill="currentColor" opacity=".6">ingresos</text></svg>
+      <div class="pa-leyenda"><span><i style="background:#2563eb"></i><b>${tel}</b> teléfono</span><span><i style="background:#f59e0b"></i><b>${pc}</b> computadora</span></div>`
+      : `<p class="ayuda" style="text-align:center">Se empieza a medir desde hoy: cada ingreso queda anotado con su dispositivo.</p>`;
+    const vMax = Math.max(0, ...ps.map((x) => parseFloat(x.version) || 0));   // la versión más nueva que usa el equipo
+    const alerta = (x) => !x.avisos ? "Sin avisos" : x.version && parseFloat(x.version) < vMax - 0.02 ? "Versión vieja" : "";
+    return `<div class="pa-cab">
+        <svg class="pa-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3v18h18M7 15l4-4 3 3 5-6"/></svg>
+        <h3>Actividad</h3><span class="pa-sub">${PERIODOS_ACT[ACT.periodo]} · ${activos} de ${ps.length} activos${pico ? ` · pico ${pico.h}:00–${pico.h + 1}:00` : ""}</span>
+        <div class="pa-controles">
+          <div class="pa-seg"><button type="button" data-act-vista="equipo" class="${yo ? "" : "on oscuro"}">Equipo</button><button type="button" data-act-vista="yo" class="${yo ? "on oscuro" : ""}">Yo</button></div>
+          <div class="pa-seg">${[["hoy", "Hoy"], ["ayer", "Ayer"], ["7", "7 días"], ["30", "30 días"]].map(([k, t]) => `<button type="button" data-act-periodo="${k}" class="${ACT.periodo === k ? "on" : ""}">${t}</button>`).join("")}</div>
+          <button type="button" class="pa-desplegar" data-act-abrir aria-expanded="${ACT.abierto}">${ACT.abierto ? "Ocultar gráficas ▴" : "Ver gráficas ▾"}</button>
+        </div></div>
+      <div class="pa-kpis">${kpis.map(([t, v, n, c]) => `<div class="pa-kpi"><span class="pa-linea" style="background:${c}"></span><div><small>${t}</small><b>${v}</b> <em>${esc(n)}</em></div></div>`).join("")}</div>
+      ${ACT.abierto ? `<div class="pa-graficas">
+        <div class="pa-horas"><small>Movimiento por hora</small>
+          <div class="pa-barras">${horas.map((x) => `<div><span>${x.n || ""}</span><i style="height:${Math.max(x.n ? 2 : 0, Math.round(x.n / max * 46))}px;${pico && x.h === pico.h ? "background:#2563eb" : ""}"></i></div>`).join("")}</div>
+          <div class="pa-ejes">${horas.map((x) => `<span>${x.h}</span>`).join("")}</div></div>
+        <div class="pa-disp"><small>Ingresos por dispositivo</small>${media}</div>
+      </div>
+      <div class="pa-tabla-caja"><table class="pa-tabla"><thead><tr><th>Persona</th><th>Interacción</th><th class="num">Ingresos</th><th class="num">Mensajes</th><th class="num">Acciones</th><th class="num">Tareas</th><th>Último</th><th>Alerta</th></tr></thead>
+        <tbody>${ps.map((x) => `<tr class="${yo && x.id !== E.yo.id ? "tenue" : ""}"><th scope="row">${esc(perfil(x.id)?.nombre || x.nombre)}</th>
+          <td><div class="pa-bar"><span><i style="width:${ps[0]?.pct ? Math.round(x.pct / ps[0].pct * 100) : 0}%;background:${x.color}"></i></span><b>${x.pct}%</b></div></td>
+          <td class="num">${x.ingresos}</td><td class="num">${x.mensajes}</td><td class="num">${x.acciones}</td><td class="num">${x.abiertas}</td>
+          <td>${cuandoAct(x.ultimo)}</td><td class="pa-alerta">${alerta(x)}</td></tr>`).join("")}</tbody></table></div>
+      ${d?.fuente_ingresos === "sesiones" ? `<p class="ayuda">«Ingresos» de este periodo se calculó con las sesiones; desde hoy se anota cada ingreso exacto.</p>` : ""}` : ""}`;
+  });
+}
+function htmlTarjetaInteraccion() {
+  return pintarActividad(ACT.iniDia, "tarjeta-interaccion", (d) => {
+    const ps = personasAct(d), activos = ps.filter((x) => x.ingresos || x.movimiento).length, hay = ps.some((x) => x.movimiento);
+    return `<div class="ti-fila">
+        <b class="ti-tit">Interacción del equipo</b><span class="ti-sub">${activos} de ${ps.length} activos</span>
+        <div class="ti-barra" role="img" aria-label="Reparto de la interacción por persona">${hay ? ps.filter((x) => x.pct).map((x) => `<i style="flex:${x.pct};background:${x.color}" title="${esc(x.corto)} ${x.pct}%"></i>`).join("") : `<i style="flex:1;background:var(--borde)"></i>`}</div>
+        <div class="pa-seg chico"><button type="button" data-ini-dia="hoy" class="${ACT.iniDia === "hoy" ? "on" : ""}">Hoy</button><button type="button" data-ini-dia="ayer" class="${ACT.iniDia === "ayer" ? "on" : ""}">Ayer</button></div>
+        <button type="button" class="pa-desplegar" data-ini-abrir aria-expanded="${ACT.iniAbierto}">${ACT.iniAbierto ? "Ocultar ▴" : "Ver barras ▾"}</button>
+      </div>
+      ${ACT.iniAbierto ? `<div class="ti-lista">${ps.map((x) => `<div class="ti-p"><span class="ti-n">${esc(x.corto)}</span><span class="pa-bar"><span><i style="width:${ps[0]?.pct ? Math.round(x.pct / ps[0].pct * 100) : 0}%;background:${x.color}"></i></span><b>${x.pct}%</b></span></div>`).join("")}</div>
+        <a class="ti-ir" href="#equipo">Ver detalle en Equipo ›</a>` : ""}`;
+  });
+}
+document.addEventListener("click", (e) => {
+  const b = e.target.closest("[data-act-vista],[data-act-periodo],[data-act-abrir],[data-ini-dia],[data-ini-abrir]"); if (!b) return;
+  const g = (k, v) => { ACT[k] = v; try { localStorage.setItem({ vista: "act-vista", periodo: "act-periodo", abierto: "act-abierto", iniAbierto: "act-ini-abierto", iniDia: "act-ini-dia" }[k], v === true ? "1" : v === false ? "0" : v); } catch {} };
+  if (b.dataset.actVista) g("vista", b.dataset.actVista);
+  else if (b.dataset.actPeriodo) g("periodo", b.dataset.actPeriodo);
+  else if (b.hasAttribute("data-act-abrir")) g("abierto", !ACT.abierto);
+  else if (b.dataset.iniDia) g("iniDia", b.dataset.iniDia);
+  else if (b.hasAttribute("data-ini-abrir")) g("iniAbierto", !ACT.iniAbierto);
+  const pa = $("#panel-actividad"); if (pa) pa.innerHTML = htmlPanelActividad();
+  const ti = $("#tarjeta-interaccion"); if (ti) ti.innerHTML = htmlTarjetaInteraccion();
+});
 async function cargarGcal() {
   try {
     const [l, e] = await Promise.all([
@@ -6557,7 +6677,7 @@ function modalNuevaClave() {
 // =====================================================================
 //  ARRANQUE
 // =====================================================================
-const VERSION_APP = "3.99";
+const VERSION_APP = "4.0";
 // Versión nueva instalada: se borran los datos guardados de la anterior.
 // La sesión, el tema y los cambios sin enviar se conservan (nadie tiene que volver a entrar).
 try {
