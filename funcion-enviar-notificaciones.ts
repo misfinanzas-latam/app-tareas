@@ -44,6 +44,8 @@ Deno.serve(async (req) => {
     if (url.pathname.endsWith("/gcal-callback")) return await gcalCallback(url);
     if (accion === "gcal_inicio") return await gcalInicio(url.searchParams.get("s") ?? "", url);
     if (accion === "drive_token") return await driveToken(req);
+    if (accion === "fc_proyectos") return await fcProyectos(req);
+    if (accion === "fc_crear") return await fcCrear(req);
     if (accion === "drive_registrar") return await driveRegistrar(req);
     if (accion === "drive_procesar") { if (!(await usuarioDe(req))) return resp({ error: "Sesión no válida" }, 401); await driveAlMinuto(); return resp({ ok: true }); }
     if (accion === "gcal_listo") return resp({ listo: !!(GCID && GCSECRET) });
@@ -60,6 +62,7 @@ Deno.serve(async (req) => {
     await freedcampAlMinuto();   // reintentos de envíos a Freedcamp que quedaron pendientes
     try { await gcalAlMinuto(); } catch (e) { console.error("Google Calendar:", e); }
     try { await driveAlMinuto(); } catch (e) { console.error("Google Drive:", e); }
+    try { await fcComentariosAlMinuto(); } catch (e) { console.error("Freedcamp comentarios:", e); }
     return r;
   } catch (e) {
     return Response.json({ error: String((e as Error).message ?? e) }, { status: 500 });
@@ -352,17 +355,7 @@ async function sincronizarFreedcamp(usuario_id: string, cred: Credencial, alcanc
   const sesion = await freedcamp("sessions/current", cred);
   const yo = sesion?.user_id;
   const proyectos = new Map<string, string>((sesion?.projects ?? []).map((p: Record<string, unknown>) => [String(p.project_id), String(p.project_name ?? "")]));
-  // Solo tareas abiertas: 0 = sin empezar, 2 = en progreso
-  const params: Record<string, string> = { "status[0]": "0", "status[1]": "2", limit: "200" };
-  if (alcance !== "todas" && yo) params["assigned_to_id[0]"] = String(yo);
-  const tareas: Record<string, unknown>[] = [];
-  let completo = false;
-  for (let pagina = 0, offset = 0; pagina < 10; pagina++, offset += 200) {
-    const d = await freedcamp("tasks", cred, { ...params, offset: String(offset) });
-    const lote = (d?.tasks ?? []) as Record<string, unknown>[];
-    tareas.push(...lote);
-    if (!d?.meta?.has_more || lote.length < 200) { completo = true; break; }
-  }
+  const { tareas, completo } = await tareasAbiertasFC(cred, alcance, yo);
 
   const { data: previas } = await sb.from("sugerencias").select("id,externo_id,estado,tarea_id,comentarios_fc,proyecto_externo_id")
     .eq("usuario_id", usuario_id).eq("origen", "freedcamp");
@@ -414,6 +407,42 @@ async function sincronizarFreedcamp(usuario_id: string, cred: Credencial, alcanc
   return { total: vistos.size, nuevas: nuevas.length, comentarios };
 }
 
+// Solo tareas abiertas: 0 = sin empezar, 2 = en progreso
+async function tareasAbiertasFC(cred: Credencial, alcance: string, yo: unknown) {
+  const params: Record<string, string> = { "status[0]": "0", "status[1]": "2", limit: "200" };
+  if (alcance !== "todas" && yo) params["assigned_to_id[0]"] = String(yo);
+  const tareas: Record<string, unknown>[] = [];
+  let completo = false;
+  for (let pagina = 0, offset = 0; pagina < 10; pagina++, offset += 200) {
+    const d = await freedcamp("tasks", cred, { ...params, offset: String(offset) });
+    const lote = (d?.tasks ?? []) as Record<string, unknown>[];
+    tareas.push(...lote);
+    if (!d?.meta?.has_more || lote.length < 200) { completo = true; break; }
+  }
+  return { tareas, completo };
+}
+
+// v4.2 · Cada minuto: solo los comentarios nuevos de las tareas ENLAZADAS (antes esperaban la sincronización de cada 15 min).
+//   Por conexión: 1 consulta a la lista de tareas (trae cuántos comentarios tiene cada una) y solo pide el detalle de las que cambiaron.
+async function fcComentariosAlMinuto() {
+  const inicio = Date.now();
+  const { data: conexiones, error } = await sb.rpc("credenciales_integraciones", {});
+  if (error) throw new Error(error.message);
+  for (const c of (conexiones ?? []).filter((x: Record<string, string>) => x.servicio === "freedcamp")) {
+    if (Date.now() - inicio > 25000) break;   // no alargar el aviso de cada minuto
+    try {
+      const { data: previas } = await sb.from("sugerencias").select("id,externo_id,estado,tarea_id,comentarios_fc,proyecto_externo_id")
+        .eq("usuario_id", c.usuario_id).eq("origen", "freedcamp").eq("estado", "creada").not("tarea_id", "is", null);
+      if (!previas?.length) continue;   // sin tareas enlazadas no hay nada que revisar
+      const { data: i } = await sb.from("integraciones").select("externo_usuario_id").eq("usuario_id", c.usuario_id).eq("servicio", "freedcamp").maybeSingle();
+      const cred = { llave: c.llave, secreto: c.secreto };
+      const { tareas } = await tareasAbiertasFC(cred, c.alcance, i?.externo_usuario_id ?? null);
+      const r = await traerComentariosFC(cred, tareas, previas as Previa[]);
+      if (r.fallo) console.error("Freedcamp comentarios:", r.fallo);
+    } catch (e) { console.error("Freedcamp comentarios:", (e as Error).message); }
+  }
+}
+
 async function sincronizarTodo(soloUsuario: string | null, avisarNuevas: boolean) {
   const { data: conexiones, error } = await sb.rpc("credenciales_integraciones", soloUsuario ? { solo_usuario: soloUsuario } : {});
   if (error) throw new Error(error.message);
@@ -442,6 +471,57 @@ async function sincronizarMio(req: Request) {
 }
 
 // ---------------------------------------------------------------------
+// v4.2 · Crear en Freedcamp una tarea hecha en la app (con la llave de Freedcamp de quien la crea).
+//   Queda enlazada igual que las que vienen de «Posibles tareas»: se guarda como sugerencia «creada»
+//   y la base pone tareas.freedcamp_id; desde ahí los cambios y mensajes marcados se copian solos.
+async function fcCredDe(uid: string): Promise<Credencial | null> {
+  const { data } = await sb.rpc("credenciales_integraciones", {});
+  const c = (data ?? []).find((x: Record<string, string>) => x.servicio === "freedcamp" && x.usuario_id === uid);
+  return c ? { llave: c.llave, secreto: c.secreto } : null;
+}
+async function fcProyectos(req: Request) {
+  const uid = await usuarioDe(req); if (!uid) return resp({ error: "Sesión no válida" }, 401);
+  const cred = await fcCredDe(uid); if (!cred) return resp({ error: "Conecta tu Freedcamp en «Posibles tareas»" }, 400);
+  try {
+    const sesion = await freedcamp("sessions/current", cred);
+    const proyectos = ((sesion?.projects ?? []) as Record<string, unknown>[])
+      .map((x) => ({ id: String(x.project_id ?? x.id ?? ""), nombre: String(x.project_name ?? x.name ?? "Proyecto"), grupo: String(x.group_name ?? "") }))
+      .filter((x) => x.id).sort((a, b) => a.nombre.localeCompare(b.nombre, "es"));
+    return resp({ proyectos });
+  } catch (e) { return resp({ error: (e as Error).message }, 400); }
+}
+async function fcCrear(req: Request) {
+  const uid = await usuarioDe(req); if (!uid) return resp({ error: "Sesión no válida" }, 401);
+  const b = await req.json().catch(() => ({}));
+  const vis = await tareaVisible(uid, String(b.tarea_id ?? "")); if (!vis) return resp({ error: "No tienes acceso a esa tarea" }, 403);
+  const { data: t } = await sb.from("tareas").select("id,titulo,descripcion,fecha_limite,fecha_inicio,prioridad,freedcamp_id").eq("id", vis.id).maybeSingle();
+  if (!t) return resp({ error: "No se encontró la tarea" }, 404);
+  if (t.freedcamp_id) return resp({ error: "Esta tarea ya está enlazada con Freedcamp" }, 409);
+  const cred = await fcCredDe(uid); if (!cred) return resp({ error: "Conecta tu Freedcamp en «Posibles tareas»" }, 400);
+  const pid = String(b.proyecto_id ?? "");
+  try {
+    const sesion = await freedcamp("sessions/current", cred);
+    const pr = ((sesion?.projects ?? []) as Record<string, unknown>[]).find((x) => String(x.project_id ?? x.id) === pid);
+    if (!pr) return resp({ error: "Ese proyecto de Freedcamp no está en tu cuenta" }, 400);
+    const prio = ({ 1: 3, 2: 3, 3: 2 } as Record<number, number>)[Number(t.prioridad)] ?? 0;
+    const datos: Record<string, unknown> = { project_id: /^\d+$/.test(pid) ? Number(pid) : pid, title: String(t.titulo).slice(0, 300),
+      description: t.descripcion ? textoAHtml(String(t.descripcion)) : "", priority: prio };
+    if (t.fecha_limite) datos.due_date = String(t.fecha_limite).slice(0, 10);
+    if (t.fecha_inicio) datos.start_date = String(t.fecha_inicio).slice(0, 10);
+    const d = await freedcampPost("tasks", cred, datos);
+    const nt = (d?.tasks?.[0] ?? d?.task ?? d) as Record<string, unknown>;
+    const ext = String(nt?.id ?? "");
+    if (!ext || ext === "undefined") throw new Error("Freedcamp no devolvió el número de la tarea nueva");
+    const enlace = typeof nt.url === "string" && nt.url ? (nt.url.startsWith("http") ? nt.url : "https://freedcamp.com" + nt.url) : null;
+    const { error } = await sb.from("sugerencias").upsert({ usuario_id: uid, origen: "freedcamp", externo_id: ext, titulo: String(t.titulo).slice(0, 300),
+      descripcion: String(t.descripcion ?? "").slice(0, 1500), fecha_limite: t.fecha_limite, fecha_inicio: t.fecha_inicio, prioridad: t.prioridad ?? 4,
+      proyecto_externo: String(pr.project_name ?? pr.name ?? ""), proyecto_externo_id: pid, enlace, estado: "creada", tarea_id: t.id,
+      comentarios_fc: 0, actualizado: new Date().toISOString() }, { onConflict: "usuario_id,origen,externo_id" });
+    if (error) throw new Error(`Se creó en Freedcamp pero no se pudo enlazar: ${error.message}`);
+    return resp({ ok: true, freedcamp_id: ext, enlace, proyecto: pr.project_name ?? pr.name ?? "" });
+  } catch (e) { return resp({ error: (e as Error).message }, 400); }
+}
+
 // 6) Freedcamp en los dos sentidos (v3.15)
 //    · App → Freedcamp: los mensajes que alguien marca con «↗ Freedcamp» (texto, fotos y archivos)
 //      y los cambios de la tarea (hecha / en proceso, título, prioridad, fechas). La base los deja
@@ -612,12 +692,14 @@ async function traerComentariosFC(cred: Credencial, tareasFC: Record<string, unk
           (sinId ?? []).forEach((x) => mandados.add(normalizar(x.texto)));
         }
         let recientes = false;
+        const { count: saliendo } = await sb.from("freedcamp_salida").select("id", { count: "exact", head: true })
+          .eq("tarea_id", p.tarea_id).eq("tipo", "comentario").in("estado", ["pendiente", "enviando"]);
         const filas: Record<string, unknown>[] = [];
         for (const x of lista) {
           const id = String(x.id);
           if (conocidos.has(id)) continue;
           const ts = Number(x.created_ts) * 1000 || Date.now();
-          if (Date.now() - ts < 120000) { recientes = true; continue; }   // muy reciente: puede ser uno que estamos publicando
+          if (saliendo && Date.now() - ts < 120000) { recientes = true; continue; }   // la app está publicando uno: podría ser ese
           const texto = limpiarHtml(x.description_processed ?? x.description);
           if (mandados.has(normalizar(texto))) continue;
           const archivos = ((x.files ?? []) as Record<string, unknown>[])
