@@ -378,7 +378,8 @@ async function entrar(sesion) {
   E.iniciado = true;
   setTimeout(() => cargarGcal(), 2500);
   if (DRIVE_ON) setTimeout(() => cargarDrive(), 2600);
-  if (V4) setTimeout(() => mostrarNovedades(), 3600);   // ventana de novedades: una sola vez por versión   // v3.90: estado de Google Calendar (para la invitación y Mi perfil)
+  if (V4) setTimeout(() => mostrarNovedades(), 3600);
+  if (V4) setTimeout(() => cargarAvisos().then(() => mostrarAvisos()).catch(() => {}), 4300);   // v4.2: avisos generales   // ventana de novedades: una sola vez por versión   // v3.90: estado de Google Calendar (para la invitación y Mi perfil)
   let { data: yo, error } = await sb.from("perfiles").select("*").eq("id", sesion.user.id).single();
   if (error && esErrorRed(error)) { const c = leerCacheDatos(); if (c?.yo?.id === sesion.user.id) { yo = c.yo; error = null; } }
   if (error || !yo) {
@@ -1195,7 +1196,7 @@ function vistaTareaHTML(t) {
     .map((x) => `<span class="vt-persona">${avatarEstado(t, x)}<span>${esc(x.nombre.split(" ")[0])}${x.id === t.asignado_a ? " ★" : ""}</span></span>`).join("");
   const vence = t.fecha_limite ? `<span class="${!hecha(t) && t.fecha_limite < h ? "rojo-t" : ""}">${formatoFecha(t.fecha_limite)}${t.hora ? " · " + horaCorta(t.hora) : ""}</span>` : "Sin fecha";
   return `<div class="vista-tarea">
-    <div class="vt-cab"><span class="vt-tit">Información</span><span class="vt-botones">${esAdmin() ? `<button type="button" class="btn chico vt-editar" data-imprimir-tarea="${t.id}">🖨️ Imprimir</button>` : ""}${!esInvitado() && !t.parent_id ? `<button type="button" class="btn chico vt-editar" data-duplicar-vt aria-label="Duplicar">📄</button>` : ""}<button type="button" class="btn chico vt-editar" data-editar-tarea>✏️ Editar</button></span></div>
+    <div class="vt-cab"><span class="vt-tit">Información</span><span class="vt-botones">${esAdmin() ? `<button type="button" class="btn chico vt-editar" data-imprimir-tarea="${t.id}">🖨️ Imprimir</button>` : ""}${!esInvitado() && !t.parent_id ? `<button type="button" class="btn chico vt-editar" data-duplicar-vt aria-label="Duplicar">📄</button>` : ""}${puedeCrearEnFC(t) ? `<button type="button" class="btn chico vt-editar vt-fc" data-crear-fc="${t.id}" title="Crear esta tarea en Freedcamp y dejarla enlazada">📤 Freedcamp</button>` : ""}<button type="button" class="btn chico vt-editar" data-editar-tarea>✏️ Editar</button></span></div>
     ${t.descripcion ? `<p class="vt-desc">${conEnlaces(t.descripcion)}</p>` : ""}
     ${fila("📅", "Vence", vence)}
     ${fila("👥", "Personas", personas || "—")}
@@ -3131,6 +3132,41 @@ function vistaPosibles() {
   $("#btn-conectar-fc")?.addEventListener("click", modalFreedcamp);
   $("#btn-sincronizar")?.addEventListener("click", (e) => sincronizarAhora(e.currentTarget));
 }
+// v4.2 · Crear en Freedcamp una tarea hecha en la app (queda enlazada como las que vienen de «Posibles tareas»)
+const puedeCrearEnFC = (t) => !!conexion("freedcamp") && !t.freedcamp_id && !t.parent_id && !hecha(t) && !esInvitado();
+async function modalCrearEnFC(tid) {
+  const t = tarea(tid); if (!t) return;
+  abrirModal(cabezaModal("📤 Crear en Freedcamp", t.titulo) + `<div class="modal-cuerpo"><p class="av-vacio">Cargando tus proyectos de Freedcamp…</p></div>`);
+  let lista;
+  try { lista = (await llamarServidor("fc_proyectos")).proyectos || []; }
+  catch (e) { cerrarModal(); return aviso("Freedcamp: " + errorTexto(e), true); }
+  if (!lista.length) { cerrarModal(); return aviso("Tu cuenta de Freedcamp no tiene proyectos", true); }
+  let ultimo = ""; try { ultimo = localStorage.getItem("fc-proyecto") || ""; } catch {}
+  abrirModal(cabezaModal("📤 Crear en Freedcamp", t.titulo) + `<form id="form-crear-fc" class="modal-cuerpo fc-crear" data-tarea="${t.id}">
+    <label>Proyecto de Freedcamp<select name="proyecto" required>${lista.map((x) => `<option value="${esc(x.id)}" ${x.id === ultimo ? "selected" : ""}>${esc(x.nombre)}${x.grupo ? ` · ${esc(x.grupo)}` : ""}</option>`).join("")}</select></label>
+    <ul class="fc-lleva">
+      <li>Se copia: título, descripción, prioridad${t.fecha_limite ? ", fecha límite" : ""}${t.fecha_inicio ? ", fecha de inicio" : ""}.</li>
+      <li>Queda <b>enlazada</b>: lo que cambies aquí (hecha, título, fechas, prioridad) se copia allá, y los mensajes que marques con «↗ Freedcamp» también.</li>
+      <li>En Freedcamp queda <b>sin asignar</b>: asígnala allá si hace falta.</li>
+    </ul>
+    <div class="nv-botones"><button type="button" class="btn" data-cerrar>Cancelar</button><button type="submit" class="btn primario">📤 Crear en Freedcamp</button></div>
+  </form>`);
+}
+async function crearEnFC(f) {
+  const btn = f.querySelector('[type="submit"]'), tid = f.dataset.tarea, pid = f.proyecto.value;
+  btn.disabled = true; btn.textContent = "Creando…";
+  try {
+    const r = await llamarServidor("fc_crear", { tarea_id: tid, proyecto_id: pid });
+    try { localStorage.setItem("fc-proyecto", pid); } catch {}
+    const t = tarea(tid); if (t) { t.freedcamp_id = r.freedcamp_id; if (r.enlace) t.freedcamp_url = r.enlace; }
+    cerrarModal(); aviso(`📤 Creada en Freedcamp${r.proyecto ? ` (${r.proyecto})` : ""} y enlazada`);
+    cargarIntegraciones().then(render);
+    if (t) setTimeout(() => modalTarea(t), 300);
+  } catch (e) { reportarError("fc_crear", e); aviso("Freedcamp: " + errorTexto(e), true); btn.disabled = false; btn.textContent = "📤 Crear en Freedcamp"; }
+}
+document.addEventListener("click", (e) => { const b = e.target.closest("[data-crear-fc]"); if (b) { e.preventDefault(); modalCrearEnFC(b.dataset.crearFc); } });
+document.addEventListener("submit", (e) => { if (e.target.id === "form-crear-fc") { e.preventDefault(); crearEnFC(e.target); } });
+
 // Crear la tarea con los datos de Freedcamp (en la ventana completa, para elegir personas y proyecto)
 function crearDesdeSugerencia(id) {
   const x = E.sugerencias.find((s) => s.id === id); if (!x) return;
@@ -6334,7 +6370,7 @@ async function paseDrive(tid) {
 function subirADrive(pase, archivo, alProgreso) {
   return new Promise((ok, mal) => {
     const lim = "tareas" + Math.random().toString(36).slice(2);
-    const meta = JSON.stringify({ name: archivo.name || "archivo", parents: [pase.carpeta] });
+    const meta = JSON.stringify({ name: archivo.name || "archivo", ...(pase.carpeta ? { parents: [pase.carpeta] } : {}) });
     const cuerpo = new Blob([`--${lim}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${meta}\r\n--${lim}\r\nContent-Type: ${archivo.type || "application/octet-stream"}\r\n\r\n`, archivo, `\r\n--${lim}--`]);
     const x = new XMLHttpRequest();
     x.open("POST", "https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name,mimeType,size,webViewLink");
@@ -6559,6 +6595,156 @@ document.addEventListener("click", (e) => {
   else if (e.target.closest("[data-ver-novedades]")) { e.preventDefault(); $("#lateral")?.classList.remove("abierto"); $("#velo")?.classList.remove("visible"); mostrarNovedades(true); }
 });
 if (V4) $("#btn-actualizar")?.insertAdjacentHTML("beforebegin", `<button type="button" class="btn texto" data-ver-novedades>📝 Novedades de la versión</button>`);
+
+// =====================================================================
+//  v4.2 · AVISOS GENERALES: instrucciones de una sola vía para todos los equipos (o los que se elijan).
+//  · Solo quien está en avisos_publicadores (Wilfredo) los crea. Nadie responde.
+//  · Cada persona los ve en una ventana al entrar (una sola vez) y después en el menú → Avisos.
+//  · Quien publica ve quién lo leyó y quién falta. La imagen va a SU Google Drive (pública por enlace), no a la base.
+// =====================================================================
+const AV = { lista: [], puede: null, panel: null, cargado: 0 };
+const imgAviso = (id) => `https://drive.google.com/thumbnail?id=${encodeURIComponent(id)}&sz=w1200`;
+const textoAviso = (t) => esc(t).replace(/(https?:\/\/[^\s<]+)/g, '<a href="$1" target="_blank" rel="noopener">$1</a>').replace(/\n/g, "<br>");
+async function cargarAvisos() {
+  if (!E.yo) return;
+  const [a, p] = await Promise.all([sb.rpc("mis_avisos"), AV.puede === null ? sb.rpc("puede_publicar_avisos") : Promise.resolve({ data: AV.puede })]);
+  if (!a.error) AV.lista = a.data || [];
+  if (!p.error) AV.puede = !!p.data;
+  AV.cargado = Date.now(); pintarBotonAvisos();
+}
+function pintarBotonAvisos() {
+  const n = AV.lista.filter((x) => !x.visto).length, b = document.querySelector("[data-ver-avisos] .av-n");
+  if (b) { b.textContent = n || ""; b.hidden = !n; }
+}
+function htmlUnAviso(a) {
+  const enlaceImg = a.imagen_id ? `https://drive.google.com/file/d/${encodeURIComponent(a.imagen_id)}/view` : "";
+  return `<article class="av-item${a.visto ? "" : " nuevo"}">
+    <h4>${a.visto ? "" : `<span class="av-punto" aria-label="Nuevo"></span>`}${esc(a.titulo)}</h4>
+    ${a.texto ? `<div class="av-texto">${textoAviso(a.texto)}</div>` : ""}
+    ${a.imagen_id ? `<a class="av-img" href="${enlaceImg}" target="_blank" rel="noopener"><img src="${imgAviso(a.imagen_id)}" alt="Imagen del aviso" loading="lazy" onerror="this.parentNode.classList.add('sin-img')"><span>🖼️ Ver imagen</span></a>` : ""}
+    ${a.enlace ? `<a class="btn av-enlace" href="${esc(a.enlace)}" target="_blank" rel="noopener">🔗 ${esc(a.enlace_texto || "Abrir enlace")}</a>` : ""}
+    <small class="av-fecha">${fechaHora(a.creado)}${a.vence ? ` · vigente hasta ${fechaHora(a.vence)}` : ""}</small>
+  </article>`;
+}
+function marcarAvisosVistos(lista) {
+  for (const a of lista) { if (a.visto) continue; a.visto = new Date().toISOString(); sb.rpc("marcar_aviso_visto", { aviso_: a.id }).then(() => {}, () => {}); }
+  pintarBotonAvisos();
+}
+// Al entrar: solo los que no ha visto. Desde el menú: todos los vigentes.
+function mostrarAvisos(forzar = false) {
+  if (!E.yo) return;
+  const nuevos = AV.lista.filter((x) => !x.visto);
+  const lista = forzar ? AV.lista : nuevos;
+  if (!forzar) {
+    if (!lista.length) return;
+    if (modal.open || document.querySelector("dialog[open]")) return setTimeout(() => mostrarAvisos(), 5000);   // no interrumpe
+  }
+  const sub = forzar ? (AV.lista.length ? `${AV.lista.length} vigente${AV.lista.length === 1 ? "" : "s"}` : "") : (lista.length === 1 ? "1 aviso nuevo" : `${lista.length} avisos nuevos`);
+  abrirModal(cabezaModal("📣 Avisos", sub) + `<div class="modal-cuerpo avisos">
+    ${lista.length ? lista.map(htmlUnAviso).join("") : `<p class="av-vacio">No hay avisos por ahora.</p>`}
+    <div class="nv-botones">${AV.puede ? `<button type="button" class="btn" data-av-admin>⚙️ Crear y ver lecturas</button>` : ""}<button type="button" class="btn primario" data-nov-ok>Entendido</button></div>
+  </div>`);
+  marcarAvisosVistos(lista);
+}
+// ---- Panel de quien publica ----
+async function abrirPanelAvisos() {
+  if (!AV.puede) return;
+  abrirModal(cabezaModal("📣 Administrar avisos", "Cargando…") + `<div class="modal-cuerpo"><p class="av-vacio">Cargando…</p></div>`);
+  const { data, error } = await sb.rpc("avisos_panel");
+  if (error) return aviso(errorTexto(error), true);
+  AV.panel = data; pintarPanelAvisos();
+}
+function pintarPanelAvisos() {
+  const d = AV.panel || { equipos: [], avisos: [] };
+  const total = d.equipos.reduce((n, e) => n + Number(e.personas || 0), 0);
+  const nombreEq = (ids) => !ids?.length ? "Todos los equipos" : ids.map((i) => d.equipos.find((e) => e.id === i)?.nombre || "Equipo").join(", ");
+  const conDrive = !!E.drive?.drive;
+  abrirModal(cabezaModal("📣 Administrar avisos", `Llegan a ${total} personas de ${d.equipos.length} equipos`) + `<div class="modal-cuerpo av-panel">
+    <details class="av-nuevo" ${d.avisos.length ? "" : "open"}><summary>➕ Nuevo aviso</summary>
+      <form id="form-aviso" class="av-form">
+        <label>Título<input name="titulo" maxlength="120" required placeholder="Ej.: Conecten su Google Drive"></label>
+        <label>Instrucciones<textarea name="texto" rows="5" maxlength="4000" placeholder="Escribe aquí lo que todos deben saber o hacer"></textarea></label>
+        <fieldset class="av-eq"><legend>¿A quién?</legend>
+          <label class="av-chk"><input type="checkbox" name="todos" checked> <b>Todos los equipos</b> (${total})</label>
+          ${d.equipos.map((e) => `<label class="av-chk"><input type="checkbox" name="eq" value="${e.id}" disabled> ${esc(e.nombre)} (${e.personas})</label>`).join("")}
+        </fieldset>
+        <div class="av-dos">
+          <label>Enlace (opcional)<input name="enlace" type="url" inputmode="url" placeholder="https://…"></label>
+          <label>Texto del botón<input name="enlace_texto" maxlength="80" placeholder="Abrir enlace"></label>
+        </div>
+        <div class="av-dos">
+          <label>Imagen (opcional)<input name="imagen" type="file" accept="image/*" ${conDrive ? "" : "disabled"}>
+            <small>${conDrive ? "Se guarda en tu Google Drive, no en la app." : "Conecta tu Google Drive para poder agregar imagen."}</small></label>
+          <label>Vigente hasta (opcional)<input name="vence" type="date" min="${new Date().toLocaleDateString("en-CA")}"><small>Después de ese día deja de mostrarse.</small></label>
+        </div>
+        <div class="nv-botones"><button type="submit" class="btn primario">📣 Publicar aviso</button></div>
+      </form>
+    </details>
+    <h4 class="av-sub">Avisos publicados</h4>
+    ${d.avisos.length ? d.avisos.map((a) => {
+      const vistos = a.vistos || [], faltan = a.faltan || [], dest = vistos.length + faltan.length;
+      const estado = !a.activo ? `<span class="av-estado quitado">Quitado</span>` : a.vigente ? `<span class="av-estado vigente">Vigente</span>` : `<span class="av-estado vencido">Vencido</span>`;
+      const pct = dest ? Math.round(vistos.length / dest * 100) : 0;
+      return `<article class="av-adm">
+        <div class="av-adm-cab"><b>${esc(a.titulo)}</b>${estado}</div>
+        <small>${fechaHora(a.creado)} · ${esc(nombreEq(a.equipos))}${a.vence ? ` · hasta ${fechaHora(a.vence)}` : ""}</small>
+        <div class="av-barra" title="${pct}%"><span style="width:${pct}%"></span></div>
+        <details><summary>Visto por <b>${vistos.length} de ${dest}</b>${faltan.length ? ` · faltan ${faltan.length}` : " · ✓ todos"}</summary>
+          ${vistos.length ? `<p class="av-nombres"><b>Lo vieron:</b> ${vistos.map((v) => `${esc(v.nombre)} <small>(${fechaHora(v.visto)})</small>`).join(", ")}</p>` : ""}
+          ${faltan.length ? `<p class="av-nombres"><b>Faltan:</b> ${faltan.map(esc).join(", ")}</p>` : ""}
+          <div class="av-adm-ver">${htmlUnAviso({ ...a, visto: true })}</div>
+        </details>
+        ${a.vigente ? `<button type="button" class="btn texto av-quitar" data-av-quitar="${a.id}">Quitar aviso</button>` : ""}
+      </article>`; }).join("") : `<p class="av-vacio">Todavía no has publicado avisos.</p>`}
+  </div>`);
+}
+async function publicarAviso(f) {
+  const btn = f.querySelector('[type="submit"]'); btn.disabled = true; const txt = btn.textContent;
+  try {
+    const todos = f.todos.checked, equipos = todos ? null : [...f.querySelectorAll('[name="eq"]:checked')].map((x) => x.value);
+    if (!todos && !equipos.length) throw new Error("Elige al menos un equipo");
+    const enlace = f.enlace.value.trim();
+    if (enlace && !/^https?:\/\//i.test(enlace)) throw new Error("El enlace debe empezar con https://");
+    const vence = f.vence.value ? new Date(`${f.vence.value}T23:59:59`).toISOString() : null;
+    let imagen = null;
+    const arch = f.imagen.files?.[0];
+    if (arch) {
+      if (!/^image\//.test(arch.type)) throw new Error("La imagen debe ser una foto o captura");
+      btn.textContent = "Subiendo imagen a tu Drive…";
+      const pase = await paseDrive(undefined);
+      const j = await subirADrive({ ...pase, carpeta: null }, arch);
+      // Pública por enlace (solo ver), para que todos la vean sin compartirla una por una
+      const r = await fetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(j.id)}/permissions`, { method: "POST",
+        headers: { Authorization: `Bearer ${pase.token}`, "Content-Type": "application/json" }, body: JSON.stringify({ type: "anyone", role: "reader" }) });
+      if (!r.ok) throw new Error("Google Drive no dejó compartir la imagen");
+      imagen = j.id;
+    }
+    btn.textContent = "Publicando…";
+    const { error } = await sb.rpc("publicar_aviso", { titulo_: f.titulo.value.trim(), texto_: f.texto.value.trim(), enlace_: enlace || null,
+      enlace_texto_: f.enlace_texto.value.trim() || null, imagen_id_: imagen, equipos_: equipos, vence_: vence });
+    if (error) throw error;
+    aviso("📣 Aviso publicado: les saldrá al abrir la app");
+    await cargarAvisos(); await abrirPanelAvisos();
+  } catch (e) { reportarError("aviso_publicar", e); aviso(errorTexto(e), true); btn.disabled = false; btn.textContent = txt; }
+}
+document.addEventListener("click", async (e) => {
+  if (e.target.closest("[data-ver-avisos]")) { e.preventDefault(); $("#lateral")?.classList.remove("abierto"); $("#velo")?.classList.remove("visible");
+    if (Date.now() - AV.cargado > 60000) await cargarAvisos().catch(() => {}); mostrarAvisos(true); }
+  else if (e.target.closest("[data-av-admin]")) abrirPanelAvisos();
+  else if (e.target.closest("[data-av-quitar]")) {
+    const id = e.target.closest("[data-av-quitar]").dataset.avQuitar;
+    if (!confirm("¿Quitar este aviso? Ya no le saldrá a nadie.")) return;
+    const { error } = await sb.rpc("quitar_aviso", { aviso_: id });
+    if (error) return aviso(errorTexto(error), true);
+    aviso("Aviso quitado"); await cargarAvisos(); abrirPanelAvisos();
+  }
+});
+document.addEventListener("change", (e) => {
+  if (e.target.matches('#form-aviso [name="todos"]')) document.querySelectorAll('#form-aviso [name="eq"]').forEach((x) => { x.disabled = e.target.checked; if (e.target.checked) x.checked = false; });
+});
+document.addEventListener("submit", (e) => { if (e.target.id === "form-aviso") { e.preventDefault(); publicarAviso(e.target); } });
+document.addEventListener("visibilitychange", () => { if (!document.hidden && V4 && E.yo && Date.now() - AV.cargado > 10 * 60000) cargarAvisos().then(() => mostrarAvisos()).catch(() => {}); });
+if (V4) $("#btn-actualizar")?.insertAdjacentHTML("beforebegin", `<button type="button" class="btn texto" data-ver-avisos>📣 Avisos <span class="av-n" hidden></span></button>`);
 
 // =====================================================================
 //  v4 · ACTIVIDAD DEL EQUIPO (solo administradores; por ahora en la copia de prueba)
@@ -6811,7 +6997,7 @@ function modalNuevaClave() {
 // =====================================================================
 //  ARRANQUE
 // =====================================================================
-const VERSION_APP = "4.1";
+const VERSION_APP = "4.2";
 // Versión nueva instalada: se borran los datos guardados de la anterior.
 // La sesión, el tema y los cambios sin enviar se conservan (nadie tiene que volver a entrar).
 try {
