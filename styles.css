@@ -2974,3 +2974,50 @@ body.orden-llegada .tarea.fila-std > .asa { visibility: hidden; }
 /* v4.1 · Salida a la página completa de Google si la ventana de dentro no carga */
 .drive-alterno { position: fixed; left: 50%; bottom: calc(6px + env(safe-area-inset-bottom, 0px)); transform: translateX(-50%); z-index: 2002; max-width: calc(100vw - 16px);
   padding: .4rem .9rem; border: 0; border-radius: 999px; background: #1f2937; color: #fff; font: inherit; font-size: .8rem; white-space: nowrap; cursor: pointer; box-shadow: 0 4px 14px rgba(0,0,0,.35); }
+
+/* v4.2 · Avisos generales */
+.avisos { display: flex; flex-direction: column; gap: .75rem; }
+.av-item { padding: .8rem .9rem; border-radius: 12px; background: var(--superficie-2); display: flex; flex-direction: column; gap: .45rem; line-height: 1.45; }
+.av-item.nuevo { box-shadow: inset 3px 0 0 var(--g2, #3b82f6); }
+.av-item h4 { margin: 0; font-size: 1rem; font-weight: 800; display: flex; align-items: center; gap: .4rem; }
+.av-punto { width: .55rem; height: .55rem; border-radius: 50%; background: #ef4444; flex: none; }
+.av-texto { font-size: .92rem; overflow-wrap: anywhere; }
+.av-img { display: block; border-radius: 10px; overflow: hidden; background: var(--superficie); text-decoration: none; }
+.av-img img { display: block; width: 100%; max-height: 360px; object-fit: contain; }
+.av-img span { display: none; padding: .5rem .7rem; font-size: .88rem; }
+.av-img.sin-img img { display: none; } .av-img.sin-img span { display: block; }
+.av-enlace { align-self: flex-start; text-decoration: none; }
+.av-fecha, .av-adm small { color: var(--texto-2, #6b7280); font-size: .76rem; }
+.av-vacio { color: var(--texto-2, #6b7280); text-align: center; margin: .6rem 0; }
+[data-ver-avisos] .av-n { display: inline-grid; place-items: center; min-width: 1.15rem; height: 1.15rem; padding: 0 .3rem; margin-left: .25rem; border-radius: 999px; background: #ef4444; color: #fff; font-size: .7rem; font-weight: 800; }
+[data-ver-avisos] .av-n[hidden] { display: none; }
+.av-panel { gap: .8rem; }
+.av-nuevo { border: 1px solid var(--borde); border-radius: 12px; padding: .6rem .8rem; }
+.av-nuevo > summary { cursor: pointer; font-weight: 800; }
+.av-form { display: flex; flex-direction: column; gap: .65rem; margin-top: .7rem; }
+.av-form label { display: flex; flex-direction: column; gap: .25rem; font-size: .85rem; font-weight: 600; }
+.av-form small { font-weight: 400; color: var(--texto-2, #6b7280); }
+.av-form input:not([type="checkbox"]), .av-form textarea { font: inherit; font-weight: 400; }
+.av-form label.av-chk { flex-direction: row; align-items: center; gap: .45rem; font-weight: 400; }
+.av-eq { border: 1px solid var(--borde); border-radius: 10px; padding: .45rem .7rem .6rem; display: flex; flex-direction: column; gap: .3rem; }
+.av-eq legend { font-size: .85rem; font-weight: 600; padding: 0 .25rem; }
+.av-dos { display: grid; grid-template-columns: 1fr 1fr; gap: .6rem; }
+@media (max-width: 560px) { .av-dos { grid-template-columns: 1fr; } }
+.av-sub { margin: .3rem 0 0; font-size: .95rem; }
+.av-adm { border: 1px solid var(--borde); border-radius: 12px; padding: .65rem .8rem; display: flex; flex-direction: column; gap: .35rem; }
+.av-adm-cab { display: flex; justify-content: space-between; gap: .5rem; align-items: center; }
+.av-estado { font-size: .72rem; font-weight: 800; padding: .1rem .5rem; border-radius: 999px; flex: none; }
+.av-estado.vigente { background: #dcfce7; color: #166534; } .av-estado.vencido { background: #fef3c7; color: #92400e; } .av-estado.quitado { background: #e5e7eb; color: #374151; }
+.av-barra { height: 6px; border-radius: 999px; background: var(--superficie-2); overflow: hidden; }
+.av-barra span { display: block; height: 100%; background: var(--g2, #3b82f6); border-radius: inherit; }
+.av-adm details summary { cursor: pointer; font-size: .86rem; }
+.av-nombres { margin: .4rem 0 0; font-size: .84rem; line-height: 1.5; }
+.av-adm-ver { margin-top: .5rem; }
+.av-quitar { align-self: flex-end; color: #b91c1c; font-size: .82rem; }
+
+/* v4.2 · Crear en Freedcamp */
+.vt-fc { white-space: nowrap; }
+.fc-crear { display: flex; flex-direction: column; gap: .75rem; }
+.fc-crear label { display: flex; flex-direction: column; gap: .3rem; font-size: .85rem; font-weight: 600; }
+.fc-crear select { font: inherit; font-weight: 400; }
+.fc-lleva { margin: 0; padding-left: 1.1rem; font-size: .85rem; line-height: 1.5; color: var(--texto-2, #6b7280); }
