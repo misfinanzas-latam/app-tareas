@@ -1444,6 +1444,9 @@ dialog.chat[open] { display: flex; flex-direction: column; }
 dialog.chat::before { content: ""; position: absolute; inset: 0; pointer-events: none; background: var(--ch-dibujo);
   -webkit-mask: var(--dibujos) 0 0 / 300px 300px repeat; mask: var(--dibujos) 0 0 / 300px 300px repeat; }
 dialog.chat > * { position: relative; }
+/* v4.2.1 · El aviso flota sobre los mensajes: antes ocupaba su propio espacio, subía la caja de escribir y dejaba un hueco debajo */
+dialog.chat > .aviso { position: absolute; width: max-content; max-width: calc(100% - 2rem); text-align: center; }
+dialog.chat > .aviso:not(.visible) { transform: translateX(-50%); }
 dialog.chat button, dialog.chat label { touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
 dialog.chat svg { display: block; }
 /* Encabezado: flecha, «foto» de la tarea (color de su proyecto), título y quién participa */

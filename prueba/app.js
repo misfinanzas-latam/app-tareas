@@ -157,6 +157,9 @@ function aviso(texto, error = false) {
   const dlg = [...document.querySelectorAll("dialog[open]")].pop();
   const destino = dlg || document.body;
   if (a.parentElement !== destino) destino.appendChild(a);
+  // En el chat queda justo encima de la caja de escribir, tenga la altura que tenga
+  const caja = dlg?.querySelector(".chat-redactar");
+  a.style.bottom = caja ? caja.offsetHeight + 10 + "px" : "";
   a.textContent = texto;
   a.className = "aviso visible" + (error ? " error" : "");
   clearTimeout(aviso.t);
@@ -6997,7 +7000,7 @@ function modalNuevaClave() {
 // =====================================================================
 //  ARRANQUE
 // =====================================================================
-const VERSION_APP = "4.2";
+const VERSION_APP = "4.2.1";
 // Versión nueva instalada: se borran los datos guardados de la anterior.
 // La sesión, el tema y los cambios sin enviar se conservan (nadie tiene que volver a entrar).
 try {
