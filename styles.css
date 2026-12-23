@@ -1528,6 +1528,7 @@ dialog.chat svg { display: block; }
 .chat-bajar span:not(:empty) { position: absolute; top: -6px; right: -4px; min-width: 20px; height: 20px; padding: 0 5px; border-radius: 10px; background: #22c55e; color: #fff; font-size: .72rem; font-weight: 800; line-height: 20px; }
 /* Caja para escribir: una sola pieza redonda con 📎 y 📷 adentro, y el botón de enviar al lado */
 .chat-redactar { z-index: 2; flex: none; padding: .35rem .5rem calc(.5rem + env(safe-area-inset-bottom)); border: 0; background: transparent; }
+dialog.chat.con-teclado .chat-redactar { padding-bottom: .5rem; }
 .chat-redactar .previa { display: flex; align-items: center; gap: .6rem; margin: 0 0 .45rem; padding: .45rem; border-radius: 16px; background: var(--ch-caja); box-shadow: var(--ch-sombra); }
 .chat-redactar .previa.oculto { display: none; }
 .chat-redactar .previa .vista-previa { max-height: 84px; border-radius: 12px; }

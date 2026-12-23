@@ -5177,10 +5177,15 @@ function pintarBajar() {
   chatBajar.querySelector("span").textContent = ver && nuevosAbajo ? nuevosAbajo : "";
 }
 // En el celular el chat ocupa la pantalla visible: así la caja de escribir queda sobre el teclado
+let altoVisible = { ancho: 0, max: 0 };   // lo más alto que se ha visto la pantalla en esta orientación
 function ajustarChat() {
   const vv = window.visualViewport; if (!chatDlg.open) return;
-  if (!vv || innerWidth > 860) { chatDlg.style.removeProperty("--alto-chat"); chatDlg.style.removeProperty("--arriba-chat"); return; }
+  if (!vv || innerWidth > 860) { chatDlg.style.removeProperty("--alto-chat"); chatDlg.style.removeProperty("--arriba-chat"); chatDlg.classList.remove("con-teclado"); return; }
   chatDlg.style.setProperty("--alto-chat", vv.height + "px"); chatDlg.style.setProperty("--arriba-chat", vv.offsetTop + "px");
+  // v4.2.3: con el teclado abierto sobra el espacio que se guarda abajo para la raya de inicio del iPhone
+  if (altoVisible.ancho !== innerWidth) altoVisible = { ancho: innerWidth, max: 0 };
+  altoVisible.max = Math.max(altoVisible.max, innerHeight, vv.height);
+  chatDlg.classList.toggle("con-teclado", altoVisible.max - vv.height > 120);
   if (chatLista.dataset.abajo !== "0") chatLista.scrollTop = chatLista.scrollHeight;
 }
 window.visualViewport?.addEventListener("resize", ajustarChat);
@@ -7004,7 +7009,7 @@ function modalNuevaClave() {
 // =====================================================================
 //  ARRANQUE
 // =====================================================================
-const VERSION_APP = "4.2.2";
+const VERSION_APP = "4.2.3";
 // Versión nueva instalada: se borran los datos guardados de la anterior.
 // La sesión, el tema y los cambios sin enviar se conservan (nadie tiene que volver a entrar).
 try {
