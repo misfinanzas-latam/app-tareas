@@ -1505,7 +1505,7 @@ dialog.chat svg { display: block; }
 .burbuja a { color: var(--ch-enlace); text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 2px; }
 .cmsg.mio .burbuja a { color: #fff; }
 /* Fotos: de orilla a orilla con esquinas redondas; si no lleva texto, la hora va encima */
-.burbuja.con-foto { padding: 3px; }
+.burbuja.con-foto { width: 306px; padding: 3px; }   /* v4.2.1: el texto baja de línea al ancho de la foto y no deja una franja al lado */
 .burbuja.con-foto .quien { padding: .25rem .5rem .2rem; }
 .burbuja.con-foto p { padding: .3rem .5rem .25rem; }
 .burbuja img { display: block; width: 300px; max-width: 100%; height: auto; aspect-ratio: 4 / 3; object-fit: cover; border-radius: 15px; background: rgb(0 0 0 / .08); cursor: zoom-in; }
@@ -1587,8 +1587,8 @@ dialog.chat[data-estilo="whatsapp"] { --ch-mio: #d9fdd3; --ch-mio-texto: #111b21
 [data-estilo="whatsapp"] .cmsg:not(.seguido):not(.mio) .burbuja::before { left: -7px; clip-path: polygon(0 0, 100% 0, 100% 100%); }
 [data-estilo="whatsapp"] .cmsg.mio:not(.seguido) .burbuja::before { right: -7px; background: var(--ch-mio); clip-path: polygon(0 0, 100% 0, 0 100%); }
 [data-estilo="whatsapp"] .cmsg > .avatar { align-self: flex-start; }
-[data-estilo="whatsapp"] .cmsg:not(.seguido) .cmsg-cuerpo { margin-left: 4px; }
-[data-estilo="whatsapp"] .cmsg.mio:not(.seguido) .cmsg-cuerpo { margin: 0 4px 0 0; }
+[data-estilo="whatsapp"] .cmsg .cmsg-cuerpo { margin-left: 4px; }   /* v4.2.1: también los seguidos, para que queden en línea */
+[data-estilo="whatsapp"] .cmsg.mio .cmsg-cuerpo { margin: 0 4px 0 0; }
 [data-estilo="whatsapp"] .burbuja img { border-radius: 6px; }
 [data-estilo="whatsapp"] .chat-dia span { border-radius: 8px; }
 
@@ -1633,6 +1633,7 @@ dialog.chat:is([data-estilo="iphone"], [data-estilo="moderno"]) .burbuja .quien 
 .chat-fc { z-index: 2; flex: none; display: flex; align-items: center; gap: .6rem; padding: .45rem .85rem; border-bottom: 1px solid var(--ch-linea);
   background: color-mix(in srgb, #2563eb 9%, var(--ch-cab)); color: var(--ch-texto); font-size: .78rem; line-height: 1.3; }
 .chat-fc a { flex: none; margin-left: auto; color: #2563eb; font-weight: 700; text-decoration: none; }
+.chat-fc span { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .chat-fc.oculto { display: none; }
 .burbuja.con-fc { --hueco-hora: 8em; }
 .cmsg.mio .burbuja.con-fc { --hueco-hora: 9.1em; }
@@ -3024,3 +3025,33 @@ body.orden-llegada .tarea.fila-std > .asa { visibility: hidden; }
 .fc-crear label { display: flex; flex-direction: column; gap: .3rem; font-size: .85rem; font-weight: 600; }
 .fc-crear select { font: inherit; font-weight: 400; }
 .fc-lleva { margin: 0; padding-left: 1.1rem; font-size: .85rem; line-height: 1.5; color: var(--texto-2, #6b7280); }
+
+/* ---------- v4.2.1 · Chat «Moderno» renovado: fondo limpio, burbujas agrupadas, encabezado y caja de escribir livianos ---------- */
+dialog.chat[data-estilo="moderno"] { --ch-fondo: #f5f6f8; --ch-otro: #ffffff; --ch-texto: #111827; --ch-suave: #6b7280; --ch-mio: #2563eb; --ch-mio-sombra: none;
+  --ch-sombra: 0 0 0 1px rgb(17 24 39 / .06); --ch-cab: #ffffff; --ch-caja: #ffffff; --ch-dia: #ffffff; --ch-linea: rgb(17 24 39 / .08); --ch-icono: #6b7280; --ch-tick-leido: #a5e3ff; }
+:root[data-modo="oscuro"] dialog.chat[data-estilo="moderno"] { --ch-fondo: #0f1115; --ch-otro: #1d2027; --ch-texto: #f3f4f6; --ch-suave: #9ca3af; --ch-sombra: 0 0 0 1px rgb(255 255 255 / .06);
+  --ch-cab: #15181e; --ch-caja: #1d2027; --ch-dia: #1d2027; --ch-linea: rgb(255 255 255 / .08); --ch-icono: #9ca3af; }
+@media (prefers-color-scheme: dark) { :root[data-modo="auto"] dialog.chat[data-estilo="moderno"] { --ch-fondo: #0f1115; --ch-otro: #1d2027; --ch-texto: #f3f4f6; --ch-suave: #9ca3af; --ch-sombra: 0 0 0 1px rgb(255 255 255 / .06);
+  --ch-cab: #15181e; --ch-caja: #1d2027; --ch-dia: #1d2027; --ch-linea: rgb(255 255 255 / .08); --ch-icono: #9ca3af; } }
+[data-estilo="moderno"] .chat-cab { box-shadow: 0 1px 0 var(--ch-linea); }
+[data-estilo="moderno"] #chat-avatar { border-radius: 13px; box-shadow: none; }
+[data-estilo="moderno"] .chat-tarea strong { font-weight: 650; }
+[data-estilo="moderno"] .chat-lista { padding-top: .8rem; }
+[data-estilo="moderno"] .cmsg { margin-top: .8rem; }
+[data-estilo="moderno"] .cmsg.seguido { margin-top: 3px; }
+[data-estilo="moderno"] .burbuja { padding: .5rem .8rem .52rem; border-radius: 20px; }
+[data-estilo="moderno"] .burbuja .hora { right: .8rem; bottom: .48rem; }
+/* Las de una misma persona se ven como un bloque: esquinas chicas donde se tocan */
+[data-estilo="moderno"] .cmsg:not(.mio) .burbuja { border-bottom-left-radius: 6px; }
+[data-estilo="moderno"] .cmsg.mio .burbuja { border-radius: 20px 20px 6px 20px; }
+[data-estilo="moderno"] .cmsg.seguido:not(.mio) .burbuja { border-top-left-radius: 6px; }
+[data-estilo="moderno"] .cmsg.mio.seguido .burbuja { border-top-right-radius: 6px; }
+[data-estilo="moderno"] .burbuja.con-foto { padding: 4px; }
+[data-estilo="moderno"] .burbuja.con-foto p { padding: .4rem .6rem .3rem; }
+[data-estilo="moderno"] .burbuja img { border-radius: 16px; }
+[data-estilo="moderno"] .chat-dia { margin: 1.2rem 0 .6rem; }
+[data-estilo="moderno"] .chat-dia span { padding: .25rem .8rem; border-radius: 999px; font-weight: 500; }
+[data-estilo="moderno"] .chat-fc { background: color-mix(in srgb, #2563eb 6%, var(--ch-cab)); }
+[data-estilo="moderno"] .chat-redactar { padding-top: .55rem; background: var(--ch-cab); border-top: 1px solid var(--ch-linea); }
+[data-estilo="moderno"] .chat-caja { background: var(--ch-fondo); box-shadow: inset 0 0 0 1px var(--ch-linea); }
+[data-estilo="moderno"] .chat-caja:focus-within { box-shadow: inset 0 0 0 1.5px #3b82f6; }

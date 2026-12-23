@@ -172,19 +172,23 @@ const TEMAS = { sol: "Sol", oceano: "Océano", coral: "Coral" };
 const MODOS = { auto: "Automático", claro: "Claro", intermedio: "Intermedio", oscuro: "Oscuro" };
 const FONDOS = { aurora: "Aurora", liso: "Liso", burbujas: "Burbujas", degradado: "Degradado" };
 const ESTILOS_CHAT = { whatsapp: "WhatsApp", iphone: "iPhone", moderno: "Moderno" };   // cómo se ve el chat (cada quien elige)
+// La copia de prueba guarda su propia apariencia: probar un estilo ahí no cambia el de la app real en este teléfono
+const SUF_AP = PRUEBA ? "-prueba" : "";
 function apariencia() {
-  const base = { tema: "sol", modo: "auto", fondo: "aurora", chat: "whatsapp", titulo: 1 };
+  const base = { tema: "sol", modo: "auto", fondo: "aurora", chat: "moderno", titulo: 1 };
   try {
-    const a = { ...base, ...JSON.parse(localStorage.getItem("apariencia") || "{}") }; if (!ESTILOS_CHAT[a.chat]) a.chat = "whatsapp";
+    const a = { ...base, ...JSON.parse(localStorage.getItem("apariencia" + SUF_AP) || localStorage.getItem("apariencia") || "{}") }; if (!ESTILOS_CHAT[a.chat]) a.chat = "moderno";
     // v3.83: el fondo «Aurora» se pone una vez para todos; después cada quien puede cambiarlo en Apariencia
-    if (!localStorage.getItem("fondo-aurora")) { a.fondo = "aurora"; localStorage.setItem("fondo-aurora", "1"); localStorage.setItem("apariencia", JSON.stringify(a)); }
+    if (!localStorage.getItem("fondo-aurora" + SUF_AP)) { a.fondo = "aurora"; localStorage.setItem("fondo-aurora" + SUF_AP, "1"); localStorage.setItem("apariencia" + SUF_AP, JSON.stringify(a)); }
+    // v4.2.1: el chat «Moderno» se pone una vez para todos; después cada quien puede cambiarlo en Apariencia
+    if (!localStorage.getItem("chat-moderno" + SUF_AP)) { a.chat = "moderno"; localStorage.setItem("chat-moderno" + SUF_AP, "1"); localStorage.setItem("apariencia" + SUF_AP, JSON.stringify(a)); }
     if (!FONDOS[a.fondo]) a.fondo = "aurora";
     return a;
   } catch { return base; }
 }
 function aplicarApariencia(cambios = {}) {
   const a = { ...apariencia(), ...cambios };
-  try { localStorage.setItem("apariencia", JSON.stringify(a)); } catch { /* sin almacenamiento */ }
+  try { localStorage.setItem("apariencia" + SUF_AP, JSON.stringify(a)); } catch { /* sin almacenamiento */ }
   const r = document.documentElement;
   // v3.61: «Intermedio» usa todo lo del modo oscuro con un gris pizarra más suave (data-tono)
   r.dataset.tema = a.tema; r.dataset.modo = a.modo === "intermedio" ? "oscuro" : a.modo; r.dataset.tono = a.modo === "intermedio" ? "intermedio" : ""; r.dataset.fondo = a.fondo;
@@ -5658,7 +5662,7 @@ deslizarParaCerrar(chatDlg);
 function pintarFranjaFreedcamp(t) {
   const f = $("#chat-fc"), si = !!t?.freedcamp_id;
   f.classList.toggle("oculto", !si);
-  if (si) f.innerHTML = `<span>🔗 <b>Enlazada con Freedcamp.</b> Toca un mensaje tuyo y elige <b>↗ Freedcamp</b> para publicarlo allá.</span>${t.freedcamp_url ? `<a href="${esc(t.freedcamp_url)}" target="_blank" rel="noopener">Abrir</a>` : ""}`;
+  if (si) f.innerHTML = `<span title="Toca un mensaje tuyo y elige ↗ Freedcamp para publicarlo allá">🔗 <b>Freedcamp</b> · toca un mensaje tuyo para publicarlo</span>${t.freedcamp_url ? `<a href="${esc(t.freedcamp_url)}" target="_blank" rel="noopener">Abrir</a>` : ""}`;
 }
 async function publicarEnFreedcamp(id) {
   const c = chatDatos.find((x) => x.id === id); if (!c) return;
