@@ -1636,16 +1636,30 @@ dialog.chat:is([data-estilo="iphone"], [data-estilo="moderno"]) .burbuja .quien 
 .chat-fc a { flex: none; margin-left: auto; color: #2563eb; font-weight: 700; text-decoration: none; }
 .chat-fc span { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .chat-fc.oculto { display: none; }
-.burbuja.con-fc { --hueco-hora: 8em; }
-.cmsg.mio .burbuja.con-fc { --hueco-hora: 9.1em; }
-.burbuja .fc-marca { margin-right: .25rem; font-weight: 700; }
-.burbuja .fc-marca.error { color: #dc2626; }
 .burbuja .fc-tag { display: inline-block; margin-left: .25rem; padding: 0 .35rem; border-radius: 6px; background: rgb(0 0 0 / .07); color: var(--ch-suave); font-size: .62rem; font-weight: 700; vertical-align: 1px; }
-.fc-error { display: block; max-width: 100%; margin-top: .25rem; color: #dc2626; font-size: .72rem; font-weight: 600; }
-/* v4.2.5: el botón de Freedcamp se ve siempre debajo del mensaje (antes solo al tocarlo) */
-.chat-fc-subir { display: block; width: fit-content; min-height: 32px; margin-top: .3rem; padding: .3rem .8rem; border: 1px solid color-mix(in srgb, #2563eb 35%, transparent); border-radius: 999px;
-  background: var(--ch-dia); color: var(--ch-enlace); font: inherit; font-size: .78rem; font-weight: 700; cursor: pointer; }
-.cmsg.mio .chat-fc-subir { margin-left: auto; }
+/* v4.2.6 · Estatus de Freedcamp en una línea debajo de la burbuja */
+.fc-linea { --fc: var(--ch-pie); display: inline-flex; align-items: center; gap: .32rem; max-width: 100%; margin: .28rem .35rem 0; padding: 0; border: 0; background: none; color: var(--fc); font: inherit; font-size: .74rem; font-weight: 550; line-height: 1.3; text-align: left; }
+dialog.chat { --ch-pie: #5b6472; }
+:root[data-modo="oscuro"] dialog.chat { --ch-pie: #a3adba; }
+@media (prefers-color-scheme: dark) { :root[data-modo="auto"] dialog.chat { --ch-pie: #a3adba; } }
+.fc-linea svg { flex: none; width: 15px; height: 15px; }
+.fc-linea span { min-width: 0; }
+.fc-linea small { display: block; font-size: .7rem; font-weight: 450; color: var(--ch-pie); overflow-wrap: anywhere; }
+.fc-linea.ok svg { color: #16a34a; }
+.fc-linea.va svg { color: #3b82f6; }
+.fc-linea.ojo svg { color: #d97706; }
+.fc-linea.mal { --fc: #dc2626; align-items: flex-start; }
+:root[data-modo="oscuro"] .fc-linea.mal { --fc: #ff8f8f; }
+@media (prefers-color-scheme: dark) { :root[data-modo="auto"] .fc-linea.mal { --fc: #ff8f8f; } }
+.fc-linea.mal button { flex: none; margin: -.35rem 0 -.35rem .2rem; padding: .35rem .3rem; border: 0; background: none; color: var(--ch-enlace); font: inherit; font-weight: 700; cursor: pointer; }
+.fc-linea.subir { min-height: 30px; margin: .1rem 0 0; padding: .2rem .45rem; border-radius: 8px; color: var(--ch-enlace); font-weight: 600; cursor: pointer; }
+.fc-linea.subir:hover, .fc-linea.mal button:hover { text-decoration: underline; text-underline-offset: 3px; }
+.fc-linea button:focus-visible, button.fc-linea:focus-visible { outline: 2px solid #3b82f6; outline-offset: 1px; }
+.fc-linea .gira { animation: fc-gira 1s linear infinite; }
+@keyframes fc-gira { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .fc-linea .gira { animation: none; } }
+.chat-fc span svg { display: inline-block; width: 14px; height: 14px; margin-right: .4rem; vertical-align: -2px; opacity: .7; }
+.cmsg.mio .arch-txt small { color: inherit; opacity: .85; }
 
 /* ---------- v3.29 · Botón flotante de chats (se puede mover) y lista de chats ---------- */
 .fab-chats { position: fixed; right: 1.2rem; bottom: 1.5rem; z-index: 31; display: grid; place-items: center; width: 60px; height: 60px; padding: 0; border: none; border-radius: 50%; background: #2563eb; color: #fff; font-size: 1.65rem; box-shadow: 0 10px 24px rgb(37 99 235 / .4); cursor: pointer; touch-action: none; -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent; transition: transform .1s, box-shadow .1s; }
@@ -3061,3 +3075,23 @@ dialog.chat .chat-redactar { margin-top: 0; }
 [data-estilo="moderno"] .chat-redactar { padding-top: .4rem; background: var(--ch-cab); border-top: 1px solid var(--ch-linea); }
 [data-estilo="moderno"] .chat-caja { background: var(--ch-fondo); box-shadow: inset 0 0 0 1px var(--ch-linea); }
 [data-estilo="moderno"] .chat-caja:focus-within { box-shadow: inset 0 0 0 1.5px #3b82f6; }
+
+/* ---------- v4.2.6 · Chat «Moderno» más liviano: menos cajas y contornos, texto y aire parejos ---------- */
+[data-estilo="moderno"] .chat-fc { padding: .38rem .95rem; background: var(--ch-cab); color: var(--ch-pie); font-size: .76rem; }
+[data-estilo="moderno"] .chat-fc b { font-weight: 600; }
+[data-estilo="moderno"] .chat-fc a { color: var(--ch-enlace); font-weight: 600; }
+[data-estilo="moderno"] .chat-dia span { padding: 0; background: none; box-shadow: none; color: var(--ch-pie); font-size: .72rem; }
+[data-estilo="moderno"] .burbuja { padding: .5rem .78rem .54rem; border-radius: 18px; }
+[data-estilo="moderno"] .cmsg.mio .burbuja { border-radius: 18px 18px 5px 18px; }
+[data-estilo="moderno"] .cmsg:not(.mio) .burbuja { border-radius: 5px 18px 18px 18px; box-shadow: 0 1px 2px rgb(15 23 42 / .07); }
+[data-estilo="moderno"] .cmsg.mio.seguido .burbuja { border-top-right-radius: 5px; }
+[data-estilo="moderno"] .burbuja p { font-size: .95rem; line-height: 1.42; }
+[data-estilo="moderno"] .burbuja .hora { font-size: .66rem; }
+[data-estilo="moderno"] .cmsg { margin-top: .95rem; align-items: flex-start; }
+[data-estilo="moderno"] .cmsg.seguido { margin-top: .3rem; }
+[data-estilo="moderno"] .cmsg:has(.fc-linea) + .cmsg.seguido { margin-top: .6rem; }
+[data-estilo="moderno"] .burbuja .archivo { padding: .5rem; background: rgb(15 23 42 / .045); }
+[data-estilo="moderno"] .cmsg.mio .burbuja .archivo { background: rgb(255 255 255 / .14); }
+[data-estilo="moderno"] .burbuja:not(.con-texto):not(.solo-foto):not(.con-foto) { padding: .4rem .4rem .45rem; }
+[data-estilo="moderno"] .burbuja:not(.con-texto):not(.solo-foto) .hora { display: flex; justify-content: flex-end; margin: .35rem .4rem 0 0; }
+[data-estilo="moderno"] .arch-ico { border-radius: 9px; }

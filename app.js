@@ -4939,6 +4939,11 @@ const ICO_CHAT = {
   visto: svgChat('<path d="M20 6 9 17l-5-5"/>', "tick"),
   doble: svgChat('<path d="M18 6 7 17l-5-5"/><path d="m22 10-7.5 7.5L13 16"/>', "tick doble"),
   reloj: svgChat('<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>', "tick"),
+  subir: svgChat('<path d="M12 13v8"/><path d="M4 14.899A7 7 0 1 1 15.71 8h1.79a4.5 4.5 0 0 1 2.5 8.242"/><path d="m8 17 4-4 4 4"/>'),
+  girando: svgChat('<path d="M21 12a9 9 0 1 1-6.219-8.56"/>', "gira"),
+  listo: svgChat('<circle cx="12" cy="12" r="9"/><path d="m8.5 12 2.5 2.5 4.5-5"/>'),
+  alerta: svgChat('<circle cx="12" cy="12" r="9"/><path d="M12 7.5v5M12 16h.01"/>'),
+  enlace: svgChat('<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>'),
 };
 const extArchivo = (n) => (String(n || "").match(/\.([a-z0-9]{1,5})$/i)?.[1] || "").toLowerCase();
 const COLOR_TIPO = { pdf: "#e5484d", doc: "#2b6cb0", docx: "#2b6cb0", xls: "#16a34a", xlsx: "#16a34a", csv: "#16a34a", ppt: "#ea580c", pptx: "#ea580c", zip: "#a16207", rar: "#a16207", dwg: "#7c3aed", dxf: "#7c3aed" };
@@ -4949,12 +4954,15 @@ const firmaChat = (lista, urls) => lista.map((c) => c.id + ":" + (c.fc_estado ||
 const claveAutor = (c) => c?.autor_id || "fc:" + (c?.autor_externo || "");
 // ¿Este mensaje se puede publicar en Freedcamp? (tarea enlazada; quien lo escribió o un administrador)
 const puedeFreedcamp = (c, mio) => !c._estado && c.origen !== "freedcamp" && !!tarea(c.tarea_id)?.freedcamp_id && (mio || esAdmin()) && c.fc_estado !== "pendiente" && c.fc_estado !== "enviado";
-function marcaFreedcamp(c, conNombre) {
-  if (c.origen === "freedcamp") return conNombre ? "" : `<span class="fc-marca" title="Viene de Freedcamp">Freedcamp</span>`;
-  if (c.fc_estado === "enviado") return `<span class="fc-marca ok" title="Publicado en Freedcamp${c.fc_error ? " · " + esc(c.fc_error) : ""}">↗ Freedcamp${c.fc_error ? " ⚠️" : ""}</span>`;
-  if (c.fc_estado === "pendiente") return `<span class="fc-marca" title="Publicando en Freedcamp…">↗ 🕓</span>`;
-  if (c.fc_estado === "error") return `<span class="fc-marca error" title="${esc(c.fc_error || "No se pudo publicar en Freedcamp")}">↗ ⚠️</span>`;
-  return "";
+// v4.2.6 · Estatus de Freedcamp: una sola línea debajo del mensaje, con el mismo lugar y tamaño en todos los casos
+function lineaFreedcamp(c, puede) {
+  if (c.origen === "freedcamp" || c._estado) return "";
+  const linea = (clase, ico, txt, extra = "", ayuda = "") => `<div class="fc-linea ${clase}"${ayuda ? ` title="${esc(ayuda)}"` : ""}>${ico}<span>${txt}</span>${extra}</div>`;
+  if (c.fc_estado === "pendiente") return linea("va", ICO_CHAT.girando, "Subiendo a Freedcamp");
+  if (c.fc_estado === "enviado") return c.fc_error ? linea("ojo", ICO_CHAT.alerta, "En Freedcamp, sin el archivo", "", c.fc_error) : linea("ok", ICO_CHAT.listo, "En Freedcamp");
+  if (c.fc_estado === "error") return linea("mal", ICO_CHAT.alerta, `No se pudo subir${c.fc_error ? `<small>${esc(c.fc_error)}</small>` : ""}`,
+    puede ? `<button type="button" data-fc-enviar="${esc(c.id)}">Reintentar</button>` : "");
+  return puede ? `<button type="button" class="fc-linea subir" data-fc-enviar="${esc(c.id)}">${ICO_CHAT.subir}<span>Subir a Freedcamp</span></button>` : "";
 }
 // Un mensaje (con su separador de día si cambia); «ant» es el mensaje de arriba
 function htmlMensaje(c, ant, urls) {
@@ -4966,8 +4974,8 @@ function htmlMensaje(c, ant, urls) {
   const puede = !c._estado && (mio || esAdmin());
   const marca = c._estado === "enviando" ? `<span class="marca" title="Enviando" aria-label="Enviando">${ICO_CHAT.reloj}</span>`
     : mio ? marcaEntrega(c) : "";
-  const foto = !!u && esImg, fc = marcaFreedcamp(c, !mio && !seguido), aFc = puedeFreedcamp(c, mio);
-  const clases = ["burbuja", c.texto && "con-texto", foto && "con-foto", foto && !c.texto && "solo-foto", fc && "con-fc"].filter(Boolean).join(" ");
+  const foto = !!u && esImg, aFc = puedeFreedcamp(c, mio);
+  const clases = ["burbuja", c.texto && "con-texto", foto && "con-foto", foto && !c.texto && "solo-foto"].filter(Boolean).join(" ");
   return sep + `<div class="cmsg ${mio ? "mio" : ""} ${seguido ? "seguido" : ""} ${c._estado || ""}" data-id="${esc(c.id)}" ${puede ? "data-puede" : ""}>
     ${mio ? "" : avatar(a)}
     <div class="cmsg-cuerpo"><div class="${clases}">${!mio && !seguido ? `<div class="quien" style="--c:${colorDe(claveAutor(c))}">${esc(a?.nombre || "—")}${c.origen === "freedcamp" ? ` <span class="fc-tag">Freedcamp</span>` : ""}</div>` : ""}
@@ -4978,8 +4986,8 @@ function htmlMensaje(c, ant, urls) {
       ${c.drive_id ? htmlDriveMsg(c, foto) : ""}
       ${c.foto_path && !u ? `<span class="suave">📎 Archivo no disponible</span>` : ""}
       ${c.texto ? `<p>${conEnlaces(c.texto)}</p>` : ""}
-      <span class="hora">${c._estado === "enviando" && (c._local || c._archivo) ? `<b class="avance">0%</b>` : ""}${fc}${horaMsg(c.creado)}${marca}</span>
-    </div><div class="reacc" data-r="${esc(c.id)}"></div>${c.fc_estado === "error" && c.fc_error ? `<small class="fc-error">⚠️ Freedcamp: ${esc(c.fc_error)}</small>` : ""}${aFc ? `<button type="button" class="chat-fc-subir" data-fc-enviar="${esc(c.id)}">↗ ${c.fc_estado === "error" ? "Reintentar en Freedcamp" : "Subir a Freedcamp"}</button>` : ""}${puede ? `<div class="cmsg-acciones">${mio && !c._estado ? `<small class="cmsg-info" data-info="${esc(c.id)}">${esc(infoEntrega(c))}</small>` : ""}<button type="button" class="chat-borrar" data-borrar-com="${c.id}" data-ruta="${esc(c.foto_path || "")}">Eliminar</button></div>` : ""}</div></div>`;
+      <span class="hora">${c._estado === "enviando" && (c._local || c._archivo) ? `<b class="avance">0%</b>` : ""}${horaMsg(c.creado)}${marca}</span>
+    </div><div class="reacc" data-r="${esc(c.id)}"></div>${lineaFreedcamp(c, aFc)}${puede ? `<div class="cmsg-acciones">${mio && !c._estado ? `<small class="cmsg-info" data-info="${esc(c.id)}">${esc(infoEntrega(c))}</small>` : ""}<button type="button" class="chat-borrar" data-borrar-com="${c.id}" data-ruta="${esc(c.foto_path || "")}">Eliminar</button></div>` : ""}</div></div>`;
 }
 // v3.32 · Palomitas como WhatsApp: ✓ enviado · ✓✓ gris entregado · ✓✓ azul leído (por todas las personas de la tarea)
 // Entregado = le llegó el aviso al teléfono, tenía la app abierta después del mensaje o está en línea
@@ -5667,7 +5675,7 @@ deslizarParaCerrar(chatDlg);
 function pintarFranjaFreedcamp(t) {
   const f = $("#chat-fc"), si = !!t?.freedcamp_id;
   f.classList.toggle("oculto", !si);
-  if (si) f.innerHTML = `<span title="Toca «↗ Subir a Freedcamp» debajo del mensaje para publicarlo allá">🔗 <b>Freedcamp</b> · sube tus mensajes con el botón ↗</span>${t.freedcamp_url ? `<a href="${esc(t.freedcamp_url)}" target="_blank" rel="noopener">Abrir</a>` : ""}`;
+  if (si) f.innerHTML = `<span title="Toca «↗ Subir a Freedcamp» debajo del mensaje para publicarlo allá">${ICO_CHAT.enlace}Enlazada con <b>Freedcamp</b></span>${t.freedcamp_url ? `<a href="${esc(t.freedcamp_url)}" target="_blank" rel="noopener">Abrir</a>` : ""}`;
 }
 async function publicarEnFreedcamp(id) {
   const c = chatDatos.find((x) => x.id === id); if (!c) return;
@@ -5678,6 +5686,8 @@ async function publicarEnFreedcamp(id) {
   if (error) { Object.assign(c, antes); repintarMensaje(c); return aviso(errorTexto(error), true); }
   aviso("↗ Publicando en Freedcamp… aparece allá en menos de un minuto");
 }
+// Mientras algo va hacia Freedcamp, el estatus se revisa solo (aunque se haya cortado la conexión en vivo)
+setInterval(() => { if (chatDlg.open && chatRef && !document.hidden && navigator.onLine && chatDatos.some((c) => c.fc_estado === "pendiente")) cargarHilo(chatRef, chatLista); }, 8000);
 // Vuelve a dibujar un solo mensaje (sin repintar todo el chat)
 function repintarMensaje(c) {
   const i = chatDatos.indexOf(c), n = chatLista.querySelector(`.cmsg[data-id="${c.id}"]`);
@@ -7009,7 +7019,7 @@ function modalNuevaClave() {
 // =====================================================================
 //  ARRANQUE
 // =====================================================================
-const VERSION_APP = "4.2.5";
+const VERSION_APP = "4.2.6";
 // Versión nueva instalada: se borran los datos guardados de la anterior.
 // La sesión, el tema y los cambios sin enviar se conservan (nadie tiene que volver a entrar).
 try {
