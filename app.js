@@ -3110,7 +3110,7 @@ function vistaPosibles() {
       <div class="conexion-fila"><span class="conexion-logo">FC</span><div class="info"><strong>Freedcamp conectado</strong>
         <small>${fc.alcance === "todas" ? "Todas las tareas abiertas de tus proyectos" : "Solo las tareas asignadas a ti"} · ${fc.ultimo_sync ? `revisado ${fechaHora(fc.ultimo_sync)} · ${fc.total} abiertas` : "aún sin revisar"}</small>
         ${fc.ultimo_error ? `<small class="rojo-t">⚠️ ${esc(fc.ultimo_error)}</small>` : ""}
-        <small class="suave">🔁 Las tareas que crees desde aquí quedan enlazadas: hecha, fecha, título y prioridad se copian solos a Freedcamp; en su chat, toca un mensaje y elige ↗ Freedcamp para publicarlo; los comentarios de Freedcamp llegan al chat.</small></div>
+        <small class="suave">🔁 Las tareas que crees desde aquí quedan enlazadas: hecha, fecha, título y prioridad se copian solos a Freedcamp; en su chat, usa el botón «↗ Subir a Freedcamp» para publicarlo; los comentarios de Freedcamp llegan al chat.</small></div>
         <button class="btn chico" id="btn-conectar-fc">⚙️ Cambiar</button></div></section>`;
   const tarjeta = (x) => `<article class="posible" data-sugerencia="${x.id}">
       <div class="posible-cab"><span class="origen-chip">Freedcamp</span>${x.proyecto_externo ? `<span class="suave">🗂 ${esc(x.proyecto_externo)}</span>` : ""}</div>
@@ -3153,7 +3153,7 @@ async function modalCrearEnFC(tid) {
     <label>Proyecto de Freedcamp<select name="proyecto" required>${lista.map((x) => `<option value="${esc(x.id)}" ${x.id === ultimo ? "selected" : ""}>${esc(x.nombre)}${x.grupo ? ` · ${esc(x.grupo)}` : ""}</option>`).join("")}</select></label>
     <ul class="fc-lleva">
       <li>Se copia: título, descripción, prioridad${t.fecha_limite ? ", fecha límite" : ""}${t.fecha_inicio ? ", fecha de inicio" : ""}.</li>
-      <li>Queda <b>enlazada</b>: lo que cambies aquí (hecha, título, fechas, prioridad) se copia allá, y los mensajes que marques con «↗ Freedcamp» también.</li>
+      <li>Queda <b>enlazada</b>: lo que cambies aquí (hecha, título, fechas, prioridad) se copia allá, y los mensajes que subas con «↗ Subir a Freedcamp» también.</li>
       <li>En Freedcamp queda <b>sin asignar</b>: asígnala allá si hace falta.</li>
     </ul>
     <div class="nv-botones"><button type="button" class="btn" data-cerrar>Cancelar</button><button type="submit" class="btn primario">📤 Crear en Freedcamp</button></div>
@@ -4979,7 +4979,7 @@ function htmlMensaje(c, ant, urls) {
       ${c.foto_path && !u ? `<span class="suave">📎 Archivo no disponible</span>` : ""}
       ${c.texto ? `<p>${conEnlaces(c.texto)}</p>` : ""}
       <span class="hora">${c._estado === "enviando" && (c._local || c._archivo) ? `<b class="avance">0%</b>` : ""}${fc}${horaMsg(c.creado)}${marca}</span>
-    </div><div class="reacc" data-r="${esc(c.id)}"></div>${c.fc_estado === "error" && c.fc_error ? `<small class="fc-error">⚠️ Freedcamp: ${esc(c.fc_error)}</small>` : ""}${puede ? `<div class="cmsg-acciones">${mio && !c._estado ? `<small class="cmsg-info" data-info="${esc(c.id)}">${esc(infoEntrega(c))}</small>` : ""}${aFc ? `<button type="button" class="chat-fc-enviar" data-fc-enviar="${c.id}">${c.fc_estado === "error" ? "↗ Reintentar en Freedcamp" : "↗ Freedcamp"}</button>` : ""}<button type="button" class="chat-borrar" data-borrar-com="${c.id}" data-ruta="${esc(c.foto_path || "")}">Eliminar</button></div>` : ""}</div></div>`;
+    </div><div class="reacc" data-r="${esc(c.id)}"></div>${c.fc_estado === "error" && c.fc_error ? `<small class="fc-error">⚠️ Freedcamp: ${esc(c.fc_error)}</small>` : ""}${aFc ? `<button type="button" class="chat-fc-subir" data-fc-enviar="${esc(c.id)}">↗ ${c.fc_estado === "error" ? "Reintentar en Freedcamp" : "Subir a Freedcamp"}</button>` : ""}${puede ? `<div class="cmsg-acciones">${mio && !c._estado ? `<small class="cmsg-info" data-info="${esc(c.id)}">${esc(infoEntrega(c))}</small>` : ""}<button type="button" class="chat-borrar" data-borrar-com="${c.id}" data-ruta="${esc(c.foto_path || "")}">Eliminar</button></div>` : ""}</div></div>`;
 }
 // v3.32 · Palomitas como WhatsApp: ✓ enviado · ✓✓ gris entregado · ✓✓ azul leído (por todas las personas de la tarea)
 // Entregado = le llegó el aviso al teléfono, tenía la app abierta después del mensaje o está en línea
@@ -5667,7 +5667,7 @@ deslizarParaCerrar(chatDlg);
 function pintarFranjaFreedcamp(t) {
   const f = $("#chat-fc"), si = !!t?.freedcamp_id;
   f.classList.toggle("oculto", !si);
-  if (si) f.innerHTML = `<span title="Toca un mensaje tuyo y elige ↗ Freedcamp para publicarlo allá">🔗 <b>Freedcamp</b> · toca un mensaje tuyo para publicarlo</span>${t.freedcamp_url ? `<a href="${esc(t.freedcamp_url)}" target="_blank" rel="noopener">Abrir</a>` : ""}`;
+  if (si) f.innerHTML = `<span title="Toca «↗ Subir a Freedcamp» debajo del mensaje para publicarlo allá">🔗 <b>Freedcamp</b> · sube tus mensajes con el botón ↗</span>${t.freedcamp_url ? `<a href="${esc(t.freedcamp_url)}" target="_blank" rel="noopener">Abrir</a>` : ""}`;
 }
 async function publicarEnFreedcamp(id) {
   const c = chatDatos.find((x) => x.id === id); if (!c) return;
@@ -7009,7 +7009,7 @@ function modalNuevaClave() {
 // =====================================================================
 //  ARRANQUE
 // =====================================================================
-const VERSION_APP = "4.2.4";
+const VERSION_APP = "4.2.5";
 // Versión nueva instalada: se borran los datos guardados de la anterior.
 // La sesión, el tema y los cambios sin enviar se conservan (nadie tiene que volver a entrar).
 try {

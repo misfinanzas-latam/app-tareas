@@ -1642,7 +1642,10 @@ dialog.chat:is([data-estilo="iphone"], [data-estilo="moderno"]) .burbuja .quien 
 .burbuja .fc-marca.error { color: #dc2626; }
 .burbuja .fc-tag { display: inline-block; margin-left: .25rem; padding: 0 .35rem; border-radius: 6px; background: rgb(0 0 0 / .07); color: var(--ch-suave); font-size: .62rem; font-weight: 700; vertical-align: 1px; }
 .fc-error { display: block; max-width: 100%; margin-top: .25rem; color: #dc2626; font-size: .72rem; font-weight: 600; }
-.cmsg-acciones .chat-fc-enviar { color: #2563eb; }
+/* v4.2.5: el botón de Freedcamp se ve siempre debajo del mensaje (antes solo al tocarlo) */
+.chat-fc-subir { display: block; width: fit-content; min-height: 32px; margin-top: .3rem; padding: .3rem .8rem; border: 1px solid color-mix(in srgb, #2563eb 35%, transparent); border-radius: 999px;
+  background: var(--ch-dia); color: var(--ch-enlace); font: inherit; font-size: .78rem; font-weight: 700; cursor: pointer; }
+.cmsg.mio .chat-fc-subir { margin-left: auto; }
 
 /* ---------- v3.29 · Botón flotante de chats (se puede mover) y lista de chats ---------- */
 .fab-chats { position: fixed; right: 1.2rem; bottom: 1.5rem; z-index: 31; display: grid; place-items: center; width: 60px; height: 60px; padding: 0; border: none; border-radius: 50%; background: #2563eb; color: #fff; font-size: 1.65rem; box-shadow: 0 10px 24px rgb(37 99 235 / .4); cursor: pointer; touch-action: none; -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent; transition: transform .1s, box-shadow .1s; }
