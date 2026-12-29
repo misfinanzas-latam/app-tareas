@@ -3095,3 +3095,11 @@ dialog.chat .chat-redactar { margin-top: 0; }
 [data-estilo="moderno"] .burbuja:not(.con-texto):not(.solo-foto):not(.con-foto) { padding: .4rem .4rem .45rem; }
 [data-estilo="moderno"] .burbuja:not(.con-texto):not(.solo-foto) .hora { display: flex; justify-content: flex-end; margin: .35rem .4rem 0 0; }
 [data-estilo="moderno"] .arch-ico { border-radius: 9px; }
+
+/* v4.2.7 · Tarjeta de Google Drive legible sobre cualquier burbuja, igual que los demás archivos */
+.burbuja .drive-archivo { padding: .5rem; }
+.burbuja .drive-archivo .da-txt b { font-size: .88rem; }
+.burbuja .drive-archivo .da-txt small { color: inherit; opacity: .85; font-size: .72rem; }
+[data-estilo="moderno"] .cmsg.mio .burbuja .drive-archivo { background: rgb(255 255 255 / .14); }
+.fc-linea.mal.falta svg { color: #d97706; }
+dialog.chat .fc-linea.mal.falta { --fc: var(--ch-pie); }

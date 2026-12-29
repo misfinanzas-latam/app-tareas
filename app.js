@@ -4960,8 +4960,8 @@ function lineaFreedcamp(c, puede) {
   const linea = (clase, ico, txt, extra = "", ayuda = "") => `<div class="fc-linea ${clase}"${ayuda ? ` title="${esc(ayuda)}"` : ""}>${ico}<span>${txt}</span>${extra}</div>`;
   if (c.fc_estado === "pendiente") return linea("va", ICO_CHAT.girando, "Subiendo a Freedcamp");
   if (c.fc_estado === "enviado") return c.fc_error ? linea("ojo", ICO_CHAT.alerta, "En Freedcamp, sin el archivo", "", c.fc_error) : linea("ok", ICO_CHAT.listo, "En Freedcamp");
-  if (c.fc_estado === "error") return linea("mal", ICO_CHAT.alerta, `No se pudo subir${c.fc_error ? `<small>${esc(c.fc_error)}</small>` : ""}`,
-    puede ? `<button type="button" data-fc-enviar="${esc(c.id)}">Reintentar</button>` : "");
+  if (c.fc_estado === "error") return linea(c.freedcamp_id ? "mal falta" : "mal", ICO_CHAT.alerta, `${c.freedcamp_id ? "Llegó el texto, falta el archivo" : "No se pudo subir"}${c.fc_error ? `<small>${esc(c.fc_error.replace(/^Falta el archivo: /, ""))}</small>` : ""}`,
+    puede ? `<button type="button" data-fc-enviar="${esc(c.id)}">${c.freedcamp_id ? "Subir archivo" : "Reintentar"}</button>` : "");
   return puede ? `<button type="button" class="fc-linea subir" data-fc-enviar="${esc(c.id)}">${ICO_CHAT.subir}<span>Subir a Freedcamp</span></button>` : "";
 }
 // Un mensaje (con su separador de día si cambia); «ant» es el mensaje de arriba
@@ -6439,7 +6439,7 @@ function htmlDriveMsg(c, conFoto) {
   const url = c.drive_enlace || `https://drive.google.com/file/d/${encodeURIComponent(c.drive_id)}/view`;
   if (conFoto) return `<a class="drive-original" href="${esc(url)}" target="_blank" rel="noopener">📁 Ver original en Drive ↗</a>`;
   const tam = c.archivo_tamano ? ` · ${c.archivo_tamano > 1048576 ? (c.archivo_tamano / 1048576).toFixed(1) + " MB" : Math.max(1, Math.round(c.archivo_tamano / 1024)) + " KB"}` : "";
-  return `<a class="drive-archivo" href="${esc(url)}" target="_blank" rel="noopener"><span class="da-ico" aria-hidden="true">📁</span><span class="da-txt"><b>${esc(c.archivo_nombre || "Archivo")}</b><small>Google Drive${tam} · Abrir ↗</small></span></a>`;
+  return `<a class="drive-archivo" href="${esc(url)}" target="_blank" rel="noopener"><span class="arch-ico" style="--tipo:${COLOR_TIPO[extArchivo(c.archivo_nombre)] || "#64748b"}" aria-hidden="true">${esc((extArchivo(c.archivo_nombre) || "doc").slice(0, 4).toUpperCase())}</span><span class="da-txt"><b>${esc(c.archivo_nombre || "Archivo")}</b><small>Google Drive${tam} · Abrir ↗</small></span></a>`;
 }
 // Selector de Google (Picker): elegir algo que ya está en tu Drive
 let pickerListo = null;
@@ -7019,7 +7019,7 @@ function modalNuevaClave() {
 // =====================================================================
 //  ARRANQUE
 // =====================================================================
-const VERSION_APP = "4.2.6";
+const VERSION_APP = "4.2.7";
 // Versión nueva instalada: se borran los datos guardados de la anterior.
 // La sesión, el tema y los cambios sin enviar se conservan (nadie tiene que volver a entrar).
 try {
